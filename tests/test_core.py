@@ -1,0 +1,316 @@
+"""Проверки ядра репетитора: разбор, отрисовка, поток ответов, мок-сервер."""
+import json
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import core  # noqa: E402
+from PIL import Image  # noqa: E402
+
+fails = 0
+
+
+def check(name, cond, extra=""):
+    global fails
+    print(("OK   " if cond else "FAIL ") + name + (f"  [{extra}]" if extra and not cond else ""))
+    if not cond:
+        fails += 1
+
+
+# ---------------- hotkeys
+check("hotkey F9", core.parse_hotkey("F9")[1:] == (0x78, "F9"))
+m, vk, shown = core.parse_hotkey("ctrl + alt + s")
+check("hotkey ctrl+alt+s", m == 0x3 and vk == ord("S") and shown == "Ctrl+Alt+S", shown)
+for bad in ["s", "", "ctrl+alt", "ctrl+ы", "ctrl+a+b"]:
+    try:
+        core.parse_hotkey(bad)
+        check(f"hotkey rejects {bad!r}", False)
+    except ValueError:
+        check(f"hotkey rejects {bad!r}", True)
+
+# ---------------- endpoint urls
+E = core.endpoint_url
+check("gemini openai address", E("https://generativelanguage.googleapis.com/v1beta/openai/", "openai")
+      == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+check("url openai /v1", E("https://x.ru/v1/", "openai") == "https://x.ru/v1/chat/completions")
+check("url openai bare", E("https://x.ru", "openai") == "https://x.ru/v1/chat/completions")
+check("url anthropic bare", E("https://x.ru", "anthropic") == "https://x.ru/v1/messages")
+check("url anthropic /v1", E("https://x.ru/api/v1", "anthropic") == "https://x.ru/api/v1/messages")
+check("url full given", E("https://x.ru/v1/chat/completions", "openai") == "https://x.ru/v1/chat/completions")
+
+# ---------------- images
+big = Image.new("RGB", (2560, 1440), "white")
+small = core.fit_image(big, 1568, 1150000)
+check("fit 2560x1440 within limits", small.width <= 1568 and small.width * small.height <= 1150000, small.size)
+check("fit keeps aspect", abs(small.width / small.height - 16 / 9) < 0.01, small.size)
+rgba = Image.new("RGBA", (100, 50), (0, 0, 0, 0))
+check("transparent -> white", core.fit_image(rgba, 1568, 1150000).getpixel((5, 5)) == (255, 255, 255))
+rec = core.make_image_rec(Image.new("RGB", (813, 643), "pink"), "тест")
+check("rec size unchanged for small image", (rec.w, rec.h) == (813, 643))
+check("rec png", rec.media_type == "image/png" and rec.url.startswith("tmp/"))
+
+# ---------------- messages
+turns = [core.Turn("user", "Первый", [rec]), core.Turn("assistant", "Ответ"),
+         core.Turn("user", "Второй", [rec]), core.Turn("assistant", "Ответ 2"),
+         core.Turn("user", "Третий", [rec, rec])]
+msgs = core.build_messages(turns, "openai", 2)
+check("first image dropped (keep 2)", not any(p.get("type") == "image_url" for p in msgs[0]["content"]))
+check("third message has 2 images", sum(p.get("type") == "image_url" for p in msgs[4]["content"]) == 2)
+check("caption has size", "Картинка 2: 813×643" in json.dumps(msgs[4], ensure_ascii=False))
+amsgs = core.build_messages(turns, "anthropic", 2)
+check("anthropic image block", amsgs[4]["content"][1]["type"] == "image"
+      and amsgs[4]["content"][1]["source"]["media_type"] == "image/png")
+url, headers, body = core.build_request({"api_format": "anthropic", "base_url": "https://x.ru", "api_key": "k",
+                                          "model": "m", "max_tokens": 100}, "SYS", turns, True)
+check("anthropic system top-level", body["system"] == "SYS" and body["messages"][0]["role"] == "user")
+url, headers, body = core.build_request({"api_format": "openai", "base_url": "https://x.ru/v1", "api_key": "k",
+                                          "model": "m", "max_tokens": 100}, "SYS", turns, True)
+check("openai system message first", body["messages"][0] == {"role": "system", "content": "SYS"})
+check("openai bearer", headers["Authorization"] == "Bearer k")
+
+# ---------------- streaming parsers
+oa = [b'data: {"choices":[{"delta":{"role":"assistant"}}]}', b"",
+      'data: {"choices":[{"delta":{"content":"Привет, "}}]}'.encode(), b"",
+      'data: {"choices":[{"delta":{"content":"мир"},"finish_reason":"length"}]}'.encode(),
+      b"data: [DONE]"]
+got = []
+text, trunc = core.parse_stream(iter(oa), "openai", got.append, lambda: False)
+check("openai stream text", text == "Привет, мир" and got == ["Привет, ", "мир"], text)
+check("openai truncated flag", trunc)
+an = [b"event: message_start", b'data: {"type":"message_start"}',
+      b"event: content_block_delta",
+      'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Кончик "}}'.encode(),
+      'data:{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"острый"}}'.encode(),
+      b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+      b'data: {"type":"message_stop"}']
+text, trunc = core.parse_stream(iter(an), "anthropic", lambda d: None, lambda: False)
+check("anthropic stream text", text == "Кончик острый" and not trunc, text)
+try:
+    core.parse_stream(iter([b'data: {"type":"error","error":{"message":"Overloaded"}}']), "anthropic",
+                      lambda d: None, lambda: False)
+    check("anthropic stream error raises", False)
+except core.ApiError as e:
+    check("anthropic stream error raises", "Overloaded" in str(e))
+stop_after = {"n": 0}
+
+
+def stopper():
+    stop_after["n"] += 1
+    return stop_after["n"] > 2
+
+
+text, _ = core.parse_stream(iter(oa), "openai", lambda d: None, stopper)
+check("stream stops on request", text == "Привет, ", text)
+check("whole openai", core.parse_whole({"choices": [{"message": {"content": "да"}}]}, "openai") == ("да", False))
+check("whole anthropic", core.parse_whole({"content": [{"type": "text", "text": "да"}], "stop_reason": "max_tokens"},
+                                          "anthropic") == ("да", True))
+
+# ---------------- rendering
+reply = """Вот что вижу.
+
+```overlay 1
+<circle cx="355" cy="328" r="30" fill="none" stroke="#ff3b6b" stroke-width="4" onclick="alert(1)"/>
+<script>alert(1)</script>
+<style>text{fill:red}</style>
+<image href="http://evil/x.png"/>
+```
+
+Крупно:
+
+```overlay 1 crop=600,90,200,140
+<circle cx="707" cy="160" r="12" fill="none" stroke="#ff3b6b" stroke-width="4"/>
+```
+
+```svg
+<svg width="300" height="120" xmlns="http://www.w3.org/2000/svg"><style>.a{fill:#333}</style><text class="a" x="10" y="20">Было & стало</text></svg>
+```
+
+Код для примера:
+
+```xml
+<svg viewBox="0 0 10 10"><rect width="5" height="5"/></svg>
+```
+
+<svg viewBox="0 0 50 50"><circle cx="25" cy="25" r="20"/></svg>
+
+| a | b |
+|---|---|
+| 1 | 2 |
+"""
+html = core.render_reply(reply, [rec])
+check("overlay figure present", html.count('class="annot"') == 2, html[:300])
+check("overlay uses image url", f'href="{rec.url}"' in html)
+check("crop viewBox", 'viewBox="600 90 200 140"' in html)
+check("full viewBox", 'viewBox="0 0 813 643"' in html)
+check("script removed", "<script" not in html and "alert(1)" not in html.replace("&lt;", ""), "")
+check("onclick removed", "onclick" not in html)
+check("style removed from overlay", "text{fill:red}" not in html)
+check("foreign image removed", "evil" not in html)
+check("diagram as img", html.count('class="diagram"') == 2, str(html.count('class="diagram"')))
+check("xml code stays code", "<pre><code" in html and "&lt;svg viewBox" in html)
+check("table rendered", "<table>" in html)
+import base64, re  # noqa: E402
+imgs = re.findall(r'src="data:image/svg\+xml;base64,([^"]+)"', html)
+dec = [base64.b64decode(x).decode() for x in imgs]
+check("ampersand fixed in diagram", any("&amp; стало" in d for d in dec), dec[0][:200] if dec else "")
+check("diagram keeps style", any(".a{fill:#333}" in d for d in dec))
+check("viewBox added from width/height", any('viewBox="0 0 300 120"' in d for d in dec))
+check("xmlns added to raw svg", all('xmlns="http://www.w3.org/2000/svg"' in d for d in dec))
+html2 = core.render_reply("```overlay 2\n<circle cx='1' cy='1' r='1'/>\n```", [])
+check("overlay without image -> note", "draw-error" in html2)
+html3 = core.render_reply("```svg\n<svg viewBox='0 0 10 10'><text>a < b</text></svg>\n```", [])
+check("broken xml falls back inline", 'class="diagram inline"' in html3 or "data:image/svg" in html3)
+
+# ---------------- mock server, end to end
+RECORD = []
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length", 0))
+        body = json.loads(self.rfile.read(n).decode())
+        RECORD.append((self.path, dict(self.headers), body))
+        if self.path.startswith("/bad"):
+            self.send_response(401)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": {"message": "Неверный ключ"}}, ensure_ascii=False).encode())
+            return
+        if self.path.startswith("/needbearer") and "authorization" not in {k.lower() for k in self.headers}:
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(b'{"error":"no key"}')
+            return
+        if self.path.startswith("/newoai") and "max_tokens" in body:
+            self.send_response(400)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"error":{"message":"Use max_completion_tokens instead"}}')
+            return
+        is_anthropic = self.path.endswith("/messages")
+        has_image = "image" in json.dumps(body)
+        answer = ("Красный" if has_image else "Да, связь есть") if body.get("max_tokens", 999) <= 300 \
+            or body.get("max_completion_tokens", 999) <= 300 else "Смотри: ```overlay 1\n<circle cx=\"10\" cy=\"10\" r=\"5\"/>\n```\nГотово."
+        if body.get("stream"):
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")  # без charset!
+            self.end_headers()
+            chunks = [answer[i:i + 3] for i in range(0, len(answer), 3)]
+            for c in chunks:
+                if is_anthropic:
+                    ev = {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": c}}
+                else:
+                    ev = {"choices": [{"delta": {"content": c}}]}
+                self.wfile.write(b"data: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
+                self.wfile.flush()
+            self.wfile.write(b'data: {"type":"message_stop"}\n\n' if is_anthropic else b"data: [DONE]\n\n")
+        else:
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            if is_anthropic:
+                data = {"content": [{"type": "text", "text": answer}], "stop_reason": "end_turn"}
+            else:
+                data = {"choices": [{"message": {"content": answer}, "finish_reason": "stop"}]}
+            self.wfile.write(json.dumps(data, ensure_ascii=False).encode())
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+for fmt in ("openai", "anthropic"):
+    for stream in (True, False):
+        cfg = dict(core.DEFAULTS, api_format=fmt, base_url=base + "/v1", api_key="k", model="m", stream=stream)
+        got = []
+        text, _ = core.ask(cfg, "SYS", [core.Turn("user", "вопрос", [rec])], got.append)
+        check(f"e2e {fmt} stream={stream}", text.startswith("Смотри") and "".join(got) == text, text[:40])
+        r = core.check_connection(cfg)
+        check(f"check_connection {fmt} stream={stream}", r["text_ok"] and r["image_ok"], json.dumps(r, ensure_ascii=False))
+
+cfg = dict(core.DEFAULTS, api_format="openai", base_url=base + "/bad/v1", api_key="k", model="m")
+try:
+    core.ask(cfg, "", [core.Turn("user", "x")])
+    check("401 raises", False)
+except core.ApiError as e:
+    check("401 message readable", "401" in str(e) and "Неверный ключ" in str(e) and "Ключ не подошёл" in str(e), str(e))
+
+RECORD.clear()
+cfg = dict(core.DEFAULTS, api_format="anthropic", base_url=base + "/needbearer", api_key="kk", model="m")
+text, _ = core.ask(cfg, "", [core.Turn("user", "x")])
+check("anthropic falls back to Bearer", text.startswith("Смотри") and len(RECORD) == 2
+      and RECORD[1][1].get("Authorization") == "Bearer kk", str([r[1].get('Authorization') for r in RECORD]))
+
+RECORD.clear()
+cfg = dict(core.DEFAULTS, api_format="openai", base_url=base + "/newoai/v1", api_key="k", model="m")
+text, _ = core.ask(cfg, "", [core.Turn("user", "x")])
+check("max_completion_tokens retry", text.startswith("Смотри") and "max_completion_tokens" in RECORD[-1][2])
+
+cfg = dict(core.DEFAULTS, api_format="openai", base_url="http://127.0.0.1:1/v1", api_key="k", model="m")
+try:
+    core.ask(cfg, "", [core.Turn("user", "x")])
+    check("connection error raises", False)
+except core.ApiError as e:
+    check("connection error readable", "Не получилось подключиться" in str(e), str(e))
+
+# ------------------------------------------------------------------ повторы при перегрузке
+SEQ = []
+
+
+class Busy(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["content-length"]))
+        code = SEQ.pop(0) if SEQ else 200
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.end_headers()
+        if code == 200:
+            self.wfile.write(json.dumps({"choices": [{"message": {"content": "ок"}}]}).encode())
+        else:  # так отвечает Gemini: ошибка внутри списка
+            self.wfile.write(json.dumps([{"error": {"code": code, "message": "high demand",
+                                                    "status": "UNAVAILABLE"}}]).encode())
+
+
+busy = ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+threading.Thread(target=busy.serve_forever, daemon=True).start()
+burl = f"http://127.0.0.1:{busy.server_address[1]}/v1/chat/completions"
+core.RETRY_DELAYS = (0.05,)
+seen = []
+SEQ[:] = [503, 503]
+check("503 twice then ok", core._post(burl, {}, {"x": 1}, False, "openai", 20, lambda i, n: seen.append((i, n))).status_code == 200
+      and not SEQ and seen == [(1, 20), (2, 20)], str(seen))
+SEQ[:] = [503] * 19
+check("19 overloads still end in an answer", core._post(burl, {}, {"x": 1}, False, "openai", 20).status_code == 200)
+SEQ[:] = [503, 503]
+core.RETRY_DELAYS = (5.0,)
+try:
+    core._post(burl, {}, {"x": 1}, False, "openai", 20, None, lambda: True)
+    check("stop button ends the wait", False)
+except core.ApiError as e:
+    check("stop button ends the wait", "Остановлено" in str(e), str(e))
+core.RETRY_DELAYS = (0.05,)
+SEQ[:] = [503, 503, 503]
+try:
+    core._post(burl, {}, {"x": 1}, False, "openai")
+    check("503 three times explained", False)
+except core.ApiError as e:
+    check("503 three times explained", "перегружена" in str(e) and "high demand" in str(e), str(e))
+SEQ[:] = [429, 200]
+try:
+    core._post(burl, {}, {"x": 1}, False, "openai")
+    check("429 not retried", False)
+except core.ApiError:
+    check("429 not retried", SEQ == [200])
+busy.shutdown()
+
+srv.shutdown()
+print("\nfails:", fails)
+sys.exit(1 if fails else 0)

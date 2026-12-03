@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Репетитор</title>
+<style>
+:root{
+  --bg:#1a191b; --panel:#222023; --panel2:#2a272b; --panel3:#332f34; --line:#3c383d;
+  --text:#ede8eb; --muted:#9f989d; --accent:#d58ca2; --accent2:#eab0c1; --ink:#2a1820;
+  --danger:#ff8f8f; --ok:#9fd3a8;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--text);
+  font:14px/1.6 "Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+.top{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 14px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none}
+.brand{flex:1;display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
+.brand b{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(213,140,162,.18)}
+.ib{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--muted);flex:none}
+.ib:hover{background:var(--panel2);color:var(--text)}
+.ib.on{color:var(--accent);background:var(--panel2);border-color:var(--line)}
+
+#log{flex:1;overflow-y:auto;padding:16px 14px 6px}
+#log::-webkit-scrollbar{width:10px}
+#log::-webkit-scrollbar-thumb{background:#3a363b;border-radius:10px;border:3px solid var(--bg)}
+.empty{max-width:340px;margin:12vh auto 0;text-align:center;color:var(--muted)}
+.empty h2{color:var(--text);font-size:16px;font-weight:600;margin:0 0 10px}
+.empty p{margin:0 0 10px}
+.kbd{display:inline-block;padding:0 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;background:var(--panel2);color:var(--text);font-size:12px;line-height:20px;white-space:nowrap}
+
+.msg{margin:0 0 18px}
+.msg.user{display:flex;flex-direction:column;align-items:flex-end}
+.bubble{max-width:90%;padding:8px 12px;border-radius:14px 14px 4px 14px;background:var(--panel3);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.thumbs{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 0 6px}
+.thumbs img{display:block;height:74px;max-width:190px;object-fit:cover;border-radius:9px;border:1px solid var(--line);cursor:zoom-in}
+.who{font-size:12px;color:var(--muted);margin:0 0 4px;display:flex;align-items:center;gap:6px}
+.who b{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+
+.md{overflow-wrap:anywhere}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p{margin:.55em 0}
+.md ul,.md ol{margin:.5em 0;padding-left:1.35em}
+.md li{margin:.25em 0}
+.md li>p{margin:.2em 0}
+.md h1,.md h2,.md h3,.md h4{font-size:15px;margin:1em 0 .35em;color:#fff}
+.md strong{color:#fff;font-weight:600}
+.md a{color:var(--accent2)}
+.md code{font:12.5px/1.5 Consolas,"Cascadia Mono",monospace;background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:0 4px}
+.md pre{background:#141315;border:1px solid var(--line);border-radius:9px;padding:10px 12px;overflow:auto}
+.md pre code{background:none;border:0;padding:0}
+.md table{border-collapse:collapse;margin:.6em 0;font-size:13px}
+.md th,.md td{border:1px solid var(--line);padding:4px 8px;text-align:left}
+.md blockquote{margin:.6em 0;padding:2px 12px;border-left:3px solid var(--accent);color:#d9d2d6}
+.md hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+figure{margin:12px 0}
+.diagram{background:#f7f3f1;border-radius:11px;padding:10px;cursor:zoom-in}
+.diagram img,.diagram svg{display:block;width:100%;height:auto}
+.annot{border-radius:11px;overflow:hidden;border:1px solid var(--line);background:#111;cursor:zoom-in}
+.annot svg{display:block;width:100%;height:auto}
+.annot .marks *{vector-effect:non-scaling-stroke}
+.onscreen{display:inline-flex;align-items:center;gap:6px;margin:-4px 0 10px;padding:5px 11px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-size:12.5px;cursor:pointer}
+.onscreen:hover{border-color:var(--accent)}
+.mchip{display:none;align-items:center;gap:8px;margin:0 0 6px;padding:6px 8px 6px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--accent);font-size:12.5px}
+.mchip.show{display:flex}
+.aiscript{margin:12px 0;padding:11px 12px;border-radius:11px;border:1px solid var(--accent);background:var(--panel2)}
+.aititle{font-size:13px;font-weight:600;margin-bottom:8px}
+.aibtns{display:flex;gap:8px;flex-wrap:wrap}
+.airun,.aifix{padding:6px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;font:inherit;font-size:12.5px;cursor:pointer}
+.aifix{background:transparent;color:var(--text)}
+.airun:disabled{opacity:.6;cursor:wait}
+.aiscript details{margin-top:8px;font-size:12px;color:var(--muted)}
+.aiscript pre{max-height:220px;overflow:auto;margin:6px 0 0;padding:8px;border-radius:8px;background:#141214;font-size:11.5px}
+.aires{font-size:12.5px;margin-top:8px;white-space:pre-wrap}
+.aires:empty{display:none}
+.aires.ok{color:var(--ok)} .aires.bad{color:var(--danger)}
+.aihelp{font-size:12px;color:var(--muted);margin-top:8px}
+.ailog{margin:8px 0 0;padding-left:20px;font-size:12.5px}
+.ailog:empty{display:none}
+.mchip span{flex:1}
+.mchip button{padding:4px 10px;border-radius:7px;border:1px solid var(--line);background:transparent;color:var(--text);font:inherit;font-size:12px;cursor:pointer}
+.note{font-size:12.5px;color:var(--muted);margin-top:8px}
+.draw-error{font-size:12.5px;color:var(--danger);margin:8px 0}
+.streaming{white-space:pre-wrap;color:#d8d1d5}
+.typing{display:inline-flex;gap:4px;padding:6px 0}
+.typing span{width:6px;height:6px;border-radius:50%;background:var(--accent);opacity:.3;animation:blink 1.1s infinite}
+.typing span:nth-child(2){animation-delay:.18s}.typing span:nth-child(3){animation-delay:.36s}
+@keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.err{border:1px solid rgba(255,143,143,.35);background:rgba(255,143,143,.07);color:#ffd5d5;border-radius:10px;padding:9px 12px;font-size:13px}
+.err button{display:block;margin-top:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:3px 12px}
+
+.composer{padding:9px 12px 10px;border-top:1px solid var(--line);background:var(--panel)}
+#atts{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 9px}
+#atts:empty{display:none}
+.att{position:relative}
+.att img{display:block;height:58px;max-width:150px;object-fit:cover;border-radius:9px;border:1px solid var(--line);cursor:zoom-in}
+.att button{position:absolute;top:-7px;right:-7px;width:20px;height:20px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--panel3);font-size:11px;line-height:1;display:grid;place-items:center}
+.row{display:flex;align-items:flex-end;gap:6px}
+textarea{flex:1;min-height:40px;max-height:180px;resize:none;padding:9px 12px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;line-height:1.45;outline:none}
+textarea:focus{border-color:#5d4c54}
+textarea::placeholder{color:#7d767b}
+.send{width:40px;height:40px;flex:none;border-radius:11px;border:0;background:var(--accent);color:var(--ink);display:grid;place-items:center}
+.send:disabled{opacity:.4;cursor:default}
+.send.stop{background:var(--panel3);color:var(--text);border:1px solid var(--line)}
+.hint{margin-top:8px;font-size:12px;color:var(--muted)}
+.hint.warn{color:#f3c27f}
+.dropping #log{outline:2px dashed var(--accent);outline-offset:-8px}
+
+#toast{position:fixed;left:50%;bottom:118px;transform:translateX(-50%);background:var(--panel3);border:1px solid var(--line);padding:7px 12px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:88%;text-align:center;z-index:40}
+#toast.show{opacity:1}
+#lb{position:fixed;inset:0;background:rgba(12,11,12,.93);display:none;align-items:center;justify-content:center;padding:16px;z-index:20;cursor:zoom-out}
+#lb.open{display:flex}
+#lb>img{max-width:100%;max-height:100%;border-radius:8px}
+#lb .big{width:min(1700px,100%);max-height:100%;overflow:auto}
+#lb .big figure{margin:0;cursor:zoom-out}
+
+#set{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
+#set.open{display:flex}
+.card{width:100%;max-width:430px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px}
+.card h3{margin:0 0 4px;font-size:15px}
+.card .sub{margin:0 0 14px;color:var(--muted);font-size:12.5px}
+.f{margin:0 0 11px}
+.f label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
+.f input,.f select{width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;outline:none}
+.f input:focus,.f select:focus{border-color:#5d4c54}
+.f small{display:block;color:var(--muted);font-size:11.5px;margin-top:4px}
+.btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.btn{padding:7px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--ink);font-weight:600}
+#chk{font-size:12.5px;white-space:pre-wrap}
+#chk:not(:empty){margin-top:10px;padding:9px 11px;border-radius:9px;background:var(--panel2);border:1px solid var(--line)}
+#chk .ok{color:var(--ok)} #chk .bad{color:var(--danger)}
+
+/* голос */
+.ib.muted{color:#6f686d}
+.ib.mic.listening{color:#fff;background:#c2405f;border-color:#c2405f;animation:pulse 1.3s infinite}
+.ib.mic.recognizing{color:var(--accent);background:var(--panel2);border-color:var(--line)}
+.ib.mic.recognizing svg{animation:blink 1.1s infinite}
+.ib.mic.off{opacity:.45}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(194,64,95,.55)}70%{box-shadow:0 0 0 9px rgba(194,64,95,0)}100%{box-shadow:0 0 0 0 rgba(194,64,95,0)}}
+.vbar{display:none;align-items:center;gap:9px;margin:0 0 9px;padding:6px 6px 6px 11px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);font-size:12.5px;color:#d8d1d5}
+.vbar.show{display:flex}
+.vbar .txt{flex:1}
+.vbar button{padding:3px 11px;border-radius:8px;border:1px solid var(--line);background:var(--panel3);font-size:12.5px}
+.vbar.listening{border-color:rgba(194,64,95,.6)}
+.eq{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.eq i{width:3px;background:var(--accent);border-radius:2px;animation:eq .9s infinite ease-in-out}
+.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}
+.vbar.listening .eq i{background:#ff6f8e}
+.vbar.recognizing .eq i{animation:blink 1.1s infinite;height:4px}
+@keyframes eq{0%,100%{height:3px}50%{height:12px}}
+.card h3.sec{margin:20px 0 4px;padding-top:16px;border-top:1px solid var(--line)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.f.chk label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer}
+.f.chk input{width:auto;margin:0;accent-color:var(--accent)}
+.pick{display:flex;gap:6px}
+.pick select{flex:1;min-width:0}
+.pick .btn{flex:none;padding:7px 10px}
+.f input[type=range]{padding:0;height:34px;accent-color:var(--accent);background:none;border:0}
+#vStatus{white-space:pre-wrap}
+#vStatus.bad{color:#f3c27f}
+.vonly{display:none}
+body.voice .vonly{display:block}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand"><b></b>Репетитор</div>
+  <button class="ib" id="bVoice" title="Озвучка ответов"></button>
+  <button class="ib" id="bNew" title="Новый разговор"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="ib" id="bPin" title="Поверх всех окон"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8"/></svg></button>
+  <button class="ib" id="bSet" title="Подключение и настройки"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button>
+</div>
+
+<main id="log">
+  <div class="empty" id="empty">
+    <h2>Покажи, что у тебя на экране</h2>
+    <p>Нажми <span class="kbd" data-hotkey>F9</span> в любой программе, и я сделаю снимок её окна.</p>
+    <p>Ещё можно вставить картинку через <span class="kbd">Ctrl</span>+<span class="kbd">V</span>, перетащить файл сюда или нажать кнопку с камерой.</p>
+    <p>Потом напиши вопрос и нажми <span class="kbd">Enter</span>.</p>
+    <p class="vonly">Или нажми <span class="kbd" data-vhotkey>F10</span> и спроси голосом: я сниму окно, выслушаю вопрос и отвечу вслух.</p>
+  </div>
+</main>
+
+<div class="composer">
+  <div class="vbar" id="vbar"><span class="eq"><i></i><i></i><i></i></span><span class="txt" id="vtxt"></span><button id="vbtn"></button></div>
+  <div id="atts"></div>
+  <div class="mchip" id="mchip"><span>Пометки сейчас на экране, поверх окна</span><button id="mHide" type="button">Убрать</button></div>
+  <div class="row">
+    <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+    <button class="ib mic" id="bMic" title="Спросить голосом"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
+    <textarea id="in" rows="1" placeholder="Спроси что-нибудь…"></textarea>
+    <button class="send" id="bSend" title="Отправить (Enter)"></button>
+  </div>
+  <div class="hint" id="hint"></div>
+</div>
+
+<div id="toast"></div>
+<div id="lb"></div>
+
+<div id="set">
+  <div class="card">
+    <h3>Подключение к модели</h3>
+    <p class="sub">Данные из личного кабинета провайдера (например, DDTokens). Ключ хранится только у тебя на компьютере, в файле config.json.</p>
+    <div class="f"><label for="sFmt">Формат API</label>
+      <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option></select>
+      <small>Если не знаешь, начни с OpenAI-совместимого: его понимают почти все провайдеры.</small></div>
+    <div class="f"><label for="sUrl">Адрес API</label><input id="sUrl" placeholder="https://…/v1" spellcheck="false"></div>
+    <div class="f"><label for="sKey">Ключ</label><input id="sKey" type="password" placeholder="sk-…" spellcheck="false"></div>
+    <div class="f"><label for="sModel">Модель</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
+      <small>Название точно как в кабинете провайдера. Модель должна понимать картинки.</small></div>
+    <div class="f"><label for="sHot">Горячая клавиша снимка</label><input id="sHot" placeholder="F9" spellcheck="false">
+      <small>Например F9, Ctrl+Alt+S или Ctrl+Shift+Q.</small></div>
+    <div class="f chk"><label><input type="checkbox" id="sMarks"> Показывать пометки прямо на экране, поверх окна программы</label></div>
+    <div id="chk"></div>
+
+    <h3 class="sec">Голос</h3>
+    <p class="sub" id="vStatus"></p>
+    <div class="f chk"><label><input type="checkbox" id="vOn"> Включить голос</label></div>
+    <div class="grid2">
+      <div class="f"><label for="vHot">Клавиша вопроса голосом</label><input id="vHot" placeholder="F10" spellcheck="false"></div>
+      <div class="f"><label for="vReply">Отвечать вслух</label>
+        <select id="vReply"><option value="short">коротко, главное</option><option value="full">весь ответ</option><option value="off">не озвучивать</option></select></div>
+    </div>
+    <div class="f chk"><label><input type="checkbox" id="vAuto"> Сразу отправлять вопрос, когда я договорю</label></div>
+    <div class="f"><label for="vEngine">Чем озвучивать</label>
+      <select id="vEngine"><option value="silero">Silero: на компьютере, без интернета</option><option value="fish">Fish Audio: голос из библиотеки, онлайн</option></select></div>
+    <div class="fishonly">
+      <div class="f"><label for="vFishKey">Ключ API Fish Audio</label><input id="vFishKey" type="password" autocomplete="off" spellcheck="false" placeholder="ключ из раздела для разработчиков">
+        <small>fish.audio, раздел Developers, API Keys. Бесплатная модель s3-pro-free, платить ничего не нужно.</small></div>
+      <div class="f"><label for="vFishVoice">Голос: ссылка на его страницу на fish.audio</label><input id="vFishVoice" spellcheck="false" placeholder="https://fish.audio/m/...">
+        <small>Можно вставить и просто ID голоса. Текст ответов для озвучки уходит на сервер Fish Audio.</small></div>
+    </div>
+    <div class="rvconly">
+    <div class="f"><label for="vModel">Голос (модель RVC)</label>
+      <div class="pick"><select id="vModel"></select><button class="btn" id="vModelAdd" type="button" title="Выбрать файл .pth">Файл…</button></div>
+      <small>Файлы .pth и .index лежат в Applio\logs\имя_модели. Можно просто положить их в папку voices рядом с репетитором.</small></div>
+    <div class="f"><label for="vIndex">Индекс тембра</label>
+      <div class="pick"><select id="vIndex"></select><button class="btn" id="vIndexAdd" type="button" title="Выбрать файл .index">Файл…</button></div></div>
+    <div class="grid2">
+      <div class="f"><label for="vPitch">Высота, полутоны</label><input id="vPitch" type="number" min="-12" max="12" step="1">
+        <small>Если голос ниже нужного, прибавь 2-4.</small></div>
+      <div class="f"><label for="vRate">Похожесть тембра: <b id="vRateV"></b></label><input id="vRate" type="range" min="0" max="1" step="0.01">
+        <small>Больше: ближе к модели, но бывают призвуки.</small></div>
+    </div>
+    </div>
+    <div class="f"><label for="vSpk" id="vSpkLabel">Основа: диктор Silero, из которого модель делает голос</label><select id="vSpk"></select></div>
+    <div class="f"><label for="vStt">Распознавание речи</label>
+      <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
+    <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="vTest">Проверить голос</button></div>
+
+    <div class="btns">
+      <button class="btn" id="sCheck">Проверить связь</button>
+      <button class="btn" id="sClose">Закрыть</button>
+      <button class="btn primary" id="sSave">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const ICON_SEND = '<svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const ICON_STOP = '<svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
+const $ = s => document.querySelector(s);
+const log = $('#log'), input = $('#in'), sendBtn = $('#bSend');
+const emptyTpl = $('#empty').cloneNode(true);
+const ICON_VOICE = '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.5 7.5 0 0 1 0 10.4"/></svg>';
+const ICON_MUTED = '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
+const SPEAKER_NAMES = {aidar: 'Айдар, мужской', eugene: 'Евгений, мужской', baya: 'Бая, женский', kseniya: 'Ксения, женский', xenia: 'Ксения 2, женский'};
+const S = {atts: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
+           info: {hotkey_display: 'F9', hotkey_error: '', on_top: true, default_question: '',
+                  voice_hotkey_display: 'F10', voice_hotkey_error: '', voice_enabled: true, voice_muted: false,
+                  voice: {state: 'off'}}};
+
+const api = () => window.pywebview && window.pywebview.api;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 140;
+function toBottom(force){ if (force || nearBottom()) log.scrollTop = log.scrollHeight; }
+function toast(t, ms = 2600){ const el = $('#toast'); el.textContent = t; el.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), ms); }
+function hideEmpty(){ const e = $('#empty'); if (e) e.remove(); }
+
+/* ---------- вложения ---------- */
+function renderAtts(){
+  const box = $('#atts'); box.innerHTML = '';
+  S.atts.forEach((a, i) => {
+    const d = document.createElement('div'); d.className = 'att';
+    d.innerHTML = `<img src="${esc(a.url)}" title="${esc(a.label)}"><button title="Убрать">✕</button>`;
+    d.querySelector('img').onclick = () => openImg(a.url);
+    d.querySelector('button').onclick = () => { S.atts.splice(i, 1); renderAtts(); };
+    box.appendChild(d);
+  });
+  updateSend();
+}
+function updateSend(){
+  if (S.busy){ sendBtn.className = 'send stop'; sendBtn.innerHTML = ICON_STOP; sendBtn.title = 'Остановить'; sendBtn.disabled = false; }
+  else { sendBtn.className = 'send'; sendBtn.innerHTML = ICON_SEND; sendBtn.title = 'Отправить (Enter)';
+    sendBtn.disabled = !input.value.trim() && !S.atts.length; }
+}
+function autosize(){ input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight + 2, 180) + 'px'; }
+const readFile = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+async function addFiles(files, label){
+  for (const f of files){
+    if (!f || !f.type.startsWith('image/')) continue;
+    if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
+    const a = await api().add_image(await readFile(f), label);
+    if (a && a.error) toast(a.error, 4000); else if (a) app.addAttachment(a, true);
+  }
+}
+
+/* ---------- сообщения ---------- */
+function addUser(text, atts){
+  hideEmpty();
+  const m = document.createElement('div'); m.className = 'msg user';
+  if (atts.length){
+    const t = document.createElement('div'); t.className = 'thumbs';
+    atts.forEach(a => { const im = document.createElement('img'); im.src = a.url; im.title = a.label; im.onclick = () => openImg(a.url); t.appendChild(im); });
+    m.appendChild(t);
+  }
+  if (text){ const b = document.createElement('div'); b.className = 'bubble'; b.textContent = text; m.appendChild(b); }
+  log.appendChild(m); toBottom(true);
+}
+function startAi(body){
+  if (!body){
+    const m = document.createElement('div'); m.className = 'msg ai';
+    m.innerHTML = '<div class="who"><b></b>Репетитор</div><div class="body"></div>';
+    log.appendChild(m); body = m.querySelector('.body');
+  }
+  body.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
+  S.cur = body; S.raw = ''; S.busy = true; updateSend(); toBottom(true);
+}
+function finish(){
+  S.cur = null; S.busy = false; updateSend();
+  if (S.pending !== null){ const t = S.pending; S.pending = null; setTimeout(() => send(t), 30); }
+  else input.focus();
+}
+function preview(raw){
+  return raw
+    .replace(/```[ \t]*speak[^\n]*(?:\n[\s\S]*?)?(?:```|$)/gi, '')
+    .replace(/```[ \t]*mouse[^\n]*\n[\s\S]*?```/gi, '\n✎ показ мышкой готов\n')
+    .replace(/```[ \t]*mouse[^\n]*\n[\s\S]*$/i, '\n✎ готовлю показ мышкой…\n')
+    .replace(/```[ \t]*(illustrator|jsx|extendscript)[^\n]*\n[\s\S]*?```/gi, '\n✎ действие для Illustrator готово\n')
+    .replace(/```[ \t]*(illustrator|jsx|extendscript)[^\n]*\n[\s\S]*$/i, '\n✎ готовлю действие для Illustrator…\n')
+    .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*?```/gi, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ схема готова\n' : '\n✎ пометки готовы\n')
+    .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*$/i, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ рисую схему…\n' : '\n✎ рисую пометки…\n')
+    .replace(/`{1,3}[A-Za-z]*$/, '')
+    .replace(/^\s+/, '');
+}
+function wire(root){
+  root.querySelectorAll('figure.annot, figure.diagram').forEach(f => f.onclick = () => openNode(f));
+  root.querySelectorAll('figure.annot[data-screen]').forEach(f => {
+    const b = document.createElement('button');
+    b.className = 'onscreen'; b.type = 'button'; b.textContent = 'Показать на экране';
+    b.onclick = async e => {
+      e.stopPropagation();
+      if (!api()) return;
+      const r = await api().show_marks(f.dataset.screen);
+      if (r && r.error) toast(r.error, 5000); else if (r && r.ok) app.marksShown(f.dataset.screen, r.seconds);
+    };
+    f.after(b);
+  });
+  root.querySelectorAll('.aimouse[data-mouse]').forEach(card => {
+    const run = card.querySelector('.airun'), res = card.querySelector('.aires');
+    run.onclick = async () => {
+      if (!api()) return;
+      card.querySelector('.ailog').innerHTML = ''; res.className = 'aires'; res.textContent = '';
+      run.disabled = true; run.textContent = 'Показываю…';
+      const r = await api().run_mouse(card.dataset.mouse);
+      if (!r || !r.ok){ run.disabled = false; run.textContent = 'Показать мышкой'; res.className = 'aires bad'; res.textContent = '✕ ' + ((r && r.message) || 'Не получилось начать.'); }
+    };
+  });
+  root.querySelectorAll('.aiscript[data-script]').forEach(card => {
+    const run = card.querySelector('.airun'), res = card.querySelector('.aires');
+    run.onclick = async () => {
+      if (!api()) return;
+      run.disabled = true; run.textContent = 'Выполняю…'; res.className = 'aires'; res.textContent = '';
+      const r = await api().run_script(card.dataset.script);
+      run.disabled = false; run.textContent = 'Выполнить ещё раз';
+      res.className = 'aires ' + (r && r.ok ? 'ok' : 'bad');
+      res.textContent = (r && r.ok ? '✓ ' : '✕ ') + ((r && r.message) || '');
+      card.querySelectorAll('.aifix').forEach(x => x.remove());
+      if (r && r.ok) {
+        res.textContent += '\nНовое лежит на отдельном слое «Репетитор …». Не понравилось: Ctrl+Z в Illustrator или удали этот слой.';
+      } else if (r && r.message && !/не запущен|только в Windows|нет открытого/.test(r.message)) {
+        const fix = document.createElement('button');
+        fix.className = 'aifix'; fix.type = 'button'; fix.textContent = 'Попросить исправить';
+        fix.onclick = () => { if (S.busy) return; input.value = 'Скрипт для Illustrator выдал ошибку: ' + r.message + '\nИсправь его, пожалуйста.'; input.dispatchEvent(new Event('input')); send(); };
+        card.querySelector('.aibtns').appendChild(fix);
+      }
+    };
+  });
+}
+
+async function send(spoken){
+  const byVoice = typeof spoken === 'string';
+  if (S.busy && !byVoice){ if (api()) api().stop(); return; }
+  let text = byVoice ? spoken.trim() : input.value.trim();
+  const atts = S.atts.slice();
+  if (!text && !atts.length) return;
+  if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
+  if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
+  addUser(text, atts);
+  if (!byVoice){ input.value = ''; autosize(); }
+  S.atts = []; renderAtts();
+  S.last = {text, ids: atts.map(a => a.id)};
+  await ask(null);
+}
+async function ask(body){
+  startAi(body);
+  try {
+    const r = await api().send(S.last.text, S.last.ids);
+    if (r && r.error) app.onError(r.error, false);
+  } catch (e) { app.onError('Ошибка связи с программой: ' + e, true); }
+}
+
+const app = {
+  onChunk(t){
+    if (!S.cur) return;
+    S.raw += t;
+    const shown = preview(S.raw);
+    let el = S.cur.querySelector('.streaming');
+    if (!el && !shown.trim()) return;  // пока звучит только устная часть, показываем точки
+    if (!el){ S.cur.innerHTML = '<div class="streaming"></div>'; el = S.cur.firstChild; }
+    el.textContent = shown;
+    toBottom();
+  },
+  onDone(html, note){
+    if (!S.cur) return;
+    S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '');
+    wire(S.cur); finish(); toBottom();
+  },
+  onError(msg, canRetry){
+    if (!S.cur) startAi();
+    const body = S.cur, box = document.createElement('div');
+    box.className = 'err'; box.textContent = msg;
+    if (canRetry && S.last){
+      const b = document.createElement('button'); b.textContent = 'Повторить';
+      b.onclick = () => { if (!S.busy) ask(body); };
+      box.appendChild(b);
+    }
+    body.innerHTML = ''; body.appendChild(box); finish(); toBottom();
+  },
+  onStopped(){ if (S.cur) S.cur.innerHTML = '<div class="note">Остановлено.</div>'; finish(); },
+  addAttachment(a, quiet){
+    S.atts.push(a); renderAtts(); input.focus();
+    if (!quiet) toast('Снимок добавлен: ' + a.label);
+  },
+  sendNow(){ send(); },
+  notice(t){ toast(t, 4500); },
+  mouseStep(key, n, say){
+    const card = document.querySelector('.aimouse[data-mouse="' + key + '"]');
+    if (!card) return;
+    const li = document.createElement('li'); li.textContent = say; card.querySelector('.ailog').appendChild(li);
+  },
+  mouseDone(key, ok, summary, steps){
+    const card = document.querySelector('.aimouse[data-mouse="' + key + '"]');
+    if (!card) return;
+    const run = card.querySelector('.airun'), res = card.querySelector('.aires');
+    run.disabled = false; run.textContent = 'Показать ещё раз';
+    res.className = 'aires ' + (ok ? 'ok' : 'bad');
+    res.textContent = (ok ? '✓ ' : '■ ') + summary;
+    card.scrollIntoView({block: 'nearest'});
+  },
+  marksShown(key, seconds){
+    clearTimeout(S.marksTimer);
+    $('#mchip').classList.toggle('show', !!key);
+    if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
+  },
+  setInfo(info){ Object.assign(S.info, info || {}); $('#bPin').classList.toggle('on', !!S.info.on_top); applyHint(); renderVoice(); },
+  setVoice(st){ S.info.voice = st || {state: 'off'}; applyHint(); renderVoice(); if ($('#set').classList.contains('open')) renderVoiceStatus(); },
+  voiceState(state){ S.vstate = state || 'idle'; renderVoice(); },
+  speaking(v){ S.speaking = !!v; renderVoice(); },
+  voiceQuestion(text, atts, autoSend){
+    (atts || []).forEach(a => S.atts.push(a)); renderAtts();
+    if (!autoSend){
+      input.value = (input.value.trim() ? input.value.trim() + ' ' : '') + text;
+      autosize(); updateSend(); input.focus(); return;
+    }
+    if (S.busy){ S.pending = text; if (api()) api().stop(); return; }
+    send(text);
+  },
+  addUser, startAi,
+};
+window.app = app;
+
+function voiceOn(){ const v = S.info.voice || {}; return S.info.voice_enabled && !['off', 'missing'].includes(v.state); }
+function applyHint(){
+  const hk = S.info.hotkey_display || 'F9', vhk = S.info.voice_hotkey_display || 'F10';
+  document.querySelectorAll('[data-hotkey]').forEach(e => e.textContent = hk);
+  document.querySelectorAll('[data-vhotkey]').forEach(e => e.textContent = vhk);
+  document.body.classList.toggle('voice', voiceOn());
+  const h = $('#hint'), v = S.info.voice || {};
+  if (S.info.hotkey_error){ h.className = 'hint warn'; h.textContent = S.info.hotkey_error; return; }
+  if (voiceOn() && S.info.voice_hotkey_error){ h.className = 'hint warn'; h.textContent = 'Голос: ' + S.info.voice_hotkey_error; return; }
+  let tail = `<span class="kbd">Ctrl</span>+<span class="kbd">V</span> картинка · <span class="kbd">Enter</span> отправить`;
+  if (voiceOn()){
+    if (v.can_listen) tail = `<span class="kbd">${esc(vhk)}</span> спросить голосом · <span class="kbd">Enter</span> отправить`;
+    else if (v.state === 'error' || /ошибка/.test(v.stt || '')) tail += ' · голос: ошибка, см. настройки';
+    else tail += ' · голос загружается…';
+  }
+  h.className = 'hint'; h.innerHTML = `<span class="kbd">${esc(hk)}</span> снимок окна · ` + tail;
+}
+function renderVoice(){
+  const v = S.info.voice || {}, on = voiceOn();
+  const bv = $('#bVoice'), muted = !!S.info.voice_muted || S.info.voice_reply === 'off';
+  bv.style.display = S.info.voice_enabled && v.state !== 'off' ? '' : 'none';
+  bv.innerHTML = muted ? ICON_MUTED : ICON_VOICE;
+  bv.classList.toggle('muted', muted || !on);
+  bv.title = !on ? 'Голос не установлен' : (muted ? 'Ответы без звука. Нажми, чтобы включить' : 'Ответы звучат вслух. Нажми, чтобы выключить');
+  const mic = $('#bMic');
+  mic.style.display = S.info.voice_enabled && v.state !== 'off' ? '' : 'none';
+  mic.classList.toggle('listening', S.vstate === 'listening');
+  mic.classList.toggle('recognizing', S.vstate === 'recognizing');
+  mic.classList.toggle('off', !v.can_listen);
+  mic.title = S.vstate === 'listening' ? 'Закончить вопрос' : `Спросить голосом (${S.info.voice_hotkey_display || 'F10'} делает ещё и снимок окна)`;
+  const bar = $('#vbar'), txt = $('#vtxt'), btn = $('#vbtn');
+  bar.className = 'vbar';
+  if (S.vstate === 'listening'){ bar.classList.add('show', 'listening'); txt.textContent = 'Слушаю, говори. Замолчишь, и я отправлю вопрос.'; btn.textContent = 'Готово'; btn.style.display = ''; }
+  else if (S.vstate === 'recognizing'){ bar.classList.add('show', 'recognizing'); txt.textContent = 'Разбираю, что ты сказала…'; btn.style.display = 'none'; }
+  else if (S.speaking){ bar.classList.add('show'); txt.textContent = 'Отвечаю голосом'; btn.textContent = 'Тише'; btn.style.display = ''; }
+}
+function voiceStatusText(v){
+  v = v || {};
+  if (v.state === 'off') return ['Голос выключен.', false];
+  if (v.state === 'missing'){
+    const miss = (v.missing || []).join(', '), dir = S.info.app_dir || '';
+    return ['Голосовая часть не установлена' + (dir ? ' в папке ' + dir : '') + '.' +
+      (miss ? '\nНе хватает: ' + miss + '.' : '') +
+      '\nЗакрой репетитор и запусти install_voice.bat из этой же папки: скачаются библиотеки и модели, это несколько гигабайт.' +
+      '\nЕсли голос уже ставился в другую папку, скопируй новые файлы туда, а эту копию удали.', true];
+  }
+  if (v.state === 'loading') return ['Загружается: ' + (v.note || '…'), false];
+  if (v.state === 'error') return ['Ошибка: ' + (v.note || v.tts_error || 'голос не загрузился') + '\nПодробности в tutor.log.', true];
+  const lines = [];
+  if (v.engine === 'fish' && v.fish) lines.push('Озвучка: Fish Audio, голос ' + v.fish.slice(0, 8) + '…');
+  else if (v.can_speak) lines.push('Озвучка: ' + (v.rvc ? `модель ${v.rvc} (${v.rvc_gpu ? 'видеокарта' : 'процессор'})` : 'диктор Silero без модели голоса'));
+  else if (v.tts_error) lines.push(v.tts_error);
+  if (v.fish_error) lines.push(v.fish_error);
+  lines.push('Распознавание: ' + (v.stt || '…'));
+  if (v.note) lines.push(v.note);
+  if (v.warning) lines.push('Внимание: ' + v.warning);
+  return [lines.join('\n'), !!(v.warning || v.tts_error || v.fish_error || !v.can_listen && /ошибка/.test(v.stt || ''))];
+}
+function renderVoiceStatus(){
+  const [t, bad] = voiceStatusText(S.info.voice), el = $('#vStatus');
+  el.textContent = t; el.classList.toggle('bad', bad);
+}
+
+/* ---------- просмотр картинок ---------- */
+function openImg(src){ const lb = $('#lb'); lb.innerHTML = ''; const im = document.createElement('img'); im.src = src; lb.appendChild(im); lb.classList.add('open'); }
+function openNode(node){ const lb = $('#lb'); lb.innerHTML = ''; const d = document.createElement('div'); d.className = 'big';
+  d.appendChild(node.cloneNode(true)); lb.appendChild(d); lb.classList.add('open'); }
+$('#lb').onclick = () => $('#lb').classList.remove('open');
+
+/* ---------- настройки ---------- */
+function fillSelect(sel, items, value, emptyLabel, label){
+  sel.innerHTML = '';
+  if (emptyLabel !== null){ const o = document.createElement('option'); o.value = ''; o.textContent = emptyLabel; sel.appendChild(o); }
+  items.forEach(it => { const o = document.createElement('option'); o.value = it; o.textContent = label ? label(it) : it; sel.appendChild(o); });
+  if (value && !items.includes(value)){ const o = document.createElement('option'); o.value = value; o.textContent = value + ' (файл не найден)'; sel.appendChild(o); }
+  sel.value = value || '';
+}
+function fillVoiceFiles(files, model, index){
+  files = files || {models: [], indexes: []};
+  fillSelect($('#vModel'), files.models || [], model, 'без модели (обычный диктор)');
+  fillSelect($('#vIndex'), files.indexes || [], index, 'без индекса');
+}
+function showRate(){ $('#vRateV').textContent = Number($('#vRate').value).toFixed(2); }
+function syncEngine(){
+  const fish = $('#vEngine').value === 'fish';
+  document.querySelectorAll('.fishonly').forEach(e => e.style.display = fish ? '' : 'none');
+  document.querySelectorAll('.rvconly').forEach(e => e.style.display = fish ? 'none' : '');
+  const m = ($('#vModel').value || '').replace(/^.*[\\/]/, '').replace(/\.pth$/i, '');
+  $('#vSpkLabel').textContent = fish
+    ? 'Запасной голос, если Fish Audio не ответит: Silero' + (m ? ' через модель ' + m : '')
+    : 'Основа: диктор Silero, из которого модель делает голос';
+}
+async function openSettings(){
+  const s = api() ? await api().get_settings() : {};
+  $('#sFmt').value = s.api_format || 'openai'; $('#sUrl').value = s.base_url || ''; $('#sKey').value = s.api_key || '';
+  $('#sModel').value = s.model || ''; $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
+  $('#sMarks').checked = s.screen_marks !== false;
+  $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
+  $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
+  fillVoiceFiles(s.files, s.rvc_model || '', s.rvc_index || '');
+  $('#vPitch').value = s.rvc_pitch ?? 0; $('#vRate').value = s.rvc_index_rate ?? 0.66; showRate();
+  const speakers = (s.voice && s.voice.speakers) || Object.keys(SPEAKER_NAMES);
+  fillSelect($('#vSpk'), speakers, s.tts_speaker || 'aidar', null, k => SPEAKER_NAMES[k] || k);
+  $('#vStt').value = s.stt_model || 'auto';
+  $('#vEngine').value = s.tts_engine === 'fish' ? 'fish' : 'silero';
+  $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || '';
+  syncEngine();
+  if (s.voice) S.info.voice = s.voice;
+  renderVoiceStatus();
+  $('#set').classList.add('open'); setTimeout(() => (s.base_url ? $('#sModel') : $('#sUrl')).focus(), 50);
+}
+const closeSettings = () => $('#set').classList.remove('open');
+$('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
+const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
+  voice_reply: $('#vReply').value, voice_auto_send: $('#vAuto').checked, rvc_model: $('#vModel').value,
+  rvc_index: $('#vIndex').value, rvc_pitch: parseInt($('#vPitch').value || '0', 10) || 0,
+  rvc_index_rate: Number($('#vRate').value), tts_speaker: $('#vSpk').value, stt_model: $('#vStt').value,
+  tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim()});
+const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
+                          model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
+                          screen_marks: $('#sMarks').checked}, voiceForm());
+function checkHtml(r){
+  if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
+  let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
+  if (r.image_ok) h += '\n<span class="ok">✓ Картинки видит.</span> На вопрос про круг: «' + esc(r.image) + '»';
+  else if (r.error) h += '\n<span class="bad">✕ ' + esc(r.error) + '</span>';
+  else h += '\n<span class="bad">? Похоже, картинки модель не видит</span> (ответ: «' + esc(r.image) + '»). Попробуй другую модель или другой формат API.';
+  return h;
+}
+$('#sCheck').onclick = async () => {
+  if (!api()) return;
+  const btn = $('#sCheck'); btn.disabled = true; $('#chk').textContent = 'Проверяю, это займёт несколько секунд…';
+  try { $('#chk').innerHTML = checkHtml(await api().check(formData())); }
+  finally { btn.disabled = false; }
+};
+$('#sSave').onclick = async () => {
+  const d = formData();
+  if (!d.base_url || !d.api_key || !d.model){ $('#chk').innerHTML = '<span class="bad">Заполни адрес, ключ и модель.</span>'; return; }
+  if (!api()) return;
+  const r = await api().save_settings(d);
+  if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
+  app.setInfo(r); closeSettings(); toast('Сохранено');
+};
+$('#sClose').onclick = closeSettings;
+$('#bSet').onclick = openSettings;
+$('#vRate').oninput = showRate;
+$('#vEngine').onchange = syncEngine;
+async function addVoiceFile(kind){
+  if (!api()) return;
+  const r = await api().pick_voice_file(kind);
+  if (!r || r.cancel) return;
+  if (r.error){ toast(r.error, 4500); return; }
+  const model = kind === 'model' ? r.name : $('#vModel').value, index = kind === 'index' ? r.name : $('#vIndex').value;
+  fillVoiceFiles(r.files, model, index);
+  toast('Файл добавлен в папку voices');
+}
+$('#vModelAdd').onclick = () => addVoiceFile('model');
+$('#vIndexAdd').onclick = () => addVoiceFile('index');
+$('#vTest').onclick = async () => {
+  if (!api()) return;
+  const r = await api().voice_test(voiceForm());
+  if (r && r.error){ toast(r.error, 5000); return; }
+  toast('Сейчас скажу пробную фразу. Если голос ещё загружается, это займёт немного времени.', 4500);
+};
+
+/* ---------- кнопки и клавиши ---------- */
+sendBtn.onclick = () => send();
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); if (!S.busy) send(); }
+});
+input.addEventListener('input', () => { autosize(); updateSend(); });
+$('#bNew').onclick = async () => {
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  if (api()) await api().new_chat();
+  log.innerHTML = ''; log.appendChild(emptyTpl.cloneNode(true)); applyHint(); toast('Начали новый разговор');
+};
+$('#bPin').onclick = async () => {
+  const v = !S.info.on_top; S.info.on_top = v; $('#bPin').classList.toggle('on', v);
+  if (api()) await api().set_on_top(v);
+  toast(v ? 'Окно всегда поверх остальных' : 'Обычное окно');
+};
+$('#bSnap').onclick = async () => {
+  if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
+  const a = await api().snap();
+  if (a && a.error) toast(a.error, 4500); else if (a) app.addAttachment(a);
+};
+$('#bMic').onclick = async () => {
+  if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
+  const r = await api().mic();
+  if (r && r.error) toast(r.error, 5000);
+};
+$('#vbtn').onclick = () => {
+  if (!api()) return;
+  if (S.vstate === 'listening') api().mic(); else api().stop_speaking();
+};
+$('#bVoice').onclick = async () => {
+  if (!api()) return;
+  const v = S.info.voice || {};
+  if (v.state === 'missing'){ toast('Голос не установлен: закрой репетитор и запусти install_voice.bat', 5000); return; }
+  if (S.info.voice_reply === 'off'){ toast('В настройках выбрано «не озвучивать»', 4000); openSettings(); return; }
+  const r = await api().set_muted(!S.info.voice_muted);
+  app.setInfo(r); toast(S.info.voice_muted ? 'Отвечаю молча' : 'Отвечаю вслух');
+};
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape'){
+    const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open');
+    $('#lb').classList.remove('open'); closeSettings();
+    if (!open && S.speaking && api()) api().stop_speaking();
+  }
+});
+document.addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile());
+  if (files.length){ e.preventDefault(); addFiles(files, 'вставленная картинка'); }
+});
+let dragDepth = 0;
+document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dropping'); });
+document.addEventListener('dragleave', () => { if (--dragDepth <= 0){ dragDepth = 0; document.body.classList.remove('dropping'); } });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping');
+  addFiles([...(e.dataTransfer?.files || [])], 'картинка из файла');
+});
+
+window.addEventListener('pywebviewready', async () => {
+  try {
+    const info = await api().ready();
+    app.setInfo(info);
+    if (info.needs_setup) openSettings();
+  } catch (e) { toast('Не получилось связаться с программой: ' + e, 5000); }
+  input.focus();
+});
+applyHint(); renderVoice(); updateSend(); autosize();
+</script>
+</body>
+</html>

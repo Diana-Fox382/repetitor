@@ -1,0 +1,48 @@
+import tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+UI = Path(tempfile.gettempdir()) / "rep_ui"
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    pg = b.new_page(viewport={"width": 480, "height": 800})
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto((UI / "index.html").as_uri())
+    r = {}
+    pg.evaluate("app.addUser('вопрос', []); app.startAi();")
+    r["busy_button_is_stop"] = pg.evaluate("document.querySelector('#bSend').classList.contains('stop')")
+    pg.evaluate("app.onChunk('Смотри.\\n\\n```svg\\n<svg viewBox=\"0 0 10 10\">')")
+    r["drawing_hint"] = pg.evaluate("document.querySelector('.streaming').textContent")
+    pg.evaluate("app.onChunk('<rect/></svg>\\n```\\nДальше ```overlay 1\\n<circle/>\\n``` конец')")
+    r["done_hints"] = pg.evaluate("document.querySelector('.streaming').textContent")
+    pg.evaluate("app.onDone('<p>ok</p>', 'Ответ обрезан')")
+    r["after_done"] = pg.evaluate("[document.querySelector('.msg.ai .md').innerHTML, document.querySelector('.msg.ai .note').textContent, document.querySelector('#bSend').classList.contains('stop')]")
+    pg.evaluate("window.S_last = true")
+    # ошибка с повтором: подменяем pywebview api
+    pg.evaluate("""window.pywebview = {api: {send: async () => ({ok:true}), stop: async()=>true}};
+                   document.querySelector('#in').value='снова'; document.querySelector('#in').dispatchEvent(new Event('input'));""")
+    pg.evaluate("document.querySelector('#bSend').click()")
+    pg.wait_for_timeout(100)
+    pg.evaluate("app.onError('Ошибка 429. Слишком много запросов.', true)")
+    r["error_box"] = pg.evaluate("[...document.querySelectorAll('.err')].map(e=>e.textContent)")
+    r["retry_button"] = pg.evaluate("!!document.querySelector('.err button')")
+    pg.evaluate("document.querySelector('.err button').click()")
+    pg.wait_for_timeout(100)
+    r["retry_restarts_typing"] = pg.evaluate("!!document.querySelector('.msg.ai:last-child .typing')")
+    pg.evaluate("app.onStopped()")
+    r["stopped_note"] = pg.evaluate("document.querySelector('.msg.ai:last-child .note').textContent")
+    r["empty_send_disabled"] = pg.evaluate("document.querySelector('#bSend').disabled")
+    r["enter_sends"] = None
+    pg.fill('#in', 'привет'); pg.press('#in', 'Enter')
+    pg.wait_for_timeout(100)
+    r["enter_sends"] = pg.evaluate("[...document.querySelectorAll('.msg.user .bubble')].map(e=>e.textContent).slice(-1)[0]")
+    pg.evaluate("app.onDone('<p>ответ</p>','')")
+    pg.press('#in', 'Shift+Enter')
+    r["shift_enter_newline"] = pg.evaluate("document.querySelector('#in').value === '\\n'")
+    pg.evaluate("app.setInfo({hotkey_display:'Ctrl+Alt+Q', hotkey_error:''})")
+    r["hint_hotkey"] = pg.evaluate("document.querySelector('#hint').textContent")
+    pg.evaluate("app.setInfo({hotkey_error:'Сочетание занято'})")
+    r["hint_warn"] = pg.evaluate("document.querySelector('#hint').className + ' / ' + document.querySelector('#hint').textContent")
+    for k, v in r.items(): print(f"{k}: {v}")
+    print("page errors:", errs or "none")
+    b.close()

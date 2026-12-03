@@ -1,0 +1,252 @@
+"""Где окно появляется: несколько мониторов с разным масштабом, сохранённое место, самопочинка по F9."""
+import json
+import shutil
+import sys
+import tempfile
+import threading
+import types
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parents[1]
+WORK = Path(tempfile.gettempdir()) / "rep_window_test"
+shutil.rmtree(WORK, ignore_errors=True)
+shutil.copytree(SRC, WORK, ignore=shutil.ignore_patterns("__pycache__", "config.json", "state.json", "*.log",
+                                                         ".git", ".venv", "models", "tests"))
+sys.path.insert(0, str(WORK))
+
+import tutor  # noqa: E402
+import wincapture as wc  # noqa: E402
+
+fails = 0
+
+
+def check(name, cond, extra=""):
+    global fails
+    print(("OK   " if cond else "FAIL ") + name + (f"  [{extra}]" if extra and not cond else ""))
+    if not cond:
+        fails += 1
+
+
+# ------------------------------------------------------------------ чистая геометрия
+# Похоже на три монитора: основной 4K со 150 % посередине, по бокам Full HD со 100 %.
+# Координаты в настоящих пикселях, как их отдаёт Windows.
+MAIN = {"rect": (0, 0, 3840, 2160), "work": (0, 0, 3840, 2112), "scale": 1.5}
+LEFT = {"rect": (-1920, 600, 0, 1680), "work": (-1920, 600, 0, 1640), "scale": 1.0}
+RIGHT = {"rect": (3840, 0, 5760, 1080), "work": (3840, 0, 5760, 1040), "scale": 1.0}
+WORKS = [m["work"] for m in (MAIN, LEFT, RIGHT)]
+
+check("fully on a monitor is visible", wc.title_bar_visible((100, 100, 800, 1300), WORKS))
+check("right of everything is lost", not wc.title_bar_visible((6000, 300, 6720, 1500), WORKS))
+check("in the gap under the right monitor is lost", not wc.title_bar_visible((4000, 1200, 4720, 2000), WORKS))
+check("title bar above the left monitor is lost", not wc.title_bar_visible((-1500, 100, -800, 1300), WORKS))
+check("half off the edge but title bar grabbable", wc.title_bar_visible((3500, 200, 4220, 1400), WORKS))
+check("sliver of 50 px is not enough", not wc.title_bar_visible((3790, 200, 4510, 1400), [MAIN["work"]]))
+check("tiny or broken rect is lost", not wc.title_bar_visible((10, 10, 20, 20), WORKS))
+
+r = wc.default_window_rect((0, 0, 1920, 1040), 1.0, 480, 800)
+check("default on Full HD: right side, centred", r == (1416, 120, 1896, 920), str(r))
+r = wc.default_window_rect(MAIN["work"], 1.5, 480, 800)
+check("default on 4K at 150 %: scaled size", r == (3084, 456, 3804, 1656), str(r))
+r = wc.default_window_rect((0, 0, 1366, 728), 1.0, 480, 800)
+check("small screen: height fits the work area", r[3] - r[1] == 680 and r[1] >= 0 and r[3] <= 728, str(r))
+r = wc.default_window_rect((-1920, 600, 0, 1640), 1.0, 480, 800)
+check("monitor left of the main one: negative x", r[0] < 0 and r[2] <= 0 and wc.title_bar_visible(r, WORKS), str(r))
+
+# Как считал раньше pywebview: размеры экрана в настоящих пикселях, но место окна
+# умножал на масштаб. Основной монитор крайний справа, и окно улетало в пустоту.
+MAIN2 = {"rect": (0, 0, 2560, 1440), "work": (0, 0, 2560, 1392), "scale": 1.25}
+LEFT2 = {"rect": (-1920, 0, 0, 1080), "work": (-1920, 0, 0, 1040), "scale": 1.0}
+LEFT3 = {"rect": (-3840, 0, -1920, 1080), "work": (-3840, 0, -1920, 1040), "scale": 1.0}
+works2 = [m["work"] for m in (MAIN2, LEFT2, LEFT3)]
+old_x, old_y = 2560 - 480 - 24, (1440 - 800) // 2
+s = 1.25
+old_rect = (int(old_x * s), int(old_y * s), int(old_x * s) + int(480 * s), int(old_y * s) + int(800 * s))
+check("old pywebview maths really lost the window", not wc.title_bar_visible(old_rect, works2), str(old_rect))
+new_rect = wc.plan_window_rect(None, works2, MAIN2["work"], 1.25, (480, 800))
+check("new placement is on the cursor monitor", wc.title_bar_visible(new_rect, works2)
+      and new_rect[2] <= 2560 and new_rect[0] >= 0, str(new_rect))
+saved = (-1800, 100, -1300, 900)
+check("visible saved place is kept", wc.plan_window_rect(saved, works2, MAIN2["work"], 1.25, (480, 800)) == saved)
+gone = (-1800, 100, -1300, 900)  # этот монитор отключили
+check("saved place on an unplugged monitor -> cursor monitor",
+      wc.plan_window_rect(gone, [MAIN2["work"]], MAIN2["work"], 1.25, (480, 800)) == new_rect)
+
+# ------------------------------------------------------------------ вызовы Windows на подделке
+# Настоящих мониторов здесь нет, поэтому user32 и shcore подменены. Так проверяется,
+# что код ветки для Windows вообще исполняется: имена, структуры, порядок вызовов.
+import ctypes  # noqa: E402
+from ctypes import wintypes  # noqa: E402
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+
+FAKE_MONS = {11: (MAIN, True, 144), 12: (LEFT, False, 96), 13: (RIGHT, False, 96)}
+
+
+def _set_rect(dst, r):
+    dst.left, dst.top, dst.right, dst.bottom = r
+
+
+class FakeUser32:
+    def __init__(self):
+        self.cursor = (500, 500)
+        self.moves = []
+        self.win = (6000, 300, 6720, 1500)
+        self.iconic = self.zoomed = False
+
+    def EnumDisplayMonitors(self, hdc, clip, proc, lparam):
+        for h in FAKE_MONS:
+            proc(h, None, None, 0)
+        return 1
+
+    def GetMonitorInfoW(self, hmon, ref):
+        mi = ref._obj
+        m, primary, _ = FAKE_MONS[hmon]
+        _set_rect(mi.rcMonitor, m["rect"])
+        _set_rect(mi.rcWork, m["work"])
+        mi.dwFlags = 1 if primary else 0
+        return 1
+
+    def GetCursorPos(self, ref):
+        ref._obj.x, ref._obj.y = self.cursor
+        return 1
+
+    def MonitorFromPoint(self, pt, flags):
+        for h, (m, _, _) in FAKE_MONS.items():
+            l, t, r, b = m["rect"]
+            if l <= pt.x < r and t <= pt.y < b:
+                return h
+        return 11
+
+    def SetWindowPos(self, hwnd, after, x, y, cx, cy, flags):
+        self.moves.append((hwnd, (x, y, x + cx, y + cy), flags))
+        self.win = (x, y, x + cx, y + cy)
+        return 1
+
+    def GetWindowRect(self, hwnd, ref):
+        _set_rect(ref._obj, self.win)
+        return 1
+
+    def IsIconic(self, hwnd):
+        return self.iconic
+
+    def IsZoomed(self, hwnd):
+        return self.zoomed
+
+
+class FakeShcore:
+    def GetDpiForMonitor(self, hmon, kind, rx, ry):
+        rx._obj.value = ry._obj.value = FAKE_MONS[hmon][2]
+        return 0
+
+
+u = FakeUser32()
+wc.IS_WINDOWS, wc.user32, wc.shcore, wc.dwmapi, wc.wintypes = True, u, FakeShcore(), None, wintypes
+wc.MONITORINFO = MONITORINFO
+wc.MONITORENUMPROC = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long)
+
+mons = wc.monitors()
+check("win32: three monitors with work areas and scale",
+      [(m["work"], m["primary"], m["scale"]) for m in mons]
+      == [(MAIN["work"], True, 1.5), (LEFT["work"], False, 1.0), (RIGHT["work"], False, 1.0)], str(mons))
+u.cursor = (-1000, 1000)
+check("win32: cursor area is the left monitor", wc.cursor_work_area() == (LEFT["work"], 1.0))
+r = wc.place_window(7, None, (480, 800))
+check("win32: first start goes to the mouse monitor", r == wc.default_window_rect(LEFT["work"], 1.0, 480, 800)
+      and u.moves[-1] == (7, r, wc.SWP_NOZORDER | wc.SWP_NOACTIVATE), str(u.moves[-1:]))
+u.cursor = (2000, 1000)
+r = wc.place_window(7, (6000, 300, 6720, 1500), (480, 800))
+check("win32: lost saved place -> 4K monitor at 150 %", r == (3084, 456, 3804, 1656), str(r))
+r = wc.place_window(7, (4000, 100, 4500, 900), (480, 800))
+check("win32: visible saved place on the right monitor kept", r == (4000, 100, 4500, 900))
+u.win = (6000, 300, 6720, 1500)
+n = len(u.moves)
+check("win32: lost window is brought back", wc.ensure_on_screen(7, (480, 800)) is True
+      and u.moves[-1][2] & wc.SWP_ASYNCWINDOWPOS and wc.title_bar_visible(u.win, WORKS), str(u.moves[n:]))
+n = len(u.moves)
+check("win32: visible window left alone", wc.ensure_on_screen(7, (480, 800)) is False and len(u.moves) == n)
+u.zoomed = True
+check("win32: maximized window not saved", wc.window_normal_rect(7) is None)
+u.zoomed = False
+check("win32: normal window rect saved", wc.window_normal_rect(7) == u.win)
+u.iconic = True
+check("win32: minimized window left alone", wc.ensure_on_screen(7, (480, 800)) is False)
+u.iconic = False
+orig_info = u.GetMonitorInfoW
+u.GetMonitorInfoW = lambda hmon, ref: 0 if hmon == 12 else orig_info(hmon, ref)  # про один монитор Windows молчит
+u.cursor = (-1000, 1000)
+r = wc.place_window(7, None, (480, 800))
+check("win32: silent monitor -> main monitor instead of a 1-pixel window",
+      r == wc.default_window_rect(MAIN["work"], 1.5, 480, 800), str(r))
+u.GetMonitorInfoW = orig_info
+
+# ------------------------------------------------------------------ запоминание места
+state = tutor.STATE_PATH
+for content, want, name in (
+        ('{"x": 5004, "y": 1020, "width": 480, "height": 800}', None, "old pywebview state ignored"),
+        ('{"v": 2, "rect": [100, 120, 820, 1320]}', (100, 120, 820, 1320), "new state read"),
+        ('{"v": 2, "rect": [100, 120, 150, 1320]}', None, "too narrow state ignored"),
+        ('{"v": 2, "rect": [1, 2, "x", 4]}', None, "broken state ignored"),
+        ('not json', None, "garbage state ignored")):
+    state.write_text(content, "utf-8")
+    got = tutor.load_window_state()
+    check(name, got == want, str(got))
+state.unlink()
+check("no state file -> nothing", tutor.load_window_state() is None)
+check("pywebview gets a safe corner of the main monitor",
+      tutor.initial_geometry({"width": 480, "height": 800}) == (100, 100, 480, 800))
+
+# ------------------------------------------------------------------ подключение к окну
+calls = []
+wc.IS_WINDOWS = True
+wc.place_window = lambda hwnd, saved, size, from_other_thread=False: calls.append(("place", hwnd, saved, size)) or (0, 0, 1, 1)
+wc.find_own_window = lambda title: 77
+api = types.SimpleNamespace(_own_hwnd=None, _cfg={"width": 500, "height": 820}, _window_size=None)
+api._window_size = lambda: tutor.Api._window_size(api)
+
+
+class Handle:
+    def ToInt64(self):
+        return 4242
+
+
+good = types.SimpleNamespace(native=types.SimpleNamespace(Handle=Handle()))
+state.write_text('{"v": 2, "rect": [10, 20, 530, 840]}', "utf-8")
+tutor.Api._before_show(api, good)
+check("before show: window handle from WinForms", api._own_hwnd == 4242)
+check("before show: placed with saved rect and config size",
+      calls[-1] == ("place", 4242, (10, 20, 530, 840), (500, 820)), str(calls[-1:]))
+bad = types.SimpleNamespace(native=None)
+api._own_hwnd = None
+tutor.Api._before_show(api, bad)
+check("before show: falls back to finding the window", api._own_hwnd == 77 and calls[-1][1] == 77)
+wc.place_window = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+tutor.Api._before_show(api, good)
+check("before show: errors do not stop the start", api._own_hwnd == 4242)
+
+wc.window_normal_rect = lambda hwnd: (300, 200, 800, 1000) if hwnd == 4242 else None
+api._own = lambda: tutor.Api._own(api)
+tutor.Api._on_closing(api)
+check("closing: saved in screen pixels", json.loads(state.read_text("utf-8")) == {"v": 2, "rect": [300, 200, 800, 1000]})
+wc.window_normal_rect = lambda hwnd: None  # свёрнуто или развёрнуто
+tutor.Api._on_closing(api)
+check("closing minimized: previous place kept", tutor.load_window_state() == (300, 200, 800, 1000))
+
+order = []
+wc.ensure_on_screen = lambda hwnd, size: order.append(("ensure", hwnd, size)) or True
+wc.focus_window = lambda hwnd: order.append(("focus", hwnd))
+rec = types.SimpleNamespace(public=lambda: {"id": "x"})
+js = []
+hk = types.SimpleNamespace(_capture_lock=threading.Lock(), _capture=lambda target: rec, _work_window=lambda: None,
+                           _own=lambda: 4242, _window_size=lambda: (500, 820), _js=lambda *a: js.append(a),
+                           _cfg={"auto_send": False})
+tutor.Api._hotkey_worker(hk)
+check("F9: lost window is brought back before focusing",
+      order == [("ensure", 4242, (500, 820)), ("focus", 4242)], str(order))
+check("F9: snapshot still attached", js and js[0][0] == "addAttachment")
+
+print(f"\nfails: {fails}")
+sys.exit(1 if fails else 0)

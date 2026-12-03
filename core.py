@@ -1,0 +1,810 @@
+"""Ядро репетитора: настройки, картинки, история разговора, запросы к модели
+и превращение ответа модели в HTML со схемами и пометками на скриншотах.
+
+Модуль не зависит ни от Windows, ни от окна интерфейса, поэтому его можно
+проверять отдельно (это делает check.py).
+"""
+from __future__ import annotations
+
+import base64
+from html import escape as html_escape
+import io
+import json
+import re
+import threading
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterator
+
+import markdown as md
+import requests
+from PIL import Image, ImageDraw
+
+# --------------------------------------------------------------------------
+# Настройки
+# --------------------------------------------------------------------------
+
+DEFAULTS: dict = {
+    "api_format": "openai",          # "openai" (/chat/completions) или "anthropic" (/messages)
+    "base_url": "",
+    "api_key": "",
+    "model": "",
+    "max_tokens": 4096,
+    "retry_attempts": 20,            # сколько раз повторять, если модель перегружена (503)
+    "stream": True,
+    "hotkey": "F9",
+    "auto_send": False,
+    "screen_marks": True,            # показывать пометки прямо поверх окна программы
+    "screen_marks_seconds": 30,      # через сколько секунд они исчезают сами (0: пока не уберёшь)
+    "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
+    "max_image_side": 1568,
+    "max_image_pixels": 1150000,
+    "keep_images_in_last_turns": 2,
+    "always_on_top": True,
+    "width": 480,
+    "height": 800,
+    # голос (нужен install_voice.bat)
+    "voice_enabled": True,
+    "voice_hotkey": "F10",           # спросить голосом про активное окно
+    "voice_reply": "short",          # short: короткая устная версия, full: весь ответ, off: молча
+    "voice_muted": False,
+    "voice_auto_send": True,         # распознанный вопрос сразу отправляется
+    "voice_snapshot": True,          # голосовая клавиша заодно делает снимок окна
+    "tts_speaker": "aidar",          # диктор Silero, из которого RVC делает нужный голос
+    "rvc_model": "",                 # файл .pth из папки voices
+    "rvc_index": "",                 # файл .index из папки voices
+    "rvc_pitch": 0,                  # сдвиг высоты в полутонах
+    "rvc_index_rate": 0.66,          # насколько сильно тянуть тембр к модели
+    "rvc_protect": 0.33,
+    "stt_model": "auto",             # auto, gpu, cpu, cpu-medium
+    "mic_silence_ms": 1200,          # сколько тишины считать концом вопроса
+    "voice_volume": 1.0,
+    "voice_device": "auto",          # auto или cpu
+    "hf_endpoint": "",               # зеркало huggingface.co, если он не открывается
+    "tts_engine": "silero",          # silero: на компьютере; fish: голоса Fish Audio через интернет
+    "fish_api_key": "",              # ключ API Fish Audio
+    "fish_voice": "",                # ID голоса (из ссылки fish.audio/m/<id>)
+    "fish_model": "s3-pro-free",     # бесплатная модель Fish Audio
+    "fish_speed": 1.0,               # скорость речи Fish Audio, 0.5-2
+}
+
+
+def load_config(path: Path) -> dict:
+    cfg = dict(DEFAULTS)
+    if path.exists():
+        data = json.loads(path.read_text("utf-8-sig"))
+        if isinstance(data, dict):
+            cfg.update(data)
+    return cfg
+
+
+def save_config(path: Path, cfg: dict) -> None:
+    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), "utf-8")
+
+
+def needs_setup(cfg: dict) -> bool:
+    return not (cfg.get("base_url") and cfg.get("api_key") and cfg.get("model"))
+
+
+# --------------------------------------------------------------------------
+# Горячие клавиши (только разбор строки; регистрация в wincapture.py)
+# --------------------------------------------------------------------------
+
+_MODS = {"ctrl": 0x2, "control": 0x2, "alt": 0x1, "shift": 0x4, "win": 0x8}
+_MOD_NAMES = [(0x2, "Ctrl"), (0x1, "Alt"), (0x4, "Shift"), (0x8, "Win")]
+_VK: dict[str, int] = {}
+for _c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+    _VK[_c.lower()] = ord(_c)
+for _d in "0123456789":
+    _VK[_d] = ord(_d)
+for _i in range(1, 25):
+    _VK[f"f{_i}"] = 0x6F + _i
+for _i in range(10):
+    _VK[f"num{_i}"] = 0x60 + _i
+_VK.update({
+    "space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "escape": 0x1B,
+    "insert": 0x2D, "ins": 0x2D, "delete": 0x2E, "del": 0x2E, "home": 0x24,
+    "end": 0x23, "pageup": 0x21, "pagedown": 0x22, "pause": 0x13,
+    "printscreen": 0x2C, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "`": 0xC0, "~": 0xC0, "-": 0xBD, "=": 0xBB, "[": 0xDB, "]": 0xDD,
+    ";": 0xBA, "'": 0xDE, ",": 0xBC, ".": 0xBE, "/": 0xBF, "\\": 0xDC,
+})
+# Клавиши, которые можно назначить без Ctrl/Alt/Shift: они не мешают печатать.
+_SAFE_ALONE = {f"f{i}" for i in range(1, 25)} | {"pause", "insert", "ins", "printscreen"}
+
+
+def parse_hotkey(text: str) -> tuple[int, int, str]:
+    """'Ctrl+Alt+S' -> (модификаторы, код клавиши, красивое название)."""
+    parts = [p.strip().lower() for p in str(text).split("+") if p.strip()]
+    if not parts:
+        raise ValueError("не указано сочетание")
+    mods, keys = 0, []
+    for p in parts:
+        if p in _MODS:
+            mods |= _MODS[p]
+        else:
+            keys.append(p)
+    if len(keys) != 1:
+        raise ValueError("нужна ровно одна обычная клавиша, например Ctrl+Alt+S или F9")
+    key = keys[0]
+    if key not in _VK:
+        raise ValueError(f"не знаю клавишу «{key}»")
+    if not mods and key not in _SAFE_ALONE:
+        raise ValueError("одну букву или цифру без Ctrl/Alt/Shift назначать нельзя: она перестанет печататься")
+    shown = [name for bit, name in _MOD_NAMES if mods & bit]
+    shown.append(key.upper() if len(key) <= 3 else key.capitalize())
+    return mods, _VK[key], "+".join(shown)
+
+
+# --------------------------------------------------------------------------
+# Картинки
+# --------------------------------------------------------------------------
+
+MAX_IMAGE_BYTES = 3_500_000  # с запасом до лимита API на одну картинку
+
+
+@dataclass
+class ImageRec:
+    id: str
+    url: str          # адрес для интерфейса: tmp/<id>.png
+    b64: str
+    media_type: str
+    w: int
+    h: int
+    label: str        # «окно Adobe Illustrator …», «вставленная картинка» и т.п.
+    screen: tuple | None = None   # где на экране был снимок (l, t, r, b), если это снимок окна
+    hwnd: int | None = None       # окно, которое снимали
+
+    def public(self) -> dict:
+        return {"id": self.id, "url": self.url, "w": self.w, "h": self.h, "label": self.label}
+
+
+def fit_image(img: Image.Image, max_side: int, max_pixels: int) -> Image.Image:
+    """Приводит картинку к RGB и уменьшает так, чтобы модель не уменьшала её сама.
+
+    Это важно для пометок: если сервер сам сожмёт картинку, координаты кружков
+    разъедутся с тем, что видит модель.
+    """
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    else:
+        img = img.convert("RGB")
+    w, h = img.size
+    scale = min(1.0, max_side / max(w, h), (max_pixels / float(w * h)) ** 0.5)
+    if scale < 1.0:
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.LANCZOS)
+    return img
+
+
+def encode_image(img: Image.Image) -> tuple[bytes, str]:
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    if buf.tell() <= MAX_IMAGE_BYTES:
+        return buf.getvalue(), "image/png"
+    for quality in (90, 80, 70):
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=quality)
+        if buf.tell() <= MAX_IMAGE_BYTES:
+            break
+    return buf.getvalue(), "image/jpeg"
+
+
+def make_image_rec(img: Image.Image, label: str, max_side: int = 1568,
+                   max_pixels: int = 1150000, folder: Path | None = None) -> ImageRec:
+    img = fit_image(img, max_side, max_pixels)
+    data, media_type = encode_image(img)
+    id_ = uuid.uuid4().hex[:12]
+    ext = "png" if media_type == "image/png" else "jpg"
+    if folder is not None:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{id_}.{ext}").write_bytes(data)
+    return ImageRec(id_, f"tmp/{id_}.{ext}", base64.b64encode(data).decode("ascii"),
+                    media_type, img.width, img.height, label)
+
+
+class ImageStore:
+    """Хранит картинки текущего сеанса: файлы для интерфейса и base64 для модели."""
+
+    def __init__(self, folder: Path, max_side: int = 1568, max_pixels: int = 1150000):
+        self.folder = folder
+        self.max_side = max_side
+        self.max_pixels = max_pixels
+        self._items: dict[str, ImageRec] = {}
+        self._lock = threading.Lock()
+
+    def add(self, img: Image.Image, label: str) -> ImageRec:
+        rec = make_image_rec(img, label, self.max_side, self.max_pixels, self.folder)
+        with self._lock:
+            self._items[rec.id] = rec
+        return rec
+
+    def add_data_url(self, data_url: str, label: str) -> ImageRec:
+        m = re.match(r"data:image/[\w.+-]+;base64,(.*)", data_url or "", re.S)
+        if not m:
+            raise ValueError("это не похоже на картинку")
+        img = Image.open(io.BytesIO(base64.b64decode(m.group(1))))
+        img.load()
+        return self.add(img, label)
+
+    def get(self, id_: str) -> ImageRec | None:
+        with self._lock:
+            return self._items.get(id_)
+
+
+# --------------------------------------------------------------------------
+# Разговор
+# --------------------------------------------------------------------------
+
+@dataclass
+class Turn:
+    role: str                      # "user" или "assistant"
+    text: str
+    images: list[ImageRec] = field(default_factory=list)
+
+
+class Conversation:
+    def __init__(self, max_turns: int = 40):
+        self.max_turns = max_turns
+        self._turns: list[Turn] = []
+        self._lock = threading.Lock()
+
+    def add(self, turn: Turn) -> None:
+        with self._lock:
+            self._turns.append(turn)
+            while len(self._turns) > self.max_turns:
+                self._turns.pop(0)
+            while self._turns and self._turns[0].role != "user":
+                self._turns.pop(0)
+
+    def pop_last_user(self) -> None:
+        with self._lock:
+            if self._turns and self._turns[-1].role == "user":
+                self._turns.pop()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._turns.clear()
+
+    def snapshot(self) -> list[Turn]:
+        with self._lock:
+            return list(self._turns)
+
+    def last_images(self) -> list[ImageRec]:
+        """Картинки из последнего сообщения пользователя, где они были."""
+        with self._lock:
+            for t in reversed(self._turns):
+                if t.role == "user" and t.images:
+                    return list(t.images)
+        return []
+
+
+# --------------------------------------------------------------------------
+# Запросы к модели
+# --------------------------------------------------------------------------
+
+class ApiError(Exception):
+    pass
+
+
+def endpoint_url(base_url: str, api_format: str) -> str:
+    b = (base_url or "").strip().rstrip("/")
+    tail = "/messages" if api_format == "anthropic" else "/chat/completions"
+    if b.endswith(tail):
+        return b
+    # версия уже есть в адресе: .../v1, .../v1beta или .../v1beta/openai (Gemini)
+    if re.search(r"/v\d+((alpha|beta)\d*)?(/|$)", b):
+        return b + tail
+    return b + "/v1" + tail
+
+
+def image_caption(i: int, rec: ImageRec) -> str:
+    return f"[Картинка {i}: {rec.w}×{rec.h} px, {rec.label}]"
+
+
+def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int) -> list[dict]:
+    with_images = [i for i, t in enumerate(turns) if t.role == "user" and t.images]
+    keep = set(with_images[-keep_image_turns:]) if keep_image_turns > 0 else set()
+    out = []
+    for idx, t in enumerate(turns):
+        if t.role == "assistant":
+            out.append({"role": "assistant", "content": t.text or "…"})
+            continue
+        if not t.images:
+            out.append({"role": "user", "content": t.text or "…"})
+            continue
+        parts: list[dict] = []
+        for i, rec in enumerate(t.images, 1):
+            if idx in keep:
+                parts.append({"type": "text", "text": image_caption(i, rec)})
+                if api_format == "anthropic":
+                    parts.append({"type": "image", "source": {
+                        "type": "base64", "media_type": rec.media_type, "data": rec.b64}})
+                else:
+                    parts.append({"type": "image_url", "image_url": {
+                        "url": f"data:{rec.media_type};base64,{rec.b64}"}})
+            else:
+                parts.append({"type": "text",
+                              "text": image_caption(i, rec) + " (из старого сообщения, больше не прикреплена)"})
+        parts.append({"type": "text", "text": t.text or "…"})
+        out.append({"role": "user", "content": parts})
+    return out
+
+
+def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
+                  stream: bool) -> tuple[str, dict, dict]:
+    fmt = cfg.get("api_format", "openai")
+    key = str(cfg.get("api_key", "")).strip()
+    msgs = build_messages(turns, fmt, int(cfg.get("keep_images_in_last_turns", 2)))
+    url = endpoint_url(cfg.get("base_url", ""), fmt)
+    if fmt == "anthropic":
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
+                   "content-type": "application/json"}
+        body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
+                "messages": msgs, "stream": stream}
+        if system_prompt:
+            body["system"] = system_prompt
+    else:
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        sys_msgs = [{"role": "system", "content": system_prompt}] if system_prompt else []
+        body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
+                "messages": sys_msgs + msgs, "stream": stream}
+    return url, headers, body
+
+
+_HINTS = {
+    400: "Сервер не принял запрос. Проверь название модели и формат API.",
+    401: "Ключ не подошёл. Проверь его в настройках.",
+    402: "Похоже, на счёте закончились деньги.",
+    403: "Доступ запрещён: ключ не подходит к этой модели или каналу.",
+    404: "Не найдено: проверь адрес API и название модели.",
+    413: "Запрос слишком большой (скорее всего, картинка).",
+    429: "Слишком много запросов или исчерпан лимит. Подожди немного.",
+    500: "У провайдера сбой на сервере. Попробуй ещё раз чуть позже.",
+    502: "Сервер провайдера не ответил. Попробуй ещё раз чуть позже.",
+    503: "Модель сейчас перегружена у провайдера, это не у тебя. Подожди минуту или выбери другую модель.",
+    504: "Сервер провайдера не дождался ответа модели. Попробуй ещё раз.",
+    529: "Модель сейчас перегружена у провайдера, это не у тебя. Подожди минуту или выбери другую модель.",
+}
+
+# Временная перегрузка у провайдера: такие запросы повторяем сами, с паузами.
+RETRY_STATUSES = (500, 502, 503, 504, 529)
+RETRY_DELAYS = (2.0, 4.0, 8.0, 15.0)  # дальше каждые 15 секунд
+
+
+def retry_delay(i: int) -> float:
+    return RETRY_DELAYS[min(i, len(RETRY_DELAYS) - 1)]
+
+
+def _error_text(resp: requests.Response) -> str:
+    msg = ""
+    try:
+        data = resp.json()
+        if isinstance(data, list) and data:  # Gemini присылает ошибку внутри списка
+            data = data[0]
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            msg = err.get("message") or json.dumps(err, ensure_ascii=False)
+        elif err:
+            msg = str(err)
+        elif isinstance(data, dict):
+            msg = data.get("message") or data.get("detail") or ""
+    except Exception:
+        msg = ""
+    if not msg:
+        msg = resp.content.decode("utf-8", "replace")
+    msg = " ".join(str(msg).split())[:400]
+    hint = _HINTS.get(resp.status_code, "")
+    return f"Ошибка {resp.status_code}. {hint} {msg}".replace("  ", " ").strip()
+
+
+def _post(url: str, headers: dict, body: dict, stream: bool, fmt: str, retries: int = 2,
+          on_retry: Callable[[int, int], None] | None = None,
+          should_stop: Callable[[], bool] = lambda: False) -> requests.Response:
+    def go(h: dict, b: dict) -> requests.Response:
+        try:
+            return requests.post(url, headers=h, json=b, stream=stream, timeout=(20, 180))
+        except requests.exceptions.ConnectionError:
+            host = re.sub(r"^https?://", "", url).split("/")[0]
+            raise ApiError(f"Не получилось подключиться к {host}. Проверь адрес API и интернет.")
+        except requests.exceptions.Timeout:
+            raise ApiError("Сервер слишком долго не отвечает. Попробуй ещё раз.")
+        except requests.exceptions.RequestException as e:
+            raise ApiError(f"Ошибка сети: {e}")
+
+    resp = go(headers, body)
+    # Некоторые посредники для формата Anthropic ждут ключ в Authorization.
+    if resp.status_code in (401, 403) and fmt == "anthropic" and "x-api-key" in headers:
+        h2 = dict(headers)
+        key = h2.pop("x-api-key")
+        h2["Authorization"] = f"Bearer {key}"
+        resp2 = go(h2, body)
+        if resp2.status_code == 200:
+            resp.close()
+            return resp2
+        if resp2.status_code not in (401, 403):
+            resp.close()
+            resp = resp2
+        else:
+            resp2.close()
+    # Новые модели OpenAI хотят max_completion_tokens вместо max_tokens.
+    if resp.status_code == 400 and fmt == "openai" and "max_completion_tokens" in resp.text:
+        b2 = dict(body)
+        b2["max_completion_tokens"] = b2.pop("max_tokens")
+        resp.close()
+        body = b2
+        resp = go(headers, body)
+    retries = max(0, min(int(retries), 50))
+    for i in range(retries):
+        if resp.status_code not in RETRY_STATUSES:
+            break
+        if on_retry:
+            on_retry(i + 1, retries)
+        end = time.monotonic() + retry_delay(i)
+        while time.monotonic() < end:
+            if should_stop():
+                resp.close()
+                raise ApiError("Остановлено, пока модель была перегружена.")
+            time.sleep(0.1)
+        resp.close()
+        resp = go(headers, body)
+    if resp.status_code != 200:
+        raise ApiError(_error_text(resp))
+    return resp
+
+
+def iter_sse_data(lines: Iterator[bytes]) -> Iterator[str]:
+    """Достаёт содержимое строк «data:» из потока событий (байты -> UTF-8)."""
+    for raw in lines:
+        if not raw:
+            continue
+        line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+        if line.startswith("data:"):
+            yield line[5:].strip()
+
+
+def _err_message(err) -> str:
+    if isinstance(err, dict):
+        return str(err.get("message") or err.get("type") or err)
+    return str(err)
+
+
+def parse_stream(lines: Iterator[bytes], fmt: str, on_delta: Callable[[str], None],
+                 should_stop: Callable[[], bool]) -> tuple[str, bool]:
+    parts: list[str] = []
+    truncated = False
+    for data in iter_sse_data(lines):
+        if should_stop():
+            break
+        if data == "[DONE]":
+            break
+        try:
+            obj = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        delta = ""
+        if fmt == "anthropic":
+            typ = obj.get("type")
+            if typ == "error":
+                raise ApiError("Модель вернула ошибку: " + _err_message(obj.get("error")))
+            if typ == "content_block_delta":
+                d = obj.get("delta") or {}
+                if d.get("type") == "text_delta":
+                    delta = d.get("text") or ""
+            elif typ == "message_delta":
+                if (obj.get("delta") or {}).get("stop_reason") == "max_tokens":
+                    truncated = True
+            elif typ == "message_stop":
+                break
+        else:
+            if obj.get("error"):
+                raise ApiError("Модель вернула ошибку: " + _err_message(obj["error"]))
+            choices = obj.get("choices") or []
+            if choices:
+                ch = choices[0] or {}
+                c = (ch.get("delta") or {}).get("content")
+                if isinstance(c, str):
+                    delta = c
+                elif isinstance(c, list):
+                    delta = "".join(p.get("text", "") for p in c if isinstance(p, dict))
+                if ch.get("finish_reason") == "length":
+                    truncated = True
+        if delta:
+            parts.append(delta)
+            on_delta(delta)
+    return "".join(parts), truncated
+
+
+def parse_whole(data: dict, fmt: str) -> tuple[str, bool]:
+    if not isinstance(data, dict):
+        raise ApiError("Непонятный ответ сервера.")
+    if data.get("error") or data.get("type") == "error":
+        raise ApiError("Модель вернула ошибку: " + _err_message(data.get("error")))
+    if fmt == "anthropic" or isinstance(data.get("content"), list):
+        text = "".join(b.get("text", "") for b in data.get("content") or []
+                       if isinstance(b, dict) and b.get("type") == "text")
+        return text, data.get("stop_reason") == "max_tokens"
+    ch = (data.get("choices") or [{}])[0] or {}
+    c = (ch.get("message") or {}).get("content")
+    if isinstance(c, list):
+        c = "".join(p.get("text", "") for p in c if isinstance(p, dict))
+    return c or "", ch.get("finish_reason") == "length"
+
+
+def ask(cfg: dict, system_prompt: str, turns: list[Turn],
+        on_delta: Callable[[str], None] = lambda d: None,
+        should_stop: Callable[[], bool] = lambda: False,
+        on_retry: Callable[[int, int], None] | None = None) -> tuple[str, bool]:
+    """Отправляет разговор модели. Возвращает (текст ответа, обрезан_ли_ответ)."""
+    fmt = cfg.get("api_format", "openai")
+    stream = bool(cfg.get("stream", True))
+    url, headers, body = build_request(cfg, system_prompt, turns, stream)
+    resp = _post(url, headers, body, stream, fmt, int(cfg.get("retry_attempts", 20)), on_retry, should_stop)
+    try:
+        ctype = resp.headers.get("content-type", "").lower()
+        if "event-stream" in ctype or (stream and "json" not in ctype):
+            return parse_stream(resp.iter_lines(), fmt, on_delta, should_stop)
+        raw = resp.content.decode("utf-8", "replace")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            if "data:" in raw:  # сервер прислал поток, хотя его не просили
+                return parse_stream(iter(raw.encode("utf-8").splitlines()), fmt, on_delta, should_stop)
+            raise ApiError("Сервер ответил не в том формате. Проверь формат API в настройках.")
+        text, truncated = parse_whole(data, fmt)
+        if text:
+            on_delta(text)
+        return text, truncated
+    finally:
+        resp.close()
+
+
+def _test_image() -> ImageRec:
+    img = Image.new("RGB", (240, 160), "white")
+    ImageDraw.Draw(img).ellipse((80, 40, 160, 120), fill=(220, 30, 40))
+    return make_image_rec(img, "проверочная картинка")
+
+
+def check_connection(cfg: dict) -> dict:
+    """Проверяет, что модель отвечает и видит картинки."""
+    c = dict(cfg, stream=False, max_tokens=300)
+    out = {"text_ok": False, "image_ok": False, "text": "", "image": "", "error": ""}
+    try:
+        text, _ = ask(c, "Отвечай очень коротко.",
+                      [Turn("user", "Ответь одним словом: связь есть?")])
+        out["text"] = text.strip()[:200]
+        out["text_ok"] = bool(out["text"])
+        if not out["text_ok"]:
+            out["error"] = "Модель вернула пустой ответ."
+            return out
+    except ApiError as e:
+        out["error"] = str(e)
+        return out
+    try:
+        text, _ = ask(c, "Отвечай очень коротко.",
+                      [Turn("user", "Какого цвета круг на картинке? Ответь одним словом.", [_test_image()])])
+        out["image"] = text.strip()[:200]
+        low = out["image"].lower()
+        out["image_ok"] = "крас" in low or "red" in low
+    except ApiError as e:
+        out["error"] = "Текст проходит, а картинку сервер не принял. " + str(e)
+    return out
+
+
+# --------------------------------------------------------------------------
+# Превращение ответа в HTML
+# --------------------------------------------------------------------------
+
+_FENCE_RE = re.compile(r"```[ \t]*([A-Za-z0-9_+-]*)([^\n]*)\n(.*?)```", re.S)
+_SPEAK_RE = re.compile(r"```[ \t]*speak[^\n]*(?:\n.*?)?(?:```|$)", re.S | re.I)
+_RAW_SVG_RE = re.compile(r"<svg\b[\s\S]*?</svg\s*>", re.I)
+_SVG_OPEN_RE = re.compile(r"<svg\b([^>]*)>", re.I)
+
+_BAD_BLOCKS = re.compile(
+    r"<(script|iframe|object|embed|foreignObject|noscript|template|audio|video)\b[\s\S]*?</\1\s*>", re.I)
+_BAD_TAGS = re.compile(
+    r"</?(script|iframe|object|embed|foreignObject|link|meta|base|frame|frameset|form|input|"
+    r"button|textarea|select|audio|video|source)\b[^>]*>", re.I)
+_STYLE_BLOCK = re.compile(r"<style\b[\s\S]*?</style\s*>", re.I)
+_IMAGE_TAG = re.compile(r"<image\b[^>]*>(\s*</image\s*>)?", re.I)
+_ON_ATTR = re.compile(r"""\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""", re.I)
+_JS_URL = re.compile(r"""((?:xlink:)?href|src)\s*=\s*(["']?)\s*javascript:[^"'\s>]*\2""", re.I)
+
+
+def sanitize(html: str, allow_style: bool = False) -> str:
+    """Убирает из HTML/SVG всё, что может выполнять код."""
+    html = _BAD_BLOCKS.sub("", html)
+    if not allow_style:
+        html = _STYLE_BLOCK.sub("", html)
+    html = _BAD_TAGS.sub("", html)
+    html = _ON_ATTR.sub("", html)
+    html = _JS_URL.sub(r'\1="#"', html)
+    return html
+
+
+def _attr_num(attrs: str, name: str) -> float | None:
+    m = re.search(r'(?<![\w-])' + name + r'\s*=\s*["\']?\s*([\d.]+)', attrs, re.I)
+    try:
+        return float(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def _fmt(n: float) -> str:
+    return str(int(n)) if float(n).is_integer() else f"{n:.2f}"
+
+
+def _prepare_svg(svg: str) -> str:
+    """Добавляет xmlns и viewBox, чтобы SVG показывался как отдельная картинка."""
+    m = _SVG_OPEN_RE.search(svg)
+    if not m:
+        return svg
+    attrs = m.group(1)
+    if attrs.rstrip().endswith("/"):
+        return svg
+    vb = re.search(r'viewBox\s*=\s*["\']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)', attrs)
+    w, h = _attr_num(attrs, "width"), _attr_num(attrs, "height")
+    if not vb and w and h:
+        attrs += f' viewBox="0 0 {_fmt(w)} {_fmt(h)}"'
+    elif vb:
+        w, h = float(vb.group(3)), float(vb.group(4))
+    attrs = re.sub(r'(?<![\w-])(width|height)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', "", attrs)
+    if w and h:
+        attrs += f' width="{_fmt(w)}" height="{_fmt(h)}"'
+    if "xmlns=" not in attrs:
+        attrs += ' xmlns="http://www.w3.org/2000/svg"'
+    if "xlink:" in svg and "xmlns:xlink" not in attrs:
+        attrs += ' xmlns:xlink="http://www.w3.org/1999/xlink"'
+    return svg[:m.start()] + "<svg" + attrs + ">" + svg[m.end():]
+
+
+def _is_valid_xml(s: str) -> bool:
+    try:
+        ET.fromstring(s)
+        return True
+    except ET.ParseError:
+        return False
+
+
+def diagram_html(src: str) -> str:
+    m = re.search(r"<svg\b[\s\S]*</svg\s*>", src, re.I)
+    if not m:
+        return '<div class="draw-error">Схема не получилась: в ответе нет SVG.</div>'
+    svg = _prepare_svg(sanitize(m.group(0), allow_style=True))
+    if not _is_valid_xml(svg):
+        fixed = re.sub(r"&(?!#?\w+;)", "&amp;", svg)
+        fixed = fixed.replace("&nbsp;", "&#160;")
+        if _is_valid_xml(fixed):
+            svg = fixed
+        else:
+            # Последний вариант: вставить прямо в страницу, но без <style>.
+            return f'<figure class="diagram inline">{sanitize(svg)}</figure>'
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f'<figure class="diagram"><img alt="схема" src="data:image/svg+xml;base64,{b64}"></figure>'
+
+
+def _svg_inner(src: str) -> str:
+    m = re.search(r"<svg\b[^>]*>([\s\S]*)</svg\s*>", src, re.I)
+    return m.group(1) if m else src
+
+
+# Пометки, которые можно показать поверх настоящего экрана: ключ -> (снимок, SVG пометок).
+SCREEN_MARKS: dict[str, tuple[ImageRec, str]] = {}
+_SCREEN_MARKS_MAX = 200
+
+
+def _remember_marks(rec: ImageRec, marks: str) -> str:
+    key = uuid.uuid4().hex[:10]
+    SCREEN_MARKS[key] = (rec, marks)
+    while len(SCREEN_MARKS) > _SCREEN_MARKS_MAX:
+        SCREEN_MARKS.pop(next(iter(SCREEN_MARKS)))
+    return key
+
+
+def overlay_html(params: str, body: str, images: list[ImageRec], keys_out: list | None = None) -> str:
+    if not images:
+        return '<div class="draw-error">Пометки нарисованы, но не нашлось скриншота, к которому они относятся.</div>'
+    crop = None
+    cm = re.search(r"(?:crop|zoom)\s*=\s*\(?\s*(-?[\d.]+)\s*[,; ]\s*(-?[\d.]+)\s*[,; ]\s*([\d.]+)"
+                   r"\s*[,; ]\s*([\d.]+)", params, re.I)
+    if cm:
+        crop = [float(v) for v in cm.groups()]
+        params = params[:cm.start()] + params[cm.end():]
+    im = re.search(r"\b(\d+)\b", params)
+    idx = int(im.group(1)) if im else 1
+    rec = images[idx - 1] if 1 <= idx <= len(images) else images[0]
+    W, H = rec.w, rec.h
+    vb = f"0 0 {W} {H}"
+    if crop:
+        x, y, w, h = crop
+        x, y = max(0.0, min(x, W - 1)), max(0.0, min(y, H - 1))
+        w, h = min(w, W - x), min(h, H - y)
+        if w >= 8 and h >= 8:
+            vb = f"{_fmt(x)} {_fmt(y)} {_fmt(w)} {_fmt(h)}"
+    marks = _IMAGE_TAG.sub("", sanitize(_svg_inner(body)))
+    screen_attr = ""
+    if rec.screen and marks.strip():
+        key = _remember_marks(rec, marks)
+        screen_attr = f' data-screen="{key}"'
+        if keys_out is not None:
+            keys_out.append(key)
+    return (f'<figure class="annot"{screen_attr}><svg viewBox="{vb}" xmlns="http://www.w3.org/2000/svg" '
+            f'preserveAspectRatio="xMidYMid meet"><image href="{rec.url}" x="0" y="0" '
+            f'width="{W}" height="{H}"/><g class="marks">{marks}</g></svg></figure>')
+
+
+# Скрипты для Illustrator из ответов: ключ -> код. Запускаются только по кнопке.
+SCRIPTS: dict[str, str] = {}
+
+
+def script_html(body: str) -> str:
+    import illustrator
+    key = uuid.uuid4().hex[:10]
+    SCRIPTS[key] = body
+    while len(SCRIPTS) > 200:
+        SCRIPTS.pop(next(iter(SCRIPTS)))
+    what = illustrator.describe(body) or "действие в Illustrator"
+    return (f'<div class="aiscript" data-script="{key}">'
+            f'<div class="aititle">Сделать в Illustrator: {html_escape(what)}</div>'
+            f'<div class="aibtns"><button type="button" class="airun">Выполнить в Illustrator</button></div>'
+            f'<details><summary>Код скрипта</summary><pre><code>{html_escape(body.strip())}</code></pre></details>'
+            f'<div class="aires"></div></div>')
+
+
+# Задачи для режима «Проведи мышкой»: ключ -> (задача, окно, подпись окна).
+MOUSE_TASKS: dict[str, tuple[str, int | None, str]] = {}
+
+
+def mouse_html(body: str, images: list[ImageRec]) -> str:
+    task = " ".join(body.strip().split())
+    win = next((r for r in images if r.hwnd), None)
+    key = uuid.uuid4().hex[:10]
+    MOUSE_TASKS[key] = (task, win.hwnd if win else None, win.label if win else "")
+    while len(MOUSE_TASKS) > 100:
+        MOUSE_TASKS.pop(next(iter(MOUSE_TASKS)))
+    return (f'<div class="aiscript aimouse" data-mouse="{key}">'
+            f'<div class="aititle">Показать мышкой: {html_escape(task)}</div>'
+            f'<div class="aibtns"><button type="button" class="airun">Показать мышкой</button></div>'
+            f'<div class="aihelp">Репетитор спрячется, а мышь и клавиатура начнут двигаться сами. '
+            f'Остановить: Esc или просто возьми мышку.</div>'
+            f'<ol class="ailog"></ol><div class="aires"></div></div>')
+
+
+def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None) -> str:
+    """Markdown-ответ модели -> HTML со схемами и пометками."""
+    blocks: list[str] = []
+    codes: list[str] = []
+
+    def block(h: str) -> str:
+        blocks.append(h)
+        return f"\n\n@@B{len(blocks) - 1}@@\n\n"
+
+    def on_fence(m: re.Match) -> str:
+        lang, params, body = m.group(1).lower(), m.group(2), m.group(3)
+        if lang == "svg":
+            return block(diagram_html(body))
+        if lang == "overlay":
+            return block(overlay_html(params, body, images, keys_out))
+        if lang in ("illustrator", "jsx", "extendscript"):
+            return block(script_html(body))
+        if lang == "mouse":
+            return block(mouse_html(body, images))
+        codes.append(m.group(0))
+        return f"@@C{len(codes) - 1}@@"
+
+    text = _SPEAK_RE.sub("", text or "")  # устная версия ответа только для озвучки
+    text = _FENCE_RE.sub(on_fence, text)
+    text = _RAW_SVG_RE.sub(lambda m: block(diagram_html(m.group(0))), text)
+    text = re.sub(r"@@C(\d+)@@", lambda m: codes[int(m.group(1))], text)
+    html = md.markdown(text, extensions=["fenced_code", "tables", "sane_lists"])
+    html = sanitize(html)
+    for i, b in enumerate(blocks):
+        html = html.replace(f"<p>@@B{i}@@</p>", b).replace(f"@@B{i}@@", b)
+    return html

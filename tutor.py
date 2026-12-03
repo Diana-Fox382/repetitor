@@ -1,0 +1,945 @@
+"""Репетитор: окно-помощник для Illustrator и любых других программ.
+
+Горячая клавиша делает снимок активного окна, ты пишешь вопрос, а модель
+отвечает текстом, схемами и пометками прямо на твоём скриншоте.
+Голосовая клавиша делает снимок и слушает вопрос, а ответ звучит вслух
+выбранным голосом (нужен install_voice.bat).
+
+Запуск: run.bat (или python tutor.py).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent
+UI_DIR = APP_DIR / "ui"
+TMP_DIR = UI_DIR / "tmp"
+CONFIG_PATH = APP_DIR / "config.json"
+PROMPT_PATH = APP_DIR / "prompt.txt"
+VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
+STATE_PATH = APP_DIR / "state.json"
+LOG_PATH = APP_DIR / "tutor.log"
+TITLE = "Репетитор"
+SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks")
+VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
+                      "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
+                      "tts_engine", "fish_api_key", "fish_voice")
+TEST_PHRASE = "Привет! Так теперь звучит мой голос. Если что-то режет слух, поменяй высоту в настройках."
+
+# pythonw запускает программу без консоли: sys.stdout и sys.stderr тогда None, и некоторые
+# библиотеки падают при первой же записи. Отправляем их вывод в файл.
+if sys.stdout is None or sys.stderr is None:
+    _console_path = APP_DIR / "console.log"
+    _big = _console_path.exists() and _console_path.stat().st_size > 5_000_000
+    _console = open(_console_path, "w" if _big else "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stdout or _console
+    sys.stderr = sys.stderr or _console
+try:
+    import faulthandler
+    faulthandler.enable(file=sys.stderr)
+except Exception:
+    pass
+
+logging.basicConfig(filename=str(LOG_PATH), level=logging.INFO, encoding="utf-8",
+                    format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("tutor")
+
+try:
+    import wincapture
+    wincapture.set_dpi_awareness()
+    import core
+    import illustrator
+    import mouse
+    import overlay
+    import speech_text
+    import voice
+    import webview
+    IMPORT_ERROR = None
+except Exception:  # покажем понятное окно с ошибкой вместо молчаливого падения
+    IMPORT_ERROR = traceback.format_exc()
+
+
+def fatal_box(text: str) -> None:
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, TITLE, 0x10)
+    else:
+        print(text, file=sys.stderr)
+
+
+def _clamp(value, lo, hi, default, cast=float):
+    try:
+        return max(lo, min(hi, cast(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+class Api:
+    """Методы без подчёркивания вызываются из интерфейса: window.pywebview.api.*"""
+
+    def __init__(self) -> None:
+        self._window = None
+        self._own_hwnd = None  # окно репетитора в Windows, узнаём перед показом
+        self._overlay = overlay.ScreenOverlay(rect_of=wincapture.window_rect)
+        self._overlay.on_hidden = lambda: self._js("marksShown", False)
+        self._mouse_stop = threading.Event()
+        self._mouse_running = False
+        self._cfg = core.load_config(CONFIG_PATH)
+        self._prompt = PROMPT_PATH.read_text("utf-8") if PROMPT_PATH.exists() else ""
+        self._voice_prompt = VOICE_PROMPT_PATH.read_text("utf-8") if VOICE_PROMPT_PATH.exists() else ""
+        self._store = core.ImageStore(TMP_DIR, int(self._cfg["max_image_side"]),
+                                      int(self._cfg["max_image_pixels"]))
+        self._conv = core.Conversation()
+        self._busy = False
+        self._cancel = threading.Event()
+        self._started = threading.Event()
+        self._capture_lock = threading.Lock()
+        self._hotkey = None
+        self._hotkey_error = ""
+        self._voice_hotkey = None
+        self._voice_hotkey_error = ""
+        self._watcher = None
+        self._voice = None
+        self._listening = False
+        self._listen_stop = threading.Event()
+        self._listen_lock = threading.Lock()
+
+    # ------------------------------------------------------------ для интерфейса
+
+    def ready(self) -> dict:
+        self._started.wait(3)
+        return self._info()
+
+    def send(self, text: str, ids: list) -> dict:
+        if self._busy:
+            return {"error": "Подожди, я ещё отвечаю на прошлый вопрос."}
+        if core.needs_setup(self._cfg):
+            return {"error": "Сначала заполни подключение к модели: кнопка с ползунками вверху."}
+        images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
+        text = (text or "").strip() or self._cfg["default_question"]
+        if self._voice:
+            self._voice.stop_speaking()
+        self._conv.add(core.Turn("user", text, images))
+        self._busy = True
+        self._cancel.clear()
+        threading.Thread(target=self._answer, daemon=True).start()
+        return {"ok": True}
+
+    def show_marks(self, key: str) -> dict:
+        """Показать пометки из ответа поверх настоящего окна."""
+        item = core.SCREEN_MARKS.get(str(key))
+        if not item:
+            return {"error": "Эти пометки уже недоступны: они от старого снимка."}
+        if not self._overlay.available:
+            return {"error": "Пометки поверх экрана работают только в Windows."}
+        rec, marks = item
+        snap = tuple(rec.screen)
+        where = snap
+        if rec.hwnd and wincapture.IS_WINDOWS:
+            if not wincapture.user32.IsWindow(rec.hwnd) or wincapture.user32.IsIconic(rec.hwnd):
+                return {"error": "Окна, к которому эти пометки, сейчас не видно: разверни его и нажми ещё раз."}
+            now = wincapture.window_rect(rec.hwnd)
+            if (now[2] - now[0], now[3] - now[1]) != (snap[2] - snap[0], snap[3] - snap[1]):
+                return {"error": "Окно поменяло размер после снимка, пометки на нём уже не совпадут. "
+                                 "Нажми F9, чтобы сделать новый снимок."}
+            where = now
+        try:
+            res = overlay.render_marks(marks, rec.w, rec.h, where)
+        except Exception as e:
+            log.exception("render marks")
+            return {"error": f"Не получилось нарисовать пометки: {e}"}
+        if not res:
+            return {"error": "В этих пометках нечего показать."}
+        img, x, y = res
+        seconds = float(self._cfg.get("screen_marks_seconds", 30) or 0)
+        self._overlay.show(img, x, y, rec.hwnd, where, seconds)
+        return {"ok": True, "seconds": seconds}
+
+    def run_script(self, key: str) -> dict:
+        """«Сделай за меня»: запустить скрипт из ответа в открытом Illustrator (только по кнопке)."""
+        code = core.SCRIPTS.get(str(key))
+        if not code:
+            return {"ok": False, "message": "Этот скрипт уже недоступен: он из старого ответа."}
+        if self._overlay.visible:
+            self._overlay.hide(wait=True)
+            self._js("marksShown", False)
+        ok, msg = illustrator.run(code)
+        log.info("run_script %s: %s %s", key, ok, msg[:200])
+        return {"ok": ok, "message": msg}
+
+    # ------------------------------------------------------------ «Проведи мышкой»
+    def run_mouse(self, key: str) -> dict:
+        """Запускает показ мышкой. Сам показ идёт в своём потоке, ход виден в карточке."""
+        item = core.MOUSE_TASKS.get(str(key))
+        if not item:
+            return {"ok": False, "message": "Эта задача уже недоступна: она из старого ответа."}
+        if not mouse.IS_WINDOWS:
+            return {"ok": False, "message": "Показ мышкой работает только в Windows."}
+        if self._mouse_running or self._busy:
+            return {"ok": False, "message": "Подожди, репетитор ещё занят."}
+        task, hwnd, label = item
+        if not hwnd or not wincapture.user32.IsWindow(hwnd):
+            hwnd = self._work_window()
+            label = "окно, где ты работала"
+        if not hwnd:
+            return {"ok": False, "message": "Не знаю, в каком окне показывать. Сделай снимок окна (F9) и попроси ещё раз."}
+        self._mouse_running = True
+        self._mouse_stop.clear()
+        threading.Thread(target=self._mouse_worker, args=(key, task, hwnd, label), daemon=True).start()
+        return {"ok": True}
+
+    def _mouse_caption(self, rect, text: str) -> None:
+        l, t_, r, b = rect
+        w, h = r - l, b - t_
+        safe = (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))[:110]
+        bw = min(w - 20, 16 + 10 * len(safe))
+        x = (w - bw) / 2
+        svg = (f'<rect x="{x}" y="10" width="{bw}" height="38" rx="10" fill="#1d1a1c" fill-opacity="0.88" '
+               f'stroke="#ff3b6b" stroke-width="2"/>'
+               f'<text x="{w / 2}" y="35" font-size="17" text-anchor="middle" fill="#ffffff">{safe}</text>')
+        res = overlay.render_marks(svg, w, h, rect)
+        if res:
+            self._overlay.show(res[0], res[1], res[2], None, None, 0)
+
+    def _mouse_worker(self, key: str, task: str, hwnd: int, label: str) -> None:
+        inp = mouse.WinInput()
+        steps: list[str] = []
+        problem = ""
+        summary, ok = "", False
+        ex = None
+        watching = threading.Event()
+
+        def watch():  # Esc или движение мыши, пока модель думает
+            while not watching.is_set():
+                if ex is not None and not ex_busy[0]:
+                    try:
+                        if inp.esc_pressed():
+                            ex.stop_reason = "ты нажала Esc"
+                            self._mouse_stop.set()
+                        elif ex.expected:
+                            cx, cy = inp.cursor()
+                            if (abs(cx - ex.expected[0]) > mouse.USER_MOVE_PX
+                                    or abs(cy - ex.expected[1]) > mouse.USER_MOVE_PX):
+                                ex.stop_reason = "ты взяла мышку"
+                                self._mouse_stop.set()
+                    except Exception:
+                        log.exception("mouse watch")
+                time.sleep(0.05)
+
+        ex_busy = [False]
+        threading.Thread(target=watch, daemon=True).start()
+        self._window.hide()
+        try:
+            pid = inp.pid_of(hwnd)
+            for n in range(1, mouse.MAX_ROUNDS + 1):
+                if self._mouse_stop.is_set():
+                    raise mouse.Stopped(ex.stop_reason if ex else "остановлено")
+                if not wincapture.user32.IsWindow(hwnd):
+                    summary = "Окно программы закрылось."
+                    break
+                wincapture.focus_window(hwnd)
+                time.sleep(0.25)
+                rect = wincapture.window_rect(hwnd)
+                self._overlay.hide(wait=True)
+                img = wincapture.grab(rect)
+                rec = self._store.add(img, label)
+                rec.screen, rec.hwnd = tuple(rect), hwnd
+                self._mouse_caption(rect, f"Шаг {n}: смотрю на экран и думаю… Esc: стоп")
+                done_text = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)) or "пока ничего"
+                prompt = (f"Задача: {task}\nСнимок окна «{label}», {rec.w}x{rec.h} пикселей.\n"
+                          f"Уже сделано:\n{done_text}\n" + (f"Прошлый шаг не выполнен: {problem}\n" if problem else "")
+                          + "Что дальше?")
+                text, _ = core.ask(self._cfg, mouse.AGENT_PROMPT, [core.Turn("user", prompt, [rec])],
+                                   should_stop=self._mouse_stop.is_set)
+                if self._mouse_stop.is_set():
+                    raise mouse.Stopped(ex.stop_reason if ex else "остановлено")
+                problem = ""
+                try:
+                    reply = mouse.parse_reply(text)
+                    actions = mouse.validate(reply["do"], rec.w, rec.h)
+                except mouse.ActionError as e:
+                    problem = str(e)
+                    log.warning("mouse round %s: %s", n, e)
+                    continue
+                say = reply["say"] or "делаю шаг"
+                if reply["done"] and not actions:
+                    summary, ok = say, True
+                    break
+                self._js("mouseStep", key, n, say)
+                self._mouse_caption(rect, f"Шаг {n}: {say} · Esc: стоп")
+                sx, sy = rect[2] - rect[0], rect[3] - rect[1]
+                ex = mouse.Executor(inp, lambda x, y: (rect[0] + x * sx / rec.w, rect[1] + y * sy / rec.h),
+                                    target_pid=pid, should_stop=self._mouse_stop.is_set)
+                ex_busy[0] = True
+                try:
+                    ex.run(actions)
+                finally:
+                    ex_busy[0] = False
+                steps.append(say)
+                if reply["done"]:
+                    summary, ok = say, True
+                    break
+                time.sleep(0.4)
+            else:
+                summary = f"Остановился после {mouse.MAX_ROUNDS} шагов, чтобы не увлечься. Можно попросить продолжить."
+        except mouse.Stopped as e:
+            summary = f"Остановлено: {e}."
+        except core.ApiError as e:
+            summary = f"Модель не ответила: {e}"
+        except Exception as e:
+            log.exception("mouse worker")
+            summary = f"Что-то пошло не так: {e}"
+        finally:
+            watching.set()
+            self._overlay.hide()
+            self._window.show()
+            self._mouse_running = False
+            self._js("mouseDone", key, ok, summary, len(steps))
+
+    def hide_marks(self) -> bool:
+        self._overlay.hide()
+        return True
+
+    def stop(self) -> bool:
+        self._cancel.set()
+        if self._voice:
+            self._voice.stop_speaking()
+        return True
+
+    def new_chat(self) -> bool:
+        self._conv.clear()
+        self._overlay.hide()
+        if self._voice:
+            self._voice.stop_speaking()
+        return True
+
+    def add_image(self, data_url: str, label: str = "картинка") -> dict:
+        try:
+            return self._store.add_data_url(data_url, label).public()
+        except Exception as e:
+            log.exception("add_image")
+            return {"error": f"Не получилось добавить картинку: {e}"}
+
+    def snap(self) -> dict:
+        target = self._watcher.last if self._watcher else None
+        try:
+            return self._capture(target).public()
+        except Exception as e:
+            log.exception("snap")
+            return {"error": f"Не получилось сделать снимок: {e}"}
+
+    def set_on_top(self, value: bool) -> bool:
+        self._cfg["always_on_top"] = bool(value)
+        try:
+            self._window.on_top = bool(value)
+        except Exception:
+            log.exception("on_top")
+        self._save_cfg()
+        return True
+
+    def get_settings(self) -> dict:
+        out = {k: self._cfg.get(k, "") for k in SETTING_KEYS + VOICE_SETTING_KEYS}
+        out["voice"] = self._voice_status()
+        out["files"] = voice.list_voice_files()
+        return out
+
+    def save_settings(self, data: dict) -> dict:
+        new, err = self._merge_settings(data)
+        if err:
+            return {"error": err}
+        hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
+        voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
+                                or new["voice_enabled"] != self._cfg.get("voice_enabled"))
+        self._cfg = new
+        self._save_cfg()
+        if hotkey_changed:
+            self._restart_hotkey(push=False)
+        if voice_hotkey_changed:
+            self._restart_voice_hotkey(push=False)
+        if self._voice:
+            self._voice.apply(self._cfg)
+        return self._info()
+
+    def check(self, data: dict) -> dict:
+        cfg = dict(self._cfg)
+        for k in SETTING_KEYS:
+            if k in (data or {}):
+                cfg[k] = str(data[k]).strip()
+        if core.needs_setup(cfg):
+            return {"text_ok": False, "error": "Заполни адрес, ключ и модель."}
+        try:
+            return core.check_connection(cfg)
+        except Exception as e:
+            log.exception("check")
+            return {"text_ok": False, "error": str(e)}
+
+    # ------------------------------------------------------------ голос: для интерфейса
+
+    def mic(self) -> dict:
+        """Кнопка с микрофоном: начать или закончить вопрос голосом (без снимка экрана)."""
+        if self._listening:
+            self._listen_stop.set()
+            return {"ok": True}
+        problem = self._voice_problem(listen=True)
+        if problem:
+            return {"error": problem}
+        threading.Thread(target=self._listen_flow, args=(False,), daemon=True).start()
+        return {"ok": True}
+
+    def stop_speaking(self) -> bool:
+        if self._voice:
+            self._voice.stop_speaking()
+        return True
+
+    def set_muted(self, value: bool) -> dict:
+        self._cfg["voice_muted"] = bool(value)
+        self._save_cfg()
+        if value and self._voice:
+            self._voice.stop_speaking()
+        return self._info()
+
+    def voice_test(self, data: dict) -> dict:
+        """Применяет голосовые настройки из формы и произносит пробную фразу."""
+        new, err = self._merge_settings(data, voice_only=True)
+        if err:
+            return {"error": err}
+        if self._voice is None:
+            return {"error": "Голос ещё не запустился, попробуй через пару секунд."}
+        hotkey_changed = (new.get("voice_hotkey") != self._cfg.get("voice_hotkey")
+                          or new.get("voice_enabled") != self._cfg.get("voice_enabled"))
+        self._cfg = new
+        self._save_cfg()
+        if hotkey_changed:
+            self._restart_voice_hotkey()
+        if not new.get("voice_enabled"):
+            return {"error": "Голос выключен: поставь галочку «Включить голос»."}
+        self._voice.apply(self._cfg)
+        if self._voice.status()["state"] == "missing":
+            return {"error": "Голосовая часть не установлена: закрой репетитор и запусти install_voice.bat."}
+        threading.Thread(target=self._say_when_ready, args=(TEST_PHRASE,), daemon=True).start()
+        return {"ok": True}
+
+    def pick_voice_file(self, kind: str) -> dict:
+        """Выбор файла .pth или .index: копируем его в папку voices."""
+        ext = ".index" if kind == "index" else ".pth"
+        types = ("Индекс RVC (*.index)",) if ext == ".index" else ("Модель RVC (*.pth)",)
+        dialog = getattr(getattr(webview, "FileDialog", None), "OPEN", None)
+        if dialog is None:  # старые версии pywebview
+            dialog = getattr(webview, "OPEN_DIALOG", 10)
+        try:
+            res = self._window.create_file_dialog(dialog, allow_multiple=False,
+                                                  file_types=types + ("Все файлы (*.*)",))
+        except Exception as e:
+            log.exception("file dialog")
+            return {"error": f"Не открылось окно выбора файла: {e}"}
+        if not res:
+            return {"cancel": True}
+        src = Path(res[0] if isinstance(res, (list, tuple)) else res)
+        if src.suffix.lower() != ext:
+            return {"error": f"Нужен файл {ext}, а выбран {src.name}."}
+        voice.VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        dest = voice.VOICES_DIR / src.name
+        try:
+            if src.resolve() != dest.resolve():
+                shutil.copy2(src, dest)
+        except Exception as e:
+            log.exception("copy voice file")
+            return {"error": f"Не получилось скопировать файл: {e}"}
+        return {"name": dest.name, "files": voice.list_voice_files()}
+
+    # ------------------------------------------------------------ внутреннее
+
+    def _merge_settings(self, data: dict, voice_only: bool = False) -> tuple[dict, str]:
+        data = data or {}
+        new = dict(self._cfg)
+        keys = VOICE_SETTING_KEYS if voice_only else SETTING_KEYS + VOICE_SETTING_KEYS
+        for k in keys:
+            if k not in data:
+                continue
+            v = data[k]
+            if k in ("voice_enabled", "voice_auto_send", "screen_marks"):
+                new[k] = bool(v)
+            elif k == "rvc_pitch":
+                new[k] = _clamp(v, -24, 24, 0, int)
+            elif k == "rvc_index_rate":
+                new[k] = round(_clamp(v, 0.0, 1.0, 0.66), 2)
+            else:
+                new[k] = str(v).strip()
+        if new["api_format"] not in ("openai", "anthropic"):
+            return new, "Неизвестный формат API."
+        if new.get("voice_reply") not in ("short", "full", "off"):
+            new["voice_reply"] = "short"
+        if new.get("stt_model") not in voice.STT_CHOICES:
+            new["stt_model"] = "auto"
+        if new.get("tts_engine") not in ("silero", "fish"):
+            new["tts_engine"] = "silero"
+        new["fish_voice"] = voice.fish_voice_id(new.get("fish_voice", "")) or str(new.get("fish_voice") or "").strip()
+        if new.get("voice_enabled") and new["tts_engine"] == "fish":
+            if not str(new.get("fish_api_key") or "").strip():
+                return new, "Для Fish Audio нужен ключ API: его выдают на fish.audio в разделе для разработчиков."
+            if not voice.fish_voice_id(new["fish_voice"]):
+                return new, "Для Fish Audio нужна ссылка на голос: открой его страницу на fish.audio и скопируй адрес."
+        try:
+            snap_hk = core.parse_hotkey(new["hotkey"])
+        except ValueError as e:
+            return new, f"Горячая клавиша снимка: {e}."
+        if new.get("voice_enabled"):
+            try:
+                voice_hk = core.parse_hotkey(new.get("voice_hotkey") or "F10")
+            except ValueError as e:
+                return new, f"Голосовая клавиша: {e}."
+            if voice_hk[:2] == snap_hk[:2]:
+                return new, "Голосовая клавиша должна отличаться от клавиши снимка."
+        return new, ""
+
+    def _info(self) -> dict:
+        def shown(key, default):
+            try:
+                return core.parse_hotkey(self._cfg.get(key, default))[2]
+            except ValueError:
+                return str(self._cfg.get(key, ""))
+
+        return {
+            "hotkey_display": shown("hotkey", "F9"),
+            "hotkey_error": self._hotkey_error,
+            "voice_hotkey_display": shown("voice_hotkey", "F10"),
+            "voice_hotkey_error": self._voice_hotkey_error,
+            "on_top": bool(self._cfg.get("always_on_top", True)),
+            "needs_setup": core.needs_setup(self._cfg),
+            "default_question": self._cfg.get("default_question", ""),
+            "app_dir": str(APP_DIR),
+            "voice_enabled": bool(self._cfg.get("voice_enabled", True)),
+            "voice_muted": bool(self._cfg.get("voice_muted", False)),
+            "voice_reply": self._cfg.get("voice_reply", "short"),
+            "voice": self._voice_status(),
+        }
+
+    def _voice_status(self) -> dict:
+        if self._voice is None:
+            return {"state": "off", "note": "", "can_speak": False, "can_listen": False}
+        return self._voice.status()
+
+    def _save_cfg(self) -> None:
+        try:
+            core.save_config(CONFIG_PATH, self._cfg)
+        except Exception:
+            log.exception("save config")
+
+    def _js(self, fn: str, *args) -> None:
+        if self._window is None:
+            return
+        params = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
+        try:
+            self._window.evaluate_js(f"window.app && app.{fn}({params})")
+        except Exception:
+            log.exception("evaluate_js %s", fn)
+
+    # ---------------------------------------------------------------- ответ модели
+
+    def _speech_mode(self) -> str:
+        """Как озвучивать этот ответ: short, full или off."""
+        v = self._voice
+        if (v is None or not self._cfg.get("voice_enabled", True) or self._cfg.get("voice_muted")
+                or v.status().get("state") in ("off", "missing", "error")):
+            return "off"
+        mode = self._cfg.get("voice_reply", "short")
+        return mode if mode in ("short", "full") else "off"
+
+    def _system_prompt(self, mode: str) -> str:
+        if mode == "short" and self._voice_prompt:
+            return self._prompt.rstrip() + "\n\n" + self._voice_prompt
+        return self._prompt
+
+    def _answer(self) -> None:
+        buf: list[str] = []
+        last = [time.monotonic()]
+        mode = self._speech_mode()
+        feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
+        v = self._voice
+
+        def speak(sentences: list[str]) -> None:
+            for s in sentences:
+                if not self._cancel.is_set():
+                    v.say(s)
+
+        def on_delta(d: str) -> None:
+            buf.append(d)
+            if feeder:
+                speak(feeder.feed(d))
+            now = time.monotonic()
+            if now - last[0] > 0.06:
+                self._js("onChunk", "".join(buf))
+                buf.clear()
+                last[0] = now
+
+        def done(fn: str, *args) -> None:
+            self._busy = False  # раньше, чем интерфейс узнает о конце: он может сразу задать новый вопрос
+            self._js(fn, *args)
+
+        try:
+            def on_retry(i: int, n: int) -> None:
+                self._js("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…")
+
+            text, truncated = core.ask(self._cfg, self._system_prompt(mode), self._conv.snapshot(),
+                                       on_delta, self._cancel.is_set, on_retry)
+            if buf:
+                self._js("onChunk", "".join(buf))
+            stopped = self._cancel.is_set()
+            if feeder and not stopped:
+                speak(feeder.finish())
+            if not text.strip():
+                self._conv.pop_last_user()
+                if stopped:
+                    done("onStopped")
+                else:
+                    done("onError", "Модель прислала пустой ответ. Попробуй ещё раз.", True)
+                return
+            self._conv.add(core.Turn("assistant", text))
+            keys: list[str] = []
+            html = core.render_reply(text, self._conv.last_images(), keys)
+            note = ""
+            if stopped:
+                note = "Ответ остановлен."
+            elif truncated:
+                note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
+            done("onDone", html, note)
+            if keys and self._cfg.get("screen_marks", True) and not stopped:
+                res = self.show_marks(keys[0])
+                if res.get("ok"):
+                    self._js("marksShown", keys[0], res["seconds"])
+                elif res.get("error"):
+                    self._js("notice", res["error"])
+        except core.ApiError as e:
+            self._conv.pop_last_user()
+            done("onError", str(e), True)
+        except Exception as e:
+            log.exception("answer")
+            self._conv.pop_last_user()
+            done("onError", f"Что-то пошло не так: {e}. Подробности в tutor.log.", True)
+        finally:
+            self._busy = False
+
+    # ---------------------------------------------------------------- снимки
+
+    def _capture(self, target):
+        with self._capture_lock:
+            rect, label = wincapture.target_rect(target)
+            if self._overlay.visible:  # свои пометки на снимок не нужны
+                self._overlay.hide(wait=True)
+                self._js("marksShown", False)
+            own = self._own()
+            hide = bool(own) and wincapture.rects_overlap(wincapture.window_rect(own), rect)
+            if hide:  # прячем себя, чтобы не попасть на снимок
+                self._window.hide()
+                time.sleep(0.3)
+            try:
+                img = wincapture.grab(rect)
+            finally:
+                if hide:
+                    self._window.show()
+            rec = self._store.add(img, label)
+            rec.screen = tuple(rect)
+            rec.hwnd = target if target and label != "весь экран" else None
+            return rec
+
+    def _work_window(self):
+        fg = wincapture.foreground_window()
+        if fg and wincapture.is_own_window(fg):
+            fg = self._watcher.last if self._watcher else None
+        return fg
+
+    def _on_hotkey(self) -> None:
+        threading.Thread(target=self._hotkey_worker, daemon=True).start()
+
+    def _hotkey_worker(self) -> None:
+        if self._capture_lock.locked():
+            return
+        try:
+            rec = self._capture(self._work_window())
+            own = self._own()
+            if wincapture.ensure_on_screen(own, self._window_size()):
+                log.warning("window was off screen, moved to the cursor")
+            wincapture.focus_window(own)
+            self._js("addAttachment", rec.public())
+            if self._cfg.get("auto_send"):
+                self._js("sendNow")
+        except Exception as e:
+            log.exception("hotkey capture")
+            self._js("notice", f"Не получилось сделать снимок: {e}")
+
+    # ---------------------------------------------------------------- голос
+
+    def _voice_problem(self, listen: bool) -> str:
+        v = self._voice
+        if v is None or not self._cfg.get("voice_enabled", True):
+            return "Голос выключен. Включить можно в настройках (кнопка с ползунками)."
+        st = v.status()
+        if st["state"] == "missing":
+            return "Голосовая часть не установлена: закрой репетитор и запусти install_voice.bat."
+        if listen and not st.get("can_listen"):
+            if st["state"] == "loading" or "загружа" in str(st.get("stt", "")):
+                return "Распознавание речи ещё загружается, подожди немного."
+            return "Распознавание речи не загрузилось: " + str(st.get("stt") or st.get("note") or "")
+        return ""
+
+    def _on_voice_hotkey(self) -> None:
+        threading.Thread(target=self._listen_flow, args=(True,), daemon=True).start()
+
+    def _listen_flow(self, snapshot: bool) -> None:
+        if self._listening:  # повторное нажатие заканчивает вопрос
+            self._listen_stop.set()
+            return
+        if not self._listen_lock.acquire(blocking=False):
+            return
+        try:
+            problem = self._voice_problem(listen=True)
+            if problem:
+                self._js("notice", problem)
+                return
+            v = self._voice
+            was_speaking = v.speaking
+            v.stop_speaking()
+            rec = None
+            if snapshot and self._cfg.get("voice_snapshot", True):
+                try:
+                    rec = self._capture(self._work_window())
+                except Exception:
+                    log.exception("voice snapshot")
+            if was_speaking:
+                time.sleep(0.15)  # чтобы хвост ответа не попал в микрофон
+            self._listen_stop.clear()
+            self._listening = True
+            self._js("voiceState", "listening")
+            text = ""
+            try:
+                audio = v.record(self._listen_stop)
+                if audio is not None:
+                    self._js("voiceState", "recognizing")
+                    text = v.transcribe(audio)
+            finally:
+                self._listening = False
+                self._js("voiceState", "idle")
+            if not text:
+                self._js("notice", "Не получилось разобрать слова. Попробуй ещё раз, чуть громче или ближе к микрофону.")
+                return
+            log.info("voice question: %s", text)
+            self._js("voiceQuestion", text, [rec.public()] if rec else [],
+                     bool(self._cfg.get("voice_auto_send", True)))
+        except Exception as e:
+            log.exception("listen")
+            self._js("notice", f"Микрофон: {e}")
+        finally:
+            self._listen_lock.release()
+
+    def _say_when_ready(self, text: str, timeout: float = 900) -> None:
+        end = time.monotonic() + timeout
+        v = self._voice
+        while time.monotonic() < end and (v.loading() or v.status()["state"] == "loading"):
+            time.sleep(0.3)
+        if v.can_speak():
+            for s in speech_text.SpeechFeeder("full").feed(text + "\n"):
+                v.say(s)
+        else:
+            st = v.status()
+            self._js("notice", "Голос пока не готов: " + (st.get("tts_error") or st.get("note") or st["state"]))
+
+    def _on_voice_status(self, status: dict) -> None:
+        self._js("setVoice", status)
+
+    def _on_speaking(self, value: bool) -> None:
+        self._js("speaking", bool(value))
+
+    def _auto_pick_voice(self) -> None:
+        """Если в папке voices одна модель (и один индекс), выбираем их сами."""
+        try:
+            files = voice.list_voice_files()
+        except Exception:
+            return
+        changed = False
+        if not self._cfg.get("rvc_model") and len(files["models"]) == 1:
+            self._cfg["rvc_model"] = files["models"][0]
+            changed = True
+        if self._cfg.get("rvc_model") and not self._cfg.get("rvc_index") and len(files["indexes"]) == 1:
+            self._cfg["rvc_index"] = files["indexes"][0]
+            changed = True
+        if changed:
+            self._save_cfg()
+
+    # ---------------------------------------------------------------- горячие клавиши
+
+    def _register(self, key: str, default: str, callback, hk_id: int):
+        """Возвращает (поток, текст ошибки)."""
+        if not wincapture.IS_WINDOWS:
+            return None, "Горячие клавиши работают только в Windows. Пользуйся кнопками."
+        try:
+            mods, vk, shown = core.parse_hotkey(self._cfg.get(key) or default)
+        except ValueError as e:
+            return None, f"Клавиша не настроена: {e}."
+        t = wincapture.HotkeyThread(mods, vk, callback, hk_id)
+        t.start()
+        t.ready.wait(2)
+        if not t.ok:
+            return None, f"Сочетание {shown} уже занято другой программой. Выбери другое в настройках."
+        log.info("hotkey %s registered (%s)", shown, key)
+        return t, ""
+
+    def _start_hotkey(self) -> None:
+        self._hotkey, self._hotkey_error = self._register("hotkey", "F9", self._on_hotkey, 1)
+
+    def _start_voice_hotkey(self) -> None:
+        self._voice_hotkey, self._voice_hotkey_error = None, ""
+        if self._cfg.get("voice_enabled", True):
+            self._voice_hotkey, self._voice_hotkey_error = self._register(
+                "voice_hotkey", "F10", self._on_voice_hotkey, 2)
+
+    @staticmethod
+    def _stop_thread(t) -> None:
+        if t:
+            t.stop()
+            t.join(1)
+
+    def _restart_hotkey(self, push: bool = True) -> None:
+        self._stop_thread(self._hotkey)
+        self._hotkey = None
+        self._start_hotkey()
+        if push:
+            self._js("setInfo", self._info())
+
+    def _restart_voice_hotkey(self, push: bool = True) -> None:
+        self._stop_thread(self._voice_hotkey)
+        self._voice_hotkey = None
+        self._start_voice_hotkey()
+        if push:
+            self._js("setInfo", self._info())
+
+    # ---------------------------------------------------------------- жизненный цикл окна
+
+    def _own(self):
+        return self._own_hwnd or wincapture.find_own_window(TITLE)
+
+    def _window_size(self) -> tuple[int, int]:
+        return int(self._cfg.get("width", 480)), int(self._cfg.get("height", 800))
+
+    def _before_show(self, window) -> None:
+        """Ставит окно на место, пока его ещё не видно (вызывается в потоке окна)."""
+        if not wincapture.IS_WINDOWS:
+            return
+        try:
+            try:
+                self._own_hwnd = int(window.native.Handle.ToInt64())
+            except Exception:
+                self._own_hwnd = wincapture.find_own_window(TITLE)
+            wincapture.place_window(self._own_hwnd, load_window_state(), self._window_size())
+        except Exception:
+            log.exception("place window")
+
+    def _check_on_screen(self) -> None:
+        """Запасная проверка после показа: окно не должно остаться за краем экранов."""
+        try:
+            self._window.events.shown.wait(20)
+            time.sleep(0.5)
+            if wincapture.ensure_on_screen(self._own(), self._window_size()):
+                log.warning("window was off screen after start, moved to the cursor")
+        except Exception:
+            log.exception("check on screen")
+
+    def _on_start(self) -> None:
+        try:
+            if wincapture.IS_WINDOWS:
+                threading.Thread(target=self._check_on_screen, daemon=True).start()
+            self._start_hotkey()
+            if wincapture.IS_WINDOWS:
+                self._watcher = wincapture.ForegroundWatcher()
+                self._watcher.start()
+            self._auto_pick_voice()
+            self._voice = voice.VoiceEngine(self._cfg, on_status=self._on_voice_status,
+                                            on_speaking=self._on_speaking)
+            self._start_voice_hotkey()
+            self._voice.start()
+        except Exception:
+            log.exception("start")
+        finally:
+            self._started.set()
+
+    def _on_closing(self) -> None:
+        try:  # свёрнутое и развёрнутое окно не запоминаем, остаётся прошлое место
+            rect = wincapture.window_normal_rect(self._own())
+            if rect:
+                STATE_PATH.write_text(json.dumps({"v": 2, "rect": list(rect)}), "utf-8")
+        except Exception:
+            log.exception("save window state")
+
+    def _on_closed(self) -> None:
+        for t in (self._hotkey, self._voice_hotkey):
+            if t:
+                t.stop()
+        if self._watcher:
+            self._watcher.stop()
+        self._listen_stop.set()
+        if self._voice:
+            self._voice.stop_speaking()
+        shutil.rmtree(TMP_DIR, ignore_errors=True)
+
+
+def load_window_state() -> tuple | None:
+    """Где окно стояло в прошлый раз, в пикселях экрана Windows. Старую запись
+    (x, y от pywebview) не читаем: из-за путаницы pywebview с масштабом окно по
+    ней могло оказаться за краем мониторов."""
+    try:
+        st = json.loads(STATE_PATH.read_text("utf-8")) if STATE_PATH.exists() else {}
+        r = st.get("rect") if isinstance(st, dict) and st.get("v") == 2 else None
+        if (isinstance(r, list) and len(r) == 4 and all(type(v) is int for v in r)
+                and r[2] - r[0] >= 100 and r[3] - r[1] >= 100):
+            return tuple(r)
+    except Exception:
+        log.exception("read window state")
+    return None
+
+
+def initial_geometry(cfg: dict) -> tuple:
+    """Что сказать pywebview при создании окна. Настоящее место окно получает перед
+    показом (Api._before_show), а это запасной вариант: угол основного монитора
+    виден при любом масштабе. Без x и y WinForms сам двигал бы окно к центру."""
+    return 100, 100, int(cfg.get("width", 480)), int(cfg.get("height", 800))
+
+
+def main() -> None:
+    shutil.rmtree(TMP_DIR, ignore_errors=True)
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
+    api = Api()
+    x, y, w, h = initial_geometry(api._cfg)
+    window = webview.create_window(
+        TITLE, url="ui/index.html", js_api=api, width=w, height=h, x=x, y=y,
+        min_size=(380, 520), on_top=bool(api._cfg.get("always_on_top", True)),
+        background_color="#1a191b", text_select=True)
+    api._window = window
+    window.events.before_show += api._before_show
+    window.events.closing += api._on_closing
+    window.events.closed += api._on_closed
+    log.info("start, config: %s", CONFIG_PATH)
+    webview.start(api._on_start, debug=bool(api._cfg.get("debug", False)))
+    logging.shutdown()
+    os._exit(0)  # фоновые потоки голоса не должны держать процесс после закрытия окна
+
+
+if __name__ == "__main__":
+    if IMPORT_ERROR:
+        log.error("import failed:\n%s", IMPORT_ERROR)
+        fatal_box("Не хватает библиотек для запуска.\n\nЗапусти run.bat: он сам всё доустановит.\n\n"
+                  + IMPORT_ERROR.strip().splitlines()[-1])
+        sys.exit(1)
+    try:
+        main()
+    except Exception:
+        log.exception("fatal")
+        fatal_box("Репетитор не запустился.\n\n" + traceback.format_exc(limit=2)
+                  + "\nПодробности в файле tutor.log.")
+        sys.exit(1)
