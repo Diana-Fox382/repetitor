@@ -312,5 +312,23 @@ except core.ApiError:
 busy.shutdown()
 
 srv.shutdown()
+# ------------------------------------------------------------------ программы: Illustrator и 1С
+ROOT = Path(__file__).resolve().parents[1]
+check("programs known", set(core.PROGRAMS) == {"illustrator", "1c"})
+check("unknown program is illustrator", core.program_of({"program": "photoshop"}) == "illustrator" and core.program_of(None) == "illustrator")
+check("default config is illustrator", core.program_of(core.DEFAULTS) == "illustrator")
+for key, prog in core.PROGRAMS.items():
+    check(f"{key}: prompt files exist", (ROOT / prog["prompt"]).exists() and (ROOT / prog["voice_prompt"]).exists())
+p1c = (ROOT / "prompt_1c.txt").read_text("utf-8")
+check("1c prompt: marks and diagrams, no script or mouse blocks",
+      "```overlay" in p1c and "```svg" in p1c and "```illustrator" not in p1c and "```mouse" not in p1c)
+check("1c prompt: no personal data in answers, careful with past months", "личные данные" in p1c.lower() and "главным бухгалтером" in p1c)
+check("1c actions off", core.PROGRAMS["1c"]["actions"] == () and set(core.PROGRAMS["illustrator"]["actions"]) == {"script", "mouse"})
+reply = "Так:\n```illustrator\n// круг\nREP.circle(1,1,1);\n```\n```mouse\nпоказать\n```"
+html_1c = core.render_reply(reply, [], [], actions=())
+check("1c: blocks stay plain code, no buttons", "aiscript" not in html_1c and html_1c.count("<pre") == 2, html_1c[:300])
+html_il = core.render_reply(reply, [], [])
+check("illustrator: both action cards", html_il.count('class="aiscript') == 2, html_il[:300])
+
 print("\nfails:", fails)
 sys.exit(1 if fails else 0)

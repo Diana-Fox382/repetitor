@@ -134,6 +134,15 @@ with sync_playwright() as p:
     pg.wait_for_timeout(100)
     saved = pg.evaluate("calls.filter(c => c[0] === 'save_settings').slice(-1)[0]")
     r["save includes voice fields"] = bool(saved) and saved[1]["voice_hotkey"] == "F10" and saved[1]["rvc_model"] == "ivan_300e.pth" and saved[1]["model"] == "m"
+    r["program defaults to illustrator"] = bool(saved) and saved[1]["program"] == "illustrator"
+    pg.evaluate("s => { window.SETTINGS = s; }", dict(settings, program="1c"))
+    pg.click("#bSet")
+    pg.wait_for_timeout(150)
+    r["program 1c shown in settings"] = pg.input_value("#sProgram") == "1c"
+    pg.click("#sSave")
+    pg.wait_for_timeout(100)
+    saved = pg.evaluate("calls.filter(c => c[0] === 'save_settings').slice(-1)[0]")
+    r["program 1c saved"] = bool(saved) and saved[1]["program"] == "1c"
 
     # движок Fish Audio
     fish_ready = dict(READY, engine="fish", fish="0123456789abcdef0123456789abcdef", fish_error="")

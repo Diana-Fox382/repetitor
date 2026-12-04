@@ -28,7 +28,7 @@ VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
 STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
-SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme")
+SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -105,8 +105,9 @@ class Api:
         self._mouse_stop = threading.Event()
         self._mouse_running = False
         self._cfg = core.load_config(CONFIG_PATH)
-        self._prompt = PROMPT_PATH.read_text("utf-8") if PROMPT_PATH.exists() else ""
-        self._voice_prompt = VOICE_PROMPT_PATH.read_text("utf-8") if VOICE_PROMPT_PATH.exists() else ""
+        self._prompt = ""
+        self._voice_prompt = ""
+        self._load_prompts()
         self._store = core.ImageStore(TMP_DIR, int(self._cfg["max_image_side"]),
                                       int(self._cfg["max_image_pixels"]))
         self._conv = core.Conversation()
@@ -136,7 +137,7 @@ class Api:
         if core.needs_setup(self._cfg):
             return {"error": "Сначала заполни подключение к модели: кнопка с ползунками вверху."}
         images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
-        text = (text or "").strip() or self._cfg["default_question"]
+        text = (text or "").strip() or self._default_question()
         if self._voice:
             self._voice.stop_speaking()
         self._conv.add(core.Turn("user", text, images))
@@ -177,6 +178,8 @@ class Api:
 
     def run_script(self, key: str) -> dict:
         """«Сделай за меня»: запустить скрипт из ответа в открытом Illustrator (только по кнопке)."""
+        if "script" not in self._actions():
+            return {"ok": False, "message": "Для этой программы скрипты выключены."}
         code = core.SCRIPTS.get(str(key))
         if not code:
             return {"ok": False, "message": "Этот скрипт уже недоступен: он из старого ответа."}
@@ -190,6 +193,8 @@ class Api:
     # ------------------------------------------------------------ «Проведи мышкой»
     def run_mouse(self, key: str) -> dict:
         """Запускает показ мышкой. Сам показ идёт в своём потоке, ход виден в карточке."""
+        if "mouse" not in self._actions():
+            return {"ok": False, "message": "Для этой программы показ мышкой выключен."}
         item = core.MOUSE_TASKS.get(str(key))
         if not item:
             return {"ok": False, "message": "Эта задача уже недоступна: она из старого ответа."}
@@ -372,6 +377,7 @@ class Api:
                                 or new["voice_enabled"] != self._cfg.get("voice_enabled"))
         self._cfg = new
         self._save_cfg()
+        self._load_prompts()  # программа могла смениться
         if hotkey_changed:
             self._restart_hotkey(push=False)
         if voice_hotkey_changed:
@@ -489,6 +495,7 @@ class Api:
                 new[k] = str(v).strip()
         if new.get("theme") not in THEMES:
             new["theme"] = "classic"
+        new["program"] = core.program_of(new)
         if new["api_format"] not in ("openai", "anthropic"):
             return new, "Неизвестный формат API."
         if new.get("voice_reply") not in ("short", "full", "off"):
@@ -530,7 +537,8 @@ class Api:
             "voice_hotkey_error": self._voice_hotkey_error,
             "on_top": bool(self._cfg.get("always_on_top", True)),
             "needs_setup": core.needs_setup(self._cfg),
-            "default_question": self._cfg.get("default_question", ""),
+            "default_question": self._default_question(),
+            "program": core.program_of(self._cfg),
             "app_dir": str(APP_DIR),
             "theme": self._cfg.get("theme", "classic") if self._cfg.get("theme") in THEMES else "classic",
             "voice_enabled": bool(self._cfg.get("voice_enabled", True)),
@@ -569,6 +577,28 @@ class Api:
             return "off"
         mode = self._cfg.get("voice_reply", "short")
         return mode if mode in ("short", "full") else "off"
+
+    # ------------------------------------------------------------ чему учит репетитор
+    def _load_prompts(self) -> None:
+        """Подсказки для нейросети под выбранную программу (Illustrator или 1С)."""
+        prog = core.PROGRAMS[core.program_of(self._cfg)]
+
+        def read(name: str) -> str:
+            path = APP_DIR / name
+            return path.read_text("utf-8") if path.exists() else ""
+
+        self._prompt = read(prog["prompt"])
+        self._voice_prompt = read(prog["voice_prompt"])
+
+    def _actions(self) -> tuple:
+        return core.PROGRAMS[core.program_of(self._cfg)]["actions"]
+
+    def _default_question(self) -> str:
+        """Вопрос, если отправили только снимок. Свой текст из config.json важнее."""
+        q = str(self._cfg.get("default_question") or "").strip()
+        if not q or q == core.DEFAULTS["default_question"]:
+            q = core.PROGRAMS[core.program_of(self._cfg)]["question"]
+        return q
 
     def _system_prompt(self, mode: str) -> str:
         if mode == "short" and self._voice_prompt:
@@ -621,7 +651,7 @@ class Api:
                 return
             self._conv.add(core.Turn("assistant", text))
             keys: list[str] = []
-            html = core.render_reply(text, self._conv.last_images(), keys)
+            html = core.render_reply(text, self._conv.last_images(), keys, actions=self._actions())
             note = ""
             if stopped:
                 note = "Ответ остановлен."

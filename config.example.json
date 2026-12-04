@@ -11,6 +11,7 @@
   "screen_marks": true,
   "screen_marks_seconds": 30,
   "theme": "classic",
+  "program": "illustrator",
   "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
   "max_image_side": 1568,
   "max_image_pixels": 1150000,

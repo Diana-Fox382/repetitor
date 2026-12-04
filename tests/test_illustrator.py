@@ -148,11 +148,15 @@ il.subprocess = types.SimpleNamespace(run=slow, TimeoutExpired=subprocess.Timeou
 check("hang explained (open dialog)", "диалог" in il.run("var a;")[1])
 
 # ------------------------------------------------------------------ из окна репетитора
-api = types.SimpleNamespace(_overlay=types.SimpleNamespace(visible=False), _js=lambda *a: None)
+api = types.SimpleNamespace(_overlay=types.SimpleNamespace(visible=False), _js=lambda *a: None,
+                            _actions=lambda: ("script", "mouse"))
 tutor.illustrator.run = lambda code: (True, "сделано: " + code[:5])
 key = m.group(1)
 check("run_script by key", tutor.Api.run_script(api, key) == {"ok": True, "message": "сделано: // На"})
 check("old key explained", not tutor.Api.run_script(api, "nope")["ok"])
+api._actions = lambda: ()  # 1С: скрипты выключены
+r = tutor.Api.run_script(api, key)
+check("scripts refused when the program has none", not r["ok"] and "выключены" in r["message"], str(r))
 
 print(f"\nfails: {fails}")
 sys.exit(1 if fails else 0)

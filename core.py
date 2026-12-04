@@ -27,6 +27,30 @@ from PIL import Image, ImageDraw
 # Настройки
 # --------------------------------------------------------------------------
 
+# Чему учит репетитор. У каждой программы своя подсказка для нейросети, свой голосовой словарик
+# и свои кнопки действий: скрипты и показ мышкой есть только там, где они ничего не испортят.
+PROGRAMS: dict = {
+    "illustrator": {
+        "title": "Adobe Illustrator",
+        "prompt": "prompt.txt", "voice_prompt": "voice_prompt.txt",
+        "actions": ("script", "mouse"),
+        "question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
+    },
+    "1c": {
+        "title": "1С: Зарплата и управление персоналом",
+        "prompt": "prompt_1c.txt", "voice_prompt": "voice_prompt_1c.txt",
+        "actions": (),  # в 1С настоящий учёт: только объяснения и пометки на экране
+        "question": "Посмотри на мой экран: что здесь происходит и что мне делать дальше?",
+    },
+}
+
+
+def program_of(cfg: dict | None) -> str:
+    """Ключ программы из настроек; незнакомое значение считается Illustrator."""
+    p = str((cfg or {}).get("program") or "").strip()
+    return p if p in PROGRAMS else "illustrator"
+
+
 DEFAULTS: dict = {
     "api_format": "openai",          # "openai" (/chat/completions) или "anthropic" (/messages)
     "base_url": "",
@@ -38,6 +62,7 @@ DEFAULTS: dict = {
     "hotkey": "F9",
     "auto_send": False,
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
+    "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
     "screen_marks_seconds": 30,      # через сколько секунд они исчезают сами (0: пока не уберёшь)
     "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
@@ -778,8 +803,10 @@ def mouse_html(body: str, images: list[ImageRec]) -> str:
             f'<ol class="ailog"></ol><div class="aires"></div></div>')
 
 
-def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None) -> str:
-    """Markdown-ответ модели -> HTML со схемами и пометками."""
+def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None,
+                 actions: tuple = ("script", "mouse")) -> str:
+    """Markdown-ответ модели -> HTML со схемами и пометками.
+    actions: какие кнопки действий разрешены; остальные блоки показываются просто кодом."""
     blocks: list[str] = []
     codes: list[str] = []
 
@@ -793,9 +820,9 @@ def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None
             return block(diagram_html(body))
         if lang == "overlay":
             return block(overlay_html(params, body, images, keys_out))
-        if lang in ("illustrator", "jsx", "extendscript"):
+        if lang in ("illustrator", "jsx", "extendscript") and "script" in actions:
             return block(script_html(body))
-        if lang == "mouse":
+        if lang == "mouse" and "mouse" in actions:
             return block(mouse_html(body, images))
         codes.append(m.group(0))
         return f"@@C{len(codes) - 1}@@"

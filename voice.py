@@ -75,6 +75,14 @@ STT_CHOICES = {
 WHISPER_PROMPT = ("Вопрос про Adobe Illustrator: Pen Tool, Width Tool, Direct Selection, Stroke, Fill, "
                   "Layers, Pathfinder, Shape Builder, Live Corners, опорные точки, ручки, контур, "
                   "обводка, заливка, артборд.")
+# подсказка распознаванию под программу: так Whisper лучше пишет термины
+WHISPER_PROMPTS = {
+    "illustrator": WHISPER_PROMPT,
+    "1c": ("Вопрос про 1С: Зарплата и управление персоналом: начисление зарплаты и взносов, НДФЛ, "
+           "больничный лист, отпуск, отпускные, табель, ведомость в банк, аванс, премия, удержания, "
+           "приём на работу, кадровый перевод, увольнение, перерасчёт, СНИЛС, СФР, 6-НДФЛ, РСВ, ЕФС-1, "
+           "персонифицированные сведения, уведомление об исчисленных налогах."),
+}
 # Whisper иногда «слышит» в тишине титры из видео
 _HALLUCINATIONS = re.compile(r"субтитр|продолжение следует|спасибо за просмотр|подписывайтесь|"
                              r"dimatorzok|редактор субтитров|корректор|amara\.org", re.I)
@@ -474,10 +482,10 @@ class Transcriber:
                 errors.append(f"{name}: {e}")
         raise RuntimeError("распознавание речи не загрузилось: " + "; ".join(errors))
 
-    def transcribe(self, audio) -> str:
+    def transcribe(self, audio, prompt: str | None = None) -> str:
         with self.lock:
             segments, _info = self.model.transcribe(
-                audio, language="ru", beam_size=5, vad_filter=True, initial_prompt=WHISPER_PROMPT,
+                audio, language="ru", beam_size=5, vad_filter=True, initial_prompt=prompt or WHISPER_PROMPT,
                 condition_on_previous_text=False, without_timestamps=True)
             text = " ".join(s.text.strip() for s in segments)
         return clean_transcript(text)
@@ -1005,6 +1013,7 @@ class VoiceEngine:
 
     def __init__(self, cfg: dict, on_status=None, on_speaking=None):
         self.cfg = voice_settings(cfg)
+        self.program = str(cfg.get("program") or "illustrator")
         self.on_status = on_status or (lambda status: None)
         self.on_speaking = on_speaking or (lambda speaking: None)
         self.state = "off"        # off, missing, loading, ready, error
@@ -1069,6 +1078,7 @@ class VoiceEngine:
         self._schedule({"tts", "rvc", "stt", "fish"})
 
     def apply(self, cfg: dict) -> None:
+        self.program = str(cfg.get("program") or "illustrator")
         new = voice_settings(cfg)
         old, self.cfg = self.cfg, new
         if not new.get("voice_enabled", True):
@@ -1301,7 +1311,7 @@ class VoiceEngine:
     def transcribe(self, audio) -> str:
         if self.stt is None:
             raise RuntimeError("распознавание речи ещё не загрузилось")
-        return self.stt.transcribe(audio)
+        return self.stt.transcribe(audio, WHISPER_PROMPTS.get(self.program, WHISPER_PROMPT))
 
 
 if __name__ == "__main__":  # служебный режим: проверка Whisper на видеокарте

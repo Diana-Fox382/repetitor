@@ -206,7 +206,12 @@ body.voice .vonly{display:block}
 
 <div id="set">
   <div class="card">
-    <h3>Подключение к модели</h3>
+    <h3>Программа</h3>
+    <div class="f"><label for="sProgram">Чему учит репетитор</label>
+      <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="1c">1С: Зарплата и управление персоналом</option></select>
+      <small>От этого зависит, как он объясняет и какие кнопки под ответами. В 1С нет кнопок «Сделать за меня» и «Показать мышкой»: там легко задеть настоящий учёт, поэтому репетитор только объясняет и показывает пометками.</small></div>
+
+    <h3 class="sec">Подключение к модели</h3>
     <p class="sub">Данные из личного кабинета провайдера (например, DDTokens). Ключ хранится только у тебя на компьютере, в файле config.json.</p>
     <div class="f"><label for="sFmt">Формат API</label>
       <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option></select>
@@ -593,6 +598,7 @@ async function openSettings(){
   $('#sModel').value = s.model || ''; $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
   $('#sMarks').checked = s.screen_marks !== false;
   $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
+  $('#sProgram').value = PROGRAMS.indexOf(s.program) >= 0 ? s.program : 'illustrator';
   $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
   $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
   fillVoiceFiles(s.files, s.rvc_model || '', s.rvc_index || '');
@@ -608,6 +614,7 @@ async function openSettings(){
   $('#set').classList.add('open'); setTimeout(() => (s.base_url ? $('#sModel') : $('#sUrl')).focus(), 50);
 }
 const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay'];
+const PROGRAMS = ['illustrator', '1c'];
 function applyTheme(t){
   if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
@@ -624,7 +631,8 @@ const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vH
   tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim()});
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
                           model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
-                          screen_marks: $('#sMarks').checked, theme: $('#sTheme').value}, voiceForm());
+                          screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
+                          program: $('#sProgram').value}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';

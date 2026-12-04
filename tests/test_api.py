@@ -17,6 +17,7 @@ shutil.copytree(SRC, WORK, ignore=shutil.ignore_patterns("__pycache__", "config.
 sys.path.insert(0, str(WORK))
 
 FAIL_NEXT = {"on": False}
+LAST = {}
 
 
 class H(BaseHTTPRequestHandler):
@@ -32,10 +33,14 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"error":{"message":"rate limited"}}')
             return
+        LAST["body"] = body
         last = body["messages"][-1]["content"]
+        said = last if isinstance(last, str) else " ".join(p.get("text", "") for p in last if isinstance(p, dict))
         n_img = sum(1 for p in last if isinstance(p, dict) and p.get("type") == "image_url") if isinstance(last, list) else 0
         answer = (f"Вижу картинок: {n_img}.\n\n```overlay 1\n<circle cx=\"20\" cy=\"20\" r=\"8\" fill=\"none\" "
                   f"stroke=\"#ff3b6b\" stroke-width=\"4\"/>\n```\n\n**Готово.**")
+        if "скрипт" in said:
+            answer += "\n\n```illustrator\n// круг\nREP.say('ok');\n```"
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
@@ -148,6 +153,29 @@ c = api.check({"model": "m"})
 check("check via api", c.get("text_ok") is True, json.dumps(c, ensure_ascii=False))
 api.set_on_top(False)
 check("on_top toggled", win.on_top is False and json.loads((WORK / "config.json").read_text("utf-8"))["always_on_top"] is False)
+# ------------------------------------------------------------------ 1С: своя инструкция, без кнопок действий
+r = api.save_settings({"program": "1c"})
+check("program saved", r.get("program") == "1c" and json.loads((WORK / "config.json").read_text("utf-8"))["program"] == "1c",
+      json.dumps(r, ensure_ascii=False)[:200])
+check("1c default question", "что мне делать дальше" in r.get("default_question", ""), r.get("default_question"))
+win.calls.clear()
+api.send("Покажи скрипт", [])
+wait_idle(api)
+system = LAST["body"]["messages"][0]
+check("1c instruction sent", system["role"] == "system" and "Зарплата и управление персоналом" in system["content"])
+done = [c for c in win.calls if "onDone" in c]
+check("1c: script block is plain code, no button", done and "aiscript" not in done[-1] and "REP.say" in done[-1], (done or [""])[-1][:200])
+check("1c: run_script refused", "выключены" in api.run_script("whatever")["message"])
+check("1c: mouse refused", "выключен" in api.run_mouse("whatever")["message"])
+check("unknown program falls back", api.save_settings({"program": "excel"}).get("program") == "illustrator")
+win.calls.clear()
+api.send("Покажи скрипт", [])
+wait_idle(api)
+system = LAST["body"]["messages"][0]
+done = [c for c in win.calls if "onDone" in c]
+check("illustrator instruction back", "Illustrator" in system["content"] and "Зарплата и управление" not in system["content"])
+check("illustrator: script button back", done and "aiscript" in done[-1])
+
 api._on_closed()
 check("tmp cleaned on close", not tutor.TMP_DIR.exists())
 
