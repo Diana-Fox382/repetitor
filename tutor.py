@@ -260,16 +260,23 @@ class Api:
             return {"error": "Пометки поверх экрана работают только в Windows."}
         rec, marks = item
         snap = tuple(rec.screen)
-        where = snap
+        where = follow = snap
         if rec.hwnd and wincapture.IS_WINDOWS:
             if not wincapture.user32.IsWindow(rec.hwnd) or wincapture.user32.IsIconic(rec.hwnd):
                 return {"error": "Окна, к которому эти пометки, сейчас не видно: разверни его и нажми ещё раз."}
             with wincapture.physical_pixels():
-                now = wincapture.window_rect(rec.hwnd)
-            if (now[2] - now[0], now[3] - now[1]) != (snap[2] - snap[0], snap[3] - snap[1]):
+                now = tuple(wincapture.window_rect(rec.hwnd))
+            # снимок мог быть обрезан по краю экрана (у развёрнутого окна рамка заходит за экран),
+            # поэтому сравниваем окно с ним же в момент снимка, а не с картинкой
+            base = tuple(rec.win) if getattr(rec, "win", None) else snap
+            if (abs((now[2] - now[0]) - (base[2] - base[0])) > 2
+                    or abs((now[3] - now[1]) - (base[3] - base[1])) > 2):
+                log.info("marks: window %s at snapshot, %s now, snapshot %s", base, now, snap)
                 return {"error": "Окно поменяло размер после снимка, пометки на нём уже не совпадут. "
                                  "Нажми F9, чтобы сделать новый снимок."}
-            where = now
+            dx, dy = now[0] - base[0], now[1] - base[1]
+            where = (snap[0] + dx, snap[1] + dy, snap[2] + dx, snap[3] + dy)
+            follow = now  # окно пометок едет за окном программы: сравнивает его с этим
         try:
             res = overlay.render_marks(marks, rec.w, rec.h, where)
         except Exception as e:
@@ -279,7 +286,7 @@ class Api:
             return {"error": "В этих пометках нечего показать."}
         img, x, y = res
         seconds = float(self._cfg.get("screen_marks_seconds", 30) or 0)
-        self._overlay.show(img, x, y, rec.hwnd, where, seconds)
+        self._overlay.show(img, x, y, rec.hwnd, follow, seconds)
         return {"ok": True, "seconds": seconds}
 
     def run_script(self, key: str) -> dict:
@@ -910,6 +917,9 @@ class Api:
             rec = self._store.add(img, label)
             rec.screen = tuple(rect)
             rec.hwnd = target if target and is_window else None
+            if rec.hwnd:  # где было окно целиком: снимок мог обрезаться краем экрана
+                rec.win = tuple(wincapture.window_rect(rec.hwnd))
+            log.info("capture saved: screen=%s win=%s hwnd=%s", rec.screen, rec.win, rec.hwnd)
             return rec
 
     def _work_target(self) -> tuple:

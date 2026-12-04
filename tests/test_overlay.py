@@ -116,6 +116,18 @@ tutor.wincapture.window_rect = lambda h: (100, 50, 2020, 1130)
 res = tutor.Api.show_marks(api, keys[0])
 check("window moved -> marks follow it", res.get("ok") and shown[-1][4] == (100, 50, 2020, 1130)
       and shown[-1][1] >= 100, str(shown[-1][1:]))
+# развёрнутое окно: рамка заходит за край экрана, снимок обрезан по экрану
+snap.screen, snap.win = (0, 0, 1280, 720), (-8, -8, 1288, 728)
+tutor.wincapture.window_rect = lambda h: (-8, -8, 1288, 728)
+res = tutor.Api.show_marks(api, keys[0])
+check("maximized window: marks shown, not 'resized'", res.get("ok") and shown[-1][4] == (-8, -8, 1288, 728)
+      and shown[-1][1] >= 0, str(res) + str(shown[-1][1:]))
+tutor.wincapture.window_rect = lambda h: (92, 42, 1388, 778)
+res = tutor.Api.show_marks(api, keys[0])
+check("cropped snapshot follows the moved window", res.get("ok") and shown[-1][1] >= 100, str(shown[-1][1:]))
+tutor.wincapture.window_rect = lambda h: (-8, -8, 1000, 728)
+check("real resize still explained", "поменяло размер" in tutor.Api.show_marks(api, keys[0]).get("error", ""))
+snap.screen, snap.win = rect, None
 tutor.wincapture.user32 = types.SimpleNamespace(IsWindow=lambda h: True, IsIconic=lambda h: True)
 check("minimized window explained", "не видно" in tutor.Api.show_marks(api, keys[0]).get("error", ""))
 
