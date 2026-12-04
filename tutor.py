@@ -28,7 +28,8 @@ VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
 STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
-SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks")
+SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme")
+THEMES = ("classic", "glass", "soft", "clay")
 VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
                       "tts_engine", "fish_api_key", "fish_voice")
@@ -473,6 +474,8 @@ class Api:
                 new[k] = round(_clamp(v, 0.0, 1.0, 0.66), 2)
             else:
                 new[k] = str(v).strip()
+        if new.get("theme") not in THEMES:
+            new["theme"] = "classic"
         if new["api_format"] not in ("openai", "anthropic"):
             return new, "Неизвестный формат API."
         if new.get("voice_reply") not in ("short", "full", "off"):
@@ -516,6 +519,7 @@ class Api:
             "needs_setup": core.needs_setup(self._cfg),
             "default_question": self._cfg.get("default_question", ""),
             "app_dir": str(APP_DIR),
+            "theme": self._cfg.get("theme", "classic") if self._cfg.get("theme") in THEMES else "classic",
             "voice_enabled": bool(self._cfg.get("voice_enabled", True)),
             "voice_muted": bool(self._cfg.get("voice_muted", False)),
             "voice_reply": self._cfg.get("voice_reply", "short"),

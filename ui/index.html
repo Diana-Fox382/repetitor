@@ -165,6 +165,7 @@ textarea::placeholder{color:#7d767b}
 .vonly{display:none}
 body.voice .vonly{display:block}
 </style>
+<link rel="stylesheet" href="themes.css">
 </head>
 <body>
 <div class="top">
@@ -215,6 +216,9 @@ body.voice .vonly{display:block}
     <div class="f"><label for="sHot">Горячая клавиша снимка</label><input id="sHot" placeholder="F9" spellcheck="false">
       <small>Например F9, Ctrl+Alt+S или Ctrl+Shift+Q.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sMarks"> Показывать пометки прямо на экране, поверх окна программы</label></div>
+    <div class="f"><label for="sTheme">Оформление</label>
+      <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: светлая</option><option value="clay">Тактильная: войлок и глина</option></select>
+      <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
     <div id="chk"></div>
 
     <h3 class="sec">Голос</h3>
@@ -468,7 +472,7 @@ const app = {
     $('#mchip').classList.toggle('show', !!key);
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
-  setInfo(info){ Object.assign(S.info, info || {}); $('#bPin').classList.toggle('on', !!S.info.on_top); applyHint(); renderVoice(); },
+  setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top); applyHint(); renderVoice(); },
   setVoice(st){ S.info.voice = st || {state: 'off'}; applyHint(); renderVoice(); if ($('#set').classList.contains('open')) renderVoiceStatus(); },
   voiceState(state){ S.vstate = state || 'idle'; renderVoice(); },
   speaking(v){ S.speaking = !!v; renderVoice(); },
@@ -582,6 +586,7 @@ async function openSettings(){
   $('#sFmt').value = s.api_format || 'openai'; $('#sUrl').value = s.base_url || ''; $('#sKey').value = s.api_key || '';
   $('#sModel').value = s.model || ''; $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
   $('#sMarks').checked = s.screen_marks !== false;
+  $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
   $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
   $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
   fillVoiceFiles(s.files, s.rvc_model || '', s.rvc_index || '');
@@ -596,7 +601,12 @@ async function openSettings(){
   renderVoiceStatus();
   $('#set').classList.add('open'); setTimeout(() => (s.base_url ? $('#sModel') : $('#sUrl')).focus(), 50);
 }
-const closeSettings = () => $('#set').classList.remove('open');
+const THEMES = ['classic', 'glass', 'soft', 'clay'];
+function applyTheme(t){
+  if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+}
+const closeSettings = () => { $('#set').classList.remove('open'); applyTheme(S.info.theme); };
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
 const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
   voice_reply: $('#vReply').value, voice_auto_send: $('#vAuto').checked, rvc_model: $('#vModel').value,
@@ -605,7 +615,7 @@ const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vH
   tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim()});
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
                           model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
-                          screen_marks: $('#sMarks').checked}, voiceForm());
+                          screen_marks: $('#sMarks').checked, theme: $('#sTheme').value}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -632,6 +642,7 @@ $('#sClose').onclick = closeSettings;
 $('#bSet').onclick = openSettings;
 $('#vRate').oninput = showRate;
 $('#vEngine').onchange = syncEngine;
+$('#sTheme').onchange = () => applyTheme($('#sTheme').value);
 async function addVoiceFile(kind){
   if (!api()) return;
   const r = await api().pick_voice_file(kind);
