@@ -28,6 +28,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 #log::-webkit-scrollbar{width:10px}
 #log::-webkit-scrollbar-thumb{background:#3a363b;border-radius:10px;border:3px solid var(--bg)}
 .empty{max-width:340px;margin:12vh auto 0;text-align:center;color:var(--muted)}
+.hero{display:none}
 .empty h2{color:var(--text);font-size:16px;font-weight:600;margin:0 0 10px}
 .empty p{margin:0 0 10px}
 .kbd{display:inline-block;padding:0 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;background:var(--panel2);color:var(--text);font-size:12px;line-height:20px;white-space:nowrap}
@@ -178,6 +179,7 @@ body.voice .vonly{display:block}
 
 <main id="log">
   <div class="empty" id="empty">
+    <div class="hero" aria-hidden="true"><i></i></div>
     <h2>Покажи, что у тебя на экране</h2>
     <p>Нажми <span class="kbd" data-hotkey>F9</span> в любой программе, и я сделаю снимок её окна.</p>
     <p>Ещё можно вставить картинку через <span class="kbd">Ctrl</span>+<span class="kbd">V</span>, перетащить файл сюда или нажать кнопку с камерой.</p>
@@ -574,7 +576,8 @@ function fillVoiceFiles(files, model, index){
   fillSelect($('#vModel'), files.models || [], model, 'без модели (обычный диктор)');
   fillSelect($('#vIndex'), files.indexes || [], index, 'без индекса');
 }
-function showRate(){ $('#vRateV').textContent = Number($('#vRate').value).toFixed(2); }
+function showRate(){ const r = $('#vRate'); $('#vRateV').textContent = Number(r.value).toFixed(2);
+  r.style.setProperty('--p', (100 * (r.value - r.min) / ((r.max - r.min) || 1)) + '%'); }
 function syncEngine(){
   const fish = $('#vEngine').value === 'fish';
   document.querySelectorAll('.fishonly').forEach(e => e.style.display = fish ? '' : 'none');
