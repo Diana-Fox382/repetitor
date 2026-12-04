@@ -30,6 +30,15 @@ LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme")
 THEMES = ("classic", "glass", "soft", "clay")
+# системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
+THEME_CHROME = {
+    "classic": (True, "#222023", "#ece8ea", None),
+    "glass": (True, "#1f1648", "#ece6ff", "#3b2e78"),
+    "soft": (False, "#e8ebef", "#3c4250", None),
+    "clay": (True, "#2f4386", "#fff6e6", None),
+}
+# фон окна, пока страница ещё грузится: без вспышки чужого цвета
+WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "clay": "#f3ede4"}
 VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
                       "tts_engine", "fish_api_key", "fish_voice")
@@ -89,6 +98,7 @@ class Api:
     def __init__(self) -> None:
         self._window = None
         self._own_hwnd = None  # окно репетитора в Windows, узнаём перед показом
+        self._chrome_theme = None  # тема, которую сейчас примеряют в настройках
         self._overlay = overlay.ScreenOverlay(rect_of=wincapture.window_rect)
         self._overlay.on_hidden = lambda: self._js("marksShown", False)
         self._mouse_stop = threading.Event()
@@ -367,6 +377,8 @@ class Api:
             self._restart_voice_hotkey(push=False)
         if self._voice:
             self._voice.apply(self._cfg)
+        self._chrome_theme = None
+        self._apply_chrome()
         return self._info()
 
     def check(self, data: dict) -> dict:
@@ -844,6 +856,32 @@ class Api:
             wincapture.place_window(self._own_hwnd, load_window_state(), self._window_size())
         except Exception:
             log.exception("place window")
+        self._apply_chrome()
+        try:
+            # pywebview сам перекрашивает заголовок, когда меняются настройки Windows;
+            # наш обработчик подписан позже и возвращает цвета темы
+            from Microsoft.Win32 import SystemEvents
+            SystemEvents.UserPreferenceChanged += lambda sender, args: self._apply_chrome()
+        except Exception:
+            log.debug("no SystemEvents hook", exc_info=True)
+
+    def theme_chrome(self, name: str) -> bool:
+        """Заголовок окна под тему, в том числе пока тема только примеряется в настройках."""
+        if name not in THEMES:
+            return False
+        self._chrome_theme = name
+        return self._apply_chrome()
+
+    def _apply_chrome(self) -> bool:
+        if not wincapture.IS_WINDOWS:
+            return False
+        try:
+            name = self._chrome_theme or self._cfg.get("theme", "classic")
+            dark, caption, text, border = THEME_CHROME.get(name, THEME_CHROME["classic"])
+            return wincapture.set_title_bar(self._own(), dark, caption, text, border)
+        except Exception:
+            log.exception("title bar")
+            return False
 
     def _check_on_screen(self) -> None:
         """Запасная проверка после показа: окно не должно остаться за краем экранов."""
@@ -923,7 +961,7 @@ def main() -> None:
     window = webview.create_window(
         TITLE, url="ui/index.html", js_api=api, width=w, height=h, x=x, y=y,
         min_size=(380, 520), on_top=bool(api._cfg.get("always_on_top", True)),
-        background_color="#1a191b", text_select=True)
+        background_color=WINDOW_BG.get(api._cfg.get("theme"), WINDOW_BG["classic"]), text_select=True)
     api._window = window
     window.events.before_show += api._before_show
     window.events.closing += api._on_closing

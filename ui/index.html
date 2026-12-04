@@ -282,7 +282,10 @@ const api = () => window.pywebview && window.pywebview.api;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 140;
 function toBottom(force){ if (force || nearBottom()) log.scrollTop = log.scrollHeight; }
-function toast(t, ms = 2600){ const el = $('#toast'); el.textContent = t; el.classList.add('show');
+function toast(t, ms = 2600){ const el = $('#toast'); el.textContent = t;
+  // над нижней панелью, даже когда она выросла от вложений, голоса или пометок
+  const c = $('.composer'); if (c && c.offsetHeight) el.style.bottom = (c.offsetHeight + 12) + 'px';
+  el.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), ms); }
 function hideEmpty(){ const e = $('#empty'); if (e) e.remove(); }
 
@@ -605,6 +608,9 @@ const THEMES = ['classic', 'glass', 'soft', 'clay'];
 function applyTheme(t){
   if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
+  // системный заголовок окна тоже перекрашиваем под тему
+  const name = THEMES.indexOf(t) < 0 ? 'classic' : t, a = api();
+  if (name !== applyTheme.last && a && a.theme_chrome){ applyTheme.last = name; a.theme_chrome(name).catch(() => {}); }
 }
 const closeSettings = () => { $('#set').classList.remove('open'); applyTheme(S.info.theme); };
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };

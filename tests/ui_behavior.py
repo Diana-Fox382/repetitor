@@ -43,6 +43,16 @@ with sync_playwright() as p:
     r["hint_hotkey"] = pg.evaluate("document.querySelector('#hint').textContent")
     pg.evaluate("app.setInfo({hotkey_error:'Сочетание занято'})")
     r["hint_warn"] = pg.evaluate("document.querySelector('#hint').className + ' / ' + document.querySelector('#hint').textContent")
+    # подсказка-тост не наезжает на нижнюю панель, даже когда та выросла от вложения
+    pg.evaluate("app.addAttachment({id:'t1', url:'', w:10, h:10, label:'x'}, true); toast('проверка')")
+    r["toast_above_composer"] = pg.evaluate(
+        "document.querySelector('#toast').getBoundingClientRect().bottom <= document.querySelector('.composer').getBoundingClientRect().top")
+    # тема перекрашивает и системный заголовок окна, без лишних повторов
+    pg.evaluate("""window.__chrome = []; window.pywebview.api.theme_chrome = async t => { window.__chrome.push(t); return true; };
+        applyTheme.last = undefined; applyTheme('glass'); applyTheme('glass'); applyTheme('soft'); applyTheme('nope');""")
+    pg.wait_for_timeout(50)
+    r["title_bar_follows_theme"] = pg.evaluate("window.__chrome.join(',')") == "glass,soft,classic"
+    r["unknown_theme_is_classic"] = pg.evaluate("document.documentElement.dataset.theme === undefined")
     for k, v in r.items(): print(f"{k}: {v}")
     print("page errors:", errs or "none")
     b.close()

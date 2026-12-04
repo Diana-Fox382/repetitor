@@ -204,7 +204,8 @@ calls = []
 wc.IS_WINDOWS = True
 wc.place_window = lambda hwnd, saved, size, from_other_thread=False: calls.append(("place", hwnd, saved, size)) or (0, 0, 1, 1)
 wc.find_own_window = lambda title: 77
-api = types.SimpleNamespace(_own_hwnd=None, _cfg={"width": 500, "height": 820}, _window_size=None)
+api = types.SimpleNamespace(_own_hwnd=None, _cfg={"width": 500, "height": 820}, _window_size=None,
+                            _apply_chrome=lambda: calls.append(("chrome",)))
 api._window_size = lambda: tutor.Api._window_size(api)
 
 
@@ -217,12 +218,15 @@ good = types.SimpleNamespace(native=types.SimpleNamespace(Handle=Handle()))
 state.write_text('{"v": 2, "rect": [10, 20, 530, 840]}', "utf-8")
 tutor.Api._before_show(api, good)
 check("before show: window handle from WinForms", api._own_hwnd == 4242)
+places = [c for c in calls if c[0] == "place"]
 check("before show: placed with saved rect and config size",
-      calls[-1] == ("place", 4242, (10, 20, 530, 840), (500, 820)), str(calls[-1:]))
+      places[-1] == ("place", 4242, (10, 20, 530, 840), (500, 820)), str(places[-1:]))
+check("before show: title bar colored after placing", calls[-1] == ("chrome",), str(calls[-2:]))
 bad = types.SimpleNamespace(native=None)
 api._own_hwnd = None
 tutor.Api._before_show(api, bad)
-check("before show: falls back to finding the window", api._own_hwnd == 77 and calls[-1][1] == 77)
+check("before show: falls back to finding the window",
+      api._own_hwnd == 77 and [c for c in calls if c[0] == "place"][-1][1] == 77)
 wc.place_window = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
 tutor.Api._before_show(api, good)
 check("before show: errors do not stop the start", api._own_hwnd == 4242)
@@ -247,6 +251,41 @@ tutor.Api._hotkey_worker(hk)
 check("F9: lost window is brought back before focusing",
       order == [("ensure", 4242, (500, 820)), ("focus", 4242)], str(order))
 check("F9: snapshot still attached", js and js[0][0] == "addAttachment")
+
+# ------------------------------------------------------------------ заголовок окна под тему
+check("colorref is 0x00bbggrr", wc.colorref("#1f1648") == 0x48161F, hex(wc.colorref("#1f1648")))
+check("no color means system default", wc.colorref(None) == wc.DWMWA_COLOR_DEFAULT)
+attrs = dict(wc.title_bar_attrs(True, "#102030", "#ffffff", None))
+check("title bar attrs", attrs == {20: 1, 35: 0x302010, 36: 0xFFFFFF, 34: wc.DWMWA_COLOR_DEFAULT}, str(attrs))
+calls = []
+ok = wc.set_title_bar(77, False, "#e8ebef", "#3c4250", setter=lambda a, v: calls.append((a, v)) or True)
+check("title bar: all four attrs written", ok and [a for a, _ in calls] == [20, 35, 36, 34], str(calls))
+check("light theme turns dark mode off", calls[0] == (20, 0), str(calls[0]))
+calls.clear()
+old_win10 = lambda a, v: calls.append((a, v)) or a == 19  # старая Windows 10 знает только атрибут 19
+ok = wc.set_title_bar(77, True, "#1f1648", setter=old_win10)
+check("old Windows 10: falls back to attribute 19", ok and calls[:2] == [(20, 1), (19, 1)], str(calls))
+check("no window, nothing written", wc.set_title_bar(None, True, setter=lambda a, v: 1 / 0) is False)
+for name in tutor.THEMES:
+    check(f"theme {name} has title bar colors", name in tutor.THEME_CHROME and name in tutor.WINDOW_BG)
+    dark, cap, text, border = tutor.THEME_CHROME[name]
+    for c in (cap, text, border, tutor.WINDOW_BG[name]):
+        if c:
+            wc.colorref(c)
+seen = []
+fake = types.SimpleNamespace(_chrome_theme=None, _cfg={"theme": "soft"}, _own=lambda: 55)
+orig_set, orig_win = wc.set_title_bar, wc.IS_WINDOWS
+wc.set_title_bar = lambda hwnd, dark, cap, text, border: seen.append((hwnd, dark, cap)) or True
+wc.IS_WINDOWS = True
+try:
+    tutor.Api._apply_chrome(fake)
+    check("saved theme colors the title bar", seen == [(55, False, "#e8ebef")], str(seen))
+    seen.clear()
+    fake._apply_chrome = lambda: tutor.Api._apply_chrome(fake)
+    check("preview theme in settings", tutor.Api.theme_chrome(fake, "glass") and seen == [(55, True, "#1f1648")], str(seen))
+    check("unknown theme ignored", tutor.Api.theme_chrome(fake, "neon") is False and len(seen) == 1)
+finally:
+    wc.set_title_bar, wc.IS_WINDOWS = orig_set, orig_win
 
 print(f"\nfails: {fails}")
 sys.exit(1 if fails else 0)

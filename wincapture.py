@@ -89,6 +89,10 @@ if IS_WINDOWS:
     if dwmapi is not None:
         dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
         dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+        dwmapi.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+    user32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.HANDLE, wintypes.UINT]
+    user32.RedrawWindow.restype = wintypes.BOOL
 
 MOD_NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
@@ -99,6 +103,68 @@ DWMWA_EXTENDED_FRAME_BOUNDS = 9
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_ASYNCWINDOWPOS = 0x4000
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_FRAMECHANGED = 0x0020
+RDW_INVALIDATE = 0x0001
+RDW_FRAME = 0x0400
+# заголовок окна: тёмный режим понимают Windows 10 (с 20H1 атрибут 20, раньше 19) и 11,
+# точные цвета заголовка, его текста и рамки только Windows 11
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19
+DWMWA_BORDER_COLOR = 34
+DWMWA_CAPTION_COLOR = 35
+DWMWA_TEXT_COLOR = 36
+DWMWA_COLOR_DEFAULT = 0xFFFFFFFF
+
+
+def colorref(color: str | None) -> int:
+    """'#rrggbb' в COLORREF Windows (0x00bbggrr). Пусто: цвет системы по умолчанию."""
+    if not color:
+        return DWMWA_COLOR_DEFAULT
+    h = color.strip().lstrip("#")
+    if len(h) != 6:
+        raise ValueError(f"color must be #rrggbb: {color!r}")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return r | (g << 8) | (b << 16)
+
+
+def title_bar_attrs(dark: bool, caption: str | None = None, text: str | None = None,
+                    border: str | None = None) -> list[tuple[int, int]]:
+    """Что записать в атрибуты окна, чтобы заголовок совпал с темой."""
+    return [(DWMWA_USE_IMMERSIVE_DARK_MODE, int(bool(dark))),
+            (DWMWA_CAPTION_COLOR, colorref(caption)),
+            (DWMWA_TEXT_COLOR, colorref(text)),
+            (DWMWA_BORDER_COLOR, colorref(border))]
+
+
+def set_title_bar(hwnd: int | None, dark: bool, caption: str | None = None, text: str | None = None,
+                  border: str | None = None, setter=None) -> bool:
+    """Красит системный заголовок окна под тему. Windows 10 сделает его тёмным или светлым,
+    Windows 11 ещё и точного цвета. Если система не умеет, останется обычный заголовок.
+    setter(attr, value) -> bool нужен для проверок без Windows."""
+    if not hwnd:
+        return False
+    real = setter is None
+    if real:
+        if not IS_WINDOWS or dwmapi is None:
+            return False
+
+        def setter(attr: int, value: int) -> bool:
+            v = ctypes.c_uint32(value)
+            return dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v)) == 0
+    ok = False
+    for attr, value in title_bar_attrs(dark, caption, text, border):
+        done = bool(setter(attr, value))
+        if attr == DWMWA_USE_IMMERSIVE_DARK_MODE and not done:
+            done = bool(setter(DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, value))
+        ok = ok or done
+    if real and ok:
+        # Windows 10 перерисовывает заголовок не сразу: просим перерисовать рамку
+        user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                            | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS)
+        user32.RedrawWindow(hwnd, None, None, RDW_FRAME | RDW_INVALIDATE)
+    return ok
 
 
 def set_dpi_awareness() -> None:
