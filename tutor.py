@@ -629,7 +629,7 @@ class Api:
 
         try:
             self._js("updateProgress", {"stage": "download", "done": 0, "total": 0})
-            urls = updates.archive_urls(updates.repo_of(self._cfg), info["version"])
+            urls = updates.archive_urls(updates.repo_of(self._cfg), info.get("commit"))
             zip_path = updates.download(urls, updates.STAGING / "update.zip", on_progress=progress)
             self._js("updateProgress", {"stage": "unpack"})
             root = updates.unpack(zip_path, updates.STAGING / "unpacked", expect_version=info["version"])

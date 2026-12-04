@@ -196,7 +196,7 @@ t0 = time.time()
 while not closed and time.time() - t0 < 5:
     time.sleep(0.05)
 check("downloads the tagged version, then closes for the installer",
-      [s[0] for s in steps] == ["download", "unpack", "launch"] and steps[0][1].endswith("/refs/tags/v9.9.9")
+      [s[0] for s in steps] == ["download", "unpack", "launch"] and steps[0][1].endswith("/zip/refs/heads/main")
       and steps[1][1] == "9.9.9" and closed == [True], str(steps))
 check("progress shown", any("updateProgress" in c and "install" in c for c in win.calls))
 upd.download = lambda *a, **k: (_ for _ in ()).throw(upd.UpdateError("Не получилось скачать обновление."))

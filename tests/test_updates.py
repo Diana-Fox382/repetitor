@@ -96,8 +96,12 @@ check("update available", info["available"] and info["current"] == "1.0.0" and i
 (app / "version.json").write_text(json.dumps({"version": "1.0.1"}), "utf-8")
 check("same version: nothing to do", not updates.check({}, app_dir=app, get=get)["available"])
 check("no version file means 0.0.0", updates.local_info(WORK / "nowhere")["version"] == "0.0.0")
-urls = updates.archive_urls("me/rep", "1.0.1")
-check("archive by tag", urls[0] == "https://codeload.github.com/me/rep/zip/refs/tags/v1.0.1" and urls[1].endswith("/archive/refs/tags/v1.0.1.zip"))
+urls = updates.archive_urls("me/rep", "0123abc")
+check("archive by release commit", urls[0] == "https://codeload.github.com/me/rep/zip/0123abc" and urls[1] == "https://github.com/me/rep/archive/0123abc.zip")
+check("no commit: main", updates.archive_urls("me/rep")[0].endswith("/zip/refs/heads/main")
+      and updates.archive_urls("me/rep", "not a sha;rm")[1].endswith("/archive/refs/heads/main.zip"))
+check("commit kept from manifest", updates.clean_manifest({"version": "1.0.1", "commit": "ABCDEF1"})["commit"] == "abcdef1"
+      and updates.clean_manifest({"version": "1.0.1", "commit": "../x"})["commit"] == "")
 
 
 # ------------------------------------------------------------------ архив
@@ -123,7 +127,7 @@ try:
     updates.download(urls, WORK / "dl" / "u2.zip", get=fake_get([]))
     check("missing tag explained", False)
 except updates.UpdateError as e:
-    check("missing tag explained", "нет архива этой версии" in str(e), str(e))
+    check("missing tag explained", "не нашлось архива" in str(e), str(e))
 try:
     updates.download(urls, WORK / "dl" / "u3.zip", should_stop=lambda: True,
                      get=fake_get([("https://codeload.github.com/", Resp(200, zip_bytes))]))
@@ -135,9 +139,10 @@ root = updates.unpack(dl, WORK / "staging" / "unpacked", expect_version="1.0.1")
 check("unpacked root is the program folder", root.name == "repetitor-1.0.1" and (root / "tutor.py").exists())
 try:
     updates.unpack(dl, WORK / "staging" / "unpacked", expect_version="1.0.2")
-    check("version mismatch refused", False)
+    check("older archive than promised refused", False)
 except updates.UpdateError as e:
-    check("version mismatch refused", "1.0.2" in str(e))
+    check("older archive than promised refused", "1.0.2" in str(e) and "старая" in str(e))
+check("newer archive than promised is fine", updates.unpack(dl, WORK / "staging" / "newer", expect_version="1.0.0").exists())
 evil = make_zip(WORK / "evil.zip", dict(good, **{"../../evil.py": "boom"}))
 try:
     updates.unpack(evil, WORK / "staging" / "evil")
@@ -231,6 +236,31 @@ code = updater.main(["--src", str(WORK / "nope"), "--dst", str(dst), "--pythonw"
 updater.pip_install = orig_pip
 updater.restart = orig_restart
 check("main reports failure and restarts the old version", code == 1 and restarted == ["pyw"])
+
+# ------------------------------------------------------------------ выпуск версии (tools/release.py) на временном git
+sys.path.insert(0, str(ROOT / "tools"))
+import release  # noqa: E402
+import subprocess  # noqa: E402
+repo = WORK / "repo"
+repo.mkdir()
+for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+    subprocess.run(["git", *args], cwd=repo, check=True)
+(repo / "version.json").write_text(json.dumps({"version": "1.0.0"}), "utf-8")
+(repo / "tutor.py").write_text("x", "utf-8")
+subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+subprocess.run(["git", "commit", "-q", "-m", "start"], cwd=repo, check=True)
+release.ROOT, release.VERSION = repo, repo / "version.json"
+check("release refuses same version", release.main(["1.0.0", "x"]) == 1)
+(repo / "tutor.py").write_text("y", "utf-8")
+check("release refuses dirty tree", release.main(["1.0.1", "x"]) == 1)
+subprocess.run(["git", "commit", "-qam", "change"], cwd=repo, check=True)
+check("release done", release.main(["1.0.1", "Новое"]) == 0)
+log_lines = release.git("log", "--format=%s").splitlines()
+final = json.loads((repo / "version.json").read_text("utf-8"))
+snapshot = json.loads(release.git("show", final["commit"] + ":version.json"))
+check("two commits: snapshot and pointer", log_lines[0].startswith("Выпуск 1.0.1") and log_lines[1] == "Версия 1.0.1", str(log_lines))
+check("pointer names the snapshot with the same version", snapshot["version"] == "1.0.1" and "commit" not in snapshot
+      and final["notes"] == ["Новое"] and release.git("rev-parse", "HEAD~1") == final["commit"])
 
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"\nfails: {fails}")

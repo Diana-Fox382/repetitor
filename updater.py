@@ -25,7 +25,7 @@ import traceback
 from pathlib import Path
 
 KEEP = {"config.json", "state.json", "tutor.log", "console.log", "update.log", "update_result.json"}
-SKIP_DIRS = {".git", ".github", ".venv", "tests", "models", "__pycache__", ".update_backup"}
+SKIP_DIRS = {".git", ".github", ".venv", "tests", "tools", "models", "__pycache__", ".update_backup"}
 SKIP_FILES = {".gitignore", ".gitattributes"}
 IS_WINDOWS = sys.platform == "win32"
 LOG: Path | None = None

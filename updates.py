@@ -2,8 +2,10 @@
 
 Версия программы лежит в version.json рядом с ней. Такой же файл лежит в ветке
 main на GitHub. Если версия там больше, в окне появляется кнопка «Обновить».
-Архив скачивается по тегу v<версия>, поэтому незаконченные правки в main
-к пользователям не попадают, пока не выпущена новая версия.
+В version.json на GitHub записан ещё и номер коммита выпуска (его ставит
+tools/release.py). Архив скачивается ровно по этому коммиту, поэтому правки,
+которые появились в main после выпуска, к пользователям не попадают.
+Если номера коммита нет, скачивается main целиком.
 
 Сами файлы меняет updater.py: репетитор запускает его отдельным процессом
 и закрывается, а установщик ждёт закрытия, копирует файлы и запускает
@@ -35,6 +37,7 @@ MAX_UNPACKED = 200 * 1024 * 1024
 NEEDED = ("tutor.py", "core.py", "updater.py", "version.json", "ui/index.html")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _VERSION_RE = re.compile(r"^\d+(\.\d+){1,3}$")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 
 class UpdateError(RuntimeError):
@@ -73,7 +76,9 @@ def clean_manifest(data) -> dict:
     if isinstance(notes, str):
         notes = [notes]
     notes = [str(n).strip()[:300] for n in notes if str(n).strip()][:20]
-    return {"version": str(data["version"]), "date": str(data.get("date") or "")[:20], "notes": notes}
+    commit = str(data.get("commit") or "").strip().lower()
+    return {"version": str(data["version"]), "date": str(data.get("date") or "")[:20], "notes": notes,
+            "commit": commit if _COMMIT_RE.match(commit) else ""}
 
 
 def fetch_manifest(repo: str, timeout: float = 10, get=requests.get) -> dict:
@@ -105,10 +110,12 @@ def check(cfg: dict | None, app_dir: Path = APP_DIR, get=requests.get) -> dict:
     return {"available": is_newer(remote["version"], current), "current": current, **remote}
 
 
-def archive_urls(repo: str, version: str) -> list[str]:
-    tag = "v" + version
-    return [f"https://codeload.github.com/{repo}/zip/refs/tags/{tag}",
-            f"https://github.com/{repo}/archive/refs/tags/{tag}.zip"]
+def archive_urls(repo: str, commit: str | None = None) -> list[str]:
+    """Архив выпуска: по номеру коммита, а если его нет, то текущий main."""
+    commit = str(commit or "").strip().lower()
+    ref = commit if _COMMIT_RE.match(commit) else "refs/heads/main"
+    return [f"https://codeload.github.com/{repo}/zip/{ref}",
+            f"https://github.com/{repo}/archive/{ref}.zip"]
 
 
 def download(urls: list[str], dest: Path, on_progress=None, should_stop=lambda: False,
@@ -145,7 +152,7 @@ def download(urls: list[str], dest: Path, on_progress=None, should_stop=lambda: 
             errors.append(type(e).__name__)
             part.unlink(missing_ok=True)
     if errors and all(e == "404" for e in errors):
-        raise UpdateError("На GitHub нет архива этой версии. Похоже, её ещё не выпустили до конца.")
+        raise UpdateError("На GitHub не нашлось архива этой версии. Похоже, её ещё не выпустили до конца.")
     raise UpdateError("Не получилось скачать обновление (" + ", ".join(errors) + "). Проверь интернет.")
 
 
@@ -173,10 +180,11 @@ def unpack(zip_path: Path, staging: Path, expect_version: str | None = None) -> 
     missing = [n for n in NEEDED if not (root / n).exists()]
     if missing:
         raise UpdateError("В архиве не хватает файлов: " + ", ".join(missing))
-    if expect_version is not None:
+    if expect_version is not None:  # версия новее обещанной тоже годится: main успел уйти вперёд
         inside = local_info(root)["version"]
-        if parse_version(inside) != parse_version(expect_version):
-            raise UpdateError(f"В архиве версия {inside}, а ждали {expect_version}.")
+        if parse_version(inside) < parse_version(expect_version):
+            raise UpdateError(f"В архиве старая версия {inside}, а ждали {expect_version}. "
+                              "Попробуй чуть позже: GitHub ещё обновляет файлы.")
     return root
 
 
