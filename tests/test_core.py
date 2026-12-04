@@ -330,5 +330,15 @@ check("1c: blocks stay plain code, no buttons", "aiscript" not in html_1c and ht
 html_il = core.render_reply(reply, [], [])
 check("illustrator: both action cards", html_il.count('class="aiscript') == 2, html_il[:300])
 
+# ------------------------------------------------------------------ пошаговый показ: блок next
+steps = []
+html_next = core.render_reply("1. Открой File\n2. Export\n\n```next\n  Открой меню <File>.\n```", [], [], next_out=steps)
+check("next block becomes a step card", steps == ["Открой меню <File>"] and 'class="ainext"' in html_next
+      and "&lt;File&gt;" in html_next and "<File>" not in html_next, html_next[-300:])
+check("empty next block ignored", "ainext" not in core.render_reply("```next\n   \n```", [], [], next_out=[]))
+check("next card works in 1C too", "ainext" in core.render_reply("```next\nНажми «Создать»\n```", [], [], actions=()))
+for name in ("prompt.txt", "prompt_1c.txt"):
+    check(f"{name}: explains step-by-step", "```next" in (ROOT / name).read_text("utf-8"))
+
 print("\nfails:", fails)
 sys.exit(1 if fails else 0)

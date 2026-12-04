@@ -61,6 +61,7 @@ DEFAULTS: dict = {
     "stream": True,
     "hotkey": "F9",
     "auto_send": False,
+    "capture": "window",             # что снимает F9: window (окно программы) или screen (весь экран с ним)
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
     "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
     "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
@@ -805,10 +806,22 @@ def mouse_html(body: str, images: list[ImageRec]) -> str:
             f'<ol class="ailog"></ol><div class="aires"></div></div>')
 
 
+def next_html(body: str) -> tuple[str, str]:
+    """Блок next: что ей сделать, чтобы на экране появился следующий шаг (открыть меню, окно)."""
+    step = " ".join((body or "").split())[:160].rstrip(" .")
+    if not step:
+        return "", ""
+    return step, (f'<div class="ainext" data-next="{html_escape(step)}">'
+                  f'<p class="nextdo"><b>{html_escape(step)}</b></p>'
+                  f'<p class="nexthint">Когда сделаешь, нажми F9 или «Дальше»: покажу следующий шаг.</p>'
+                  f'<button type="button" class="onscreen nextbtn">Дальше</button></div>')
+
+
 def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None,
-                 actions: tuple = ("script", "mouse")) -> str:
+                 actions: tuple = ("script", "mouse"), next_out: list | None = None) -> str:
     """Markdown-ответ модели -> HTML со схемами и пометками.
-    actions: какие кнопки действий разрешены; остальные блоки показываются просто кодом."""
+    actions: какие кнопки действий разрешены; остальные блоки показываются просто кодом.
+    next_out: сюда попадает шаг из блока next, если модель ведёт пошагово."""
     blocks: list[str] = []
     codes: list[str] = []
 
@@ -826,6 +839,11 @@ def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None
             return block(script_html(body))
         if lang == "mouse" and "mouse" in actions:
             return block(mouse_html(body, images))
+        if lang == "next":
+            step, card = next_html(body)
+            if step and next_out is not None:
+                next_out.append(step)
+            return block(card) if card else ""
         codes.append(m.group(0))
         return f"@@C{len(codes) - 1}@@"
 

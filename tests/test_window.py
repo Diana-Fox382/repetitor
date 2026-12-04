@@ -244,13 +244,53 @@ wc.ensure_on_screen = lambda hwnd, size: order.append(("ensure", hwnd, size)) or
 wc.focus_window = lambda hwnd: order.append(("focus", hwnd))
 rec = types.SimpleNamespace(public=lambda: {"id": "x"})
 js = []
-hk = types.SimpleNamespace(_capture_lock=threading.Lock(), _capture=lambda target: rec, _work_window=lambda: None,
+hk = types.SimpleNamespace(_capture_lock=threading.Lock(), _capture=lambda target, popup=None: rec,
+                           _work_target=lambda: (None, None), _next_step=None, _busy=False,
                            _own=lambda: 4242, _window_size=lambda: (500, 820), _js=lambda *a: js.append(a),
                            _cfg={"auto_send": False})
 tutor.Api._hotkey_worker(hk)
 check("F9: lost window is brought back before focusing",
       order == [("ensure", 4242, (500, 820)), ("focus", 4242)], str(order))
 check("F9: snapshot still attached", js and js[0][0] == "addAttachment")
+order.clear()
+js.clear()
+hk._next_step = "Открой меню File"
+tutor.Api._hotkey_worker(hk)
+check("F9 during step-by-step: snapshot goes on without taking focus (menu stays open)",
+      js and js[0][0] == "nextShot" and js[0][2] == "Открой меню File" and ("focus", 4242) not in order, str(js))
+js.clear()
+hk._busy = True
+tutor.Api._hotkey_worker(hk)
+check("F9 while answering: plain attachment", js and js[0][0] == "addAttachment")
+
+# ------------------------------------------------------------------ какое окно снимать
+def info(hwnd, w=1600, h=1000, cls="illustrator", title="Adobe Illustrator", ex=0, own=False, visible=True):
+    return {"hwnd": hwnd, "cls": cls, "title": title, "rect": (0, 0, w, h), "exstyle": ex,
+            "visible": visible, "iconic": False, "own": own}
+
+
+main = info(10)
+panel = info(11, 300, 500, title="Layers", ex=wc.WS_EX_TOOLWINDOW)
+check("floating panel: its program window is taken", wc.pick_work_window(panel, main, None) == 10)
+check("main window itself", wc.pick_work_window(main, main, 77) == 10)
+taskbar = info(12, 2560, 72, cls="Shell_TrayWnd", title="")
+check("taskbar is never the work window", wc.pick_work_window(taskbar, taskbar, 10) == 10)
+tiny = info(13, 150, 40, title="подсказка")
+check("tiny popup without a big owner: last work window", wc.pick_work_window(tiny, tiny, 10) == 10)
+own = info(14, own=True)
+check("own window: last work window", wc.pick_work_window(own, own, 10) == 10)
+check("nothing known: nothing", wc.pick_work_window(None, None, None) is None)
+mon = (0, 0, 2560, 1600)
+r, label, is_win = wc.plan_capture((100, 50, 1700, 1500), None, mon, "window", "Adobe Illustrator")
+check("window mode: the window", r == (100, 50, 1700, 1500) and is_win and "Adobe Illustrator" in label)
+r, label, is_win = wc.plan_capture((100, 50, 1700, 1500), (1500, 400, 2100, 900), mon, "window", "Ai")
+check("dialog sticking out of the window is included, marks stay put", r == (100, 50, 2100, 1500) and not is_win, str(r))
+r, label, is_win = wc.plan_capture((100, 50, 1700, 1500), None, mon, "screen", "Ai")
+check("screen mode: the whole display with the program", r == mon and not is_win and "экран" in label)
+r, label, is_win = wc.plan_capture((100, 50, 390, 250), None, mon, "window", "Мелкое")
+check("small window: taken with the screen around it", r == mon and not is_win)
+r, label, is_win = wc.plan_capture(None, None, mon, "window", "")
+check("no window: the screen", r == mon and label == "весь экран")
 
 # ------------------------------------------------------------------ заголовок окна под тему
 check("colorref is 0x00bbggrr", wc.colorref("#1f1648") == 0x48161F, hex(wc.colorref("#1f1648")))

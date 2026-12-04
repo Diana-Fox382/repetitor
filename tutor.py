@@ -29,7 +29,7 @@ STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check")
+                "update_check", "capture")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -130,6 +130,7 @@ class Api:
         self._update_seen = None    # найденная новая версия, её и ставим по кнопке
         self._update_busy = False
         self._update_result = updates.take_result()  # что написал установщик после обновления
+        self._next_step = None      # «сделай это и нажми F9»: что ждём от неё перед следующим шагом
 
     # ------------------------------------------------------------ для интерфейса
 
@@ -148,6 +149,7 @@ class Api:
             return {"error": "Сначала заполни подключение к модели: кнопка с ползунками вверху."}
         images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
         text = (text or "").strip() or self._default_question()
+        self._next_step = None  # новый вопрос: прежний пошаговый показ закончился
         if self._voice:
             self._voice.stop_speaking()
         self._conv.add(core.Turn("user", text, images))
@@ -169,7 +171,8 @@ class Api:
         if rec.hwnd and wincapture.IS_WINDOWS:
             if not wincapture.user32.IsWindow(rec.hwnd) or wincapture.user32.IsIconic(rec.hwnd):
                 return {"error": "Окна, к которому эти пометки, сейчас не видно: разверни его и нажми ещё раз."}
-            now = wincapture.window_rect(rec.hwnd)
+            with wincapture.physical_pixels():
+                now = wincapture.window_rect(rec.hwnd)
             if (now[2] - now[0], now[3] - now[1]) != (snap[2] - snap[0], snap[3] - snap[1]):
                 return {"error": "Окно поменяло размер после снимка, пометки на нём уже не совпадут. "
                                  "Нажми F9, чтобы сделать новый снимок."}
@@ -343,6 +346,7 @@ class Api:
 
     def new_chat(self) -> bool:
         self._conv.clear()
+        self._next_step = None
         self._overlay.hide()
         if self._voice:
             self._voice.stop_speaking()
@@ -358,7 +362,7 @@ class Api:
     def snap(self) -> dict:
         target = self._watcher.last if self._watcher else None
         try:
-            return self._capture(target).public()
+            return self._capture(target).public()  # кнопка с камерой: окно, где ты работала до этого
         except Exception as e:
             log.exception("snap")
             return {"error": f"Не получилось сделать снимок: {e}"}
@@ -506,6 +510,7 @@ class Api:
         if new.get("theme") not in THEMES:
             new["theme"] = "classic"
         new["program"] = core.program_of(new)
+        new["capture"] = "screen" if new.get("capture") == "screen" else "window"
         if new["api_format"] not in ("openai", "anthropic"):
             return new, "Неизвестный формат API."
         if new.get("voice_reply") not in ("short", "full", "off"):
@@ -692,9 +697,16 @@ class Api:
         return q
 
     def _system_prompt(self, mode: str) -> str:
+        prompt = self._prompt
+        try:  # в инструкции про пошаговый показ называем ту клавишу, что стоит в настройках
+            key = core.parse_hotkey(self._cfg.get("hotkey", "F9"))[2]
+            if key and key != "F9":
+                prompt = prompt.replace("F9", key)
+        except ValueError:
+            pass
         if mode == "short" and self._voice_prompt:
-            return self._prompt.rstrip() + "\n\n" + self._voice_prompt
-        return self._prompt
+            return prompt.rstrip() + "\n\n" + self._voice_prompt
+        return prompt
 
     def _answer(self) -> None:
         buf: list[str] = []
@@ -742,7 +754,9 @@ class Api:
                 return
             self._conv.add(core.Turn("assistant", text))
             keys: list[str] = []
-            html = core.render_reply(text, self._conv.last_images(), keys, actions=self._actions())
+            steps: list[str] = []
+            html = core.render_reply(text, self._conv.last_images(), keys, actions=self._actions(), next_out=steps)
+            self._next_step = steps[-1] if steps and not stopped else None
             note = ""
             if stopped:
                 note = "Ответ остановлен."
@@ -767,32 +781,45 @@ class Api:
 
     # ---------------------------------------------------------------- снимки
 
-    def _capture(self, target):
-        with self._capture_lock:
-            rect, label = wincapture.target_rect(target)
+    def _capture_mode(self) -> str:
+        return "screen" if self._cfg.get("capture") == "screen" else "window"
+
+    def _capture(self, target, popup=None):
+        """Снимок окна программы (или всего экрана с ним). Репетитор прячется без потери фокуса
+        у программы: если в ней открыто меню, оно так и останется открытым."""
+        with self._capture_lock, wincapture.physical_pixels():
+            mode = self._capture_mode()
+            rect, label, is_window = wincapture.capture_plan(target, mode, popup)
+            log.info("capture mode=%s label=%s rect=%s target=%s popup=%s dpi=%s", mode, label, rect,
+                     wincapture.window_info(target), wincapture.window_info(popup), wincapture.dpi_awareness())
             if self._overlay.visible:  # свои пометки на снимок не нужны
                 self._overlay.hide(wait=True)
                 self._js("marksShown", False)
             own = self._own()
             hide = bool(own) and wincapture.rects_overlap(wincapture.window_rect(own), rect)
             if hide:  # прячем себя, чтобы не попасть на снимок
-                self._window.hide()
+                wincapture.hide_quietly(own)
                 time.sleep(0.3)
             try:
                 img = wincapture.grab(rect)
             finally:
                 if hide:
-                    self._window.show()
+                    wincapture.show_quietly(own)
             rec = self._store.add(img, label)
             rec.screen = tuple(rect)
-            rec.hwnd = target if target and label != "весь экран" else None
+            rec.hwnd = target if target and is_window else None
             return rec
 
-    def _work_window(self):
+    def _work_target(self) -> tuple:
+        """(окно программы, всплывшее над ним окно вроде диалога экспорта)."""
         fg = wincapture.foreground_window()
-        if fg and wincapture.is_own_window(fg):
-            fg = self._watcher.last if self._watcher else None
-        return fg
+        last = self._watcher.last if self._watcher else None
+        hwnd = wincapture.work_window(fg, last)
+        popup = fg if fg and hwnd and fg != hwnd and wincapture.root_window(fg) == hwnd else None
+        return hwnd, popup
+
+    def _work_window(self):
+        return self._work_target()[0]
 
     def _on_hotkey(self) -> None:
         threading.Thread(target=self._hotkey_worker, daemon=True).start()
@@ -801,10 +828,14 @@ class Api:
         if self._capture_lock.locked():
             return
         try:
-            rec = self._capture(self._work_window())
+            step = None if self._busy else self._next_step
+            rec = self._capture(*self._work_target())
             own = self._own()
             if wincapture.ensure_on_screen(own, self._window_size()):
                 log.warning("window was off screen, moved to the cursor")
+            if step:  # пошаговый показ: фокус не трогаем, чтобы меню в программе осталось открытым
+                self._js("nextShot", rec.public(), step)
+                return
             wincapture.focus_window(own)
             self._js("addAttachment", rec.public())
             if self._cfg.get("auto_send"):
@@ -848,7 +879,7 @@ class Api:
             rec = None
             if snapshot and self._cfg.get("voice_snapshot", True):
                 try:
-                    rec = self._capture(self._work_window())
+                    rec = self._capture(*self._work_target())
                 except Exception:
                     log.exception("voice snapshot")
             if was_speaking:
@@ -1017,6 +1048,7 @@ class Api:
 
     def _on_start(self) -> None:
         try:
+            log.info("dpi awareness of the process: %s", wincapture.dpi_awareness())
             if wincapture.IS_WINDOWS:
                 threading.Thread(target=self._check_on_screen, daemon=True).start()
             self._start_hotkey()

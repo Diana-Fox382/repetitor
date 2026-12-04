@@ -68,6 +68,12 @@ figure{margin:12px 0}
 .mchip{display:none;align-items:center;gap:8px;margin:0 0 6px;padding:6px 8px 6px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--accent);font-size:12.5px}
 .mchip.show{display:flex}
 .mchip [hidden]{display:none!important}
+.ainext{margin:12px 0 4px;padding:10px 12px;border-radius:10px;border:1px dashed var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.ainext p{margin:0 0 6px}
+.ainext .nexthint{font-size:12.5px;color:var(--muted)}
+.ainext .nextbtn{margin:2px 0 0}
+.ainext.old{opacity:.55}
+.ainext.old .nextbtn,.ainext.old .nexthint{display:none}
 .mchip.upd span{line-height:1.35}
 .aiscript{margin:12px 0;padding:11px 12px;border-radius:11px;border:1px solid var(--accent);background:var(--panel2)}
 .aititle{font-size:13px;font-weight:600;margin-bottom:8px}
@@ -225,6 +231,9 @@ body.voice .vonly{display:block}
       <small>Название точно как в кабинете провайдера. Модель должна понимать картинки.</small></div>
     <div class="f"><label for="sHot">Горячая клавиша снимка</label><input id="sHot" placeholder="F9" spellcheck="false">
       <small>Например F9, Ctrl+Alt+S или Ctrl+Shift+Q.</small></div>
+    <div class="f"><label for="sCapture">Что снимает горячая клавиша</label>
+      <select id="sCapture"><option value="window">Окно программы</option><option value="screen">Весь экран, на котором программа</option></select>
+      <small>Если на снимок попадает не тот кусочек (бывает с экранами-планшетами и плавающими панелями), выбери весь экран.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sMarks"> Показывать пометки прямо на экране, поверх окна программы</label></div>
     <div class="f"><label for="sTheme">Оформление</label>
       <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option></select>
@@ -370,7 +379,25 @@ function preview(raw){
     .replace(/`{1,3}[A-Za-z]*$/, '')
     .replace(/^\s+/, '');
 }
+function nextHint(card){
+  const hk = S.info.hotkey_display || 'F9';
+  card.querySelector('.nexthint').textContent = 'Когда сделаешь, нажми ' + hk + ' или «Дальше»: покажу следующий шаг.';
+}
+async function nextStep(step, att){
+  if (S.busy || !api()) return;
+  if (!att){
+    const a = await api().snap();
+    if (!a || a.error){ toast((a && a.error) || 'Не получилось сделать снимок.', 5000); return; }
+    att = a;
+  }
+  S.atts.push(att); renderAtts();
+  send('Сделала шаг «' + step + '». Что дальше?');
+}
 function wire(root){
+  root.querySelectorAll('.ainext').forEach(card => {
+    nextHint(card);
+    card.querySelector('.nextbtn').onclick = () => nextStep(card.dataset.next, null);
+  });
   root.querySelectorAll('figure.annot, figure.diagram').forEach(f => f.onclick = () => openNode(f));
   root.querySelectorAll('figure.annot[data-screen]').forEach(f => {
     const b = document.createElement('button');
@@ -424,6 +451,7 @@ async function send(spoken){
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
   if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
   addUser(text, atts);
+  document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
   if (!byVoice){ input.value = ''; autosize(); }
   S.atts = []; renderAtts();
   S.last = {text, ids: atts.map(a => a.id)};
@@ -451,7 +479,14 @@ const app = {
   onDone(html, note){
     if (!S.cur) return;
     S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '');
-    wire(S.cur); finish(); toBottom();
+    wire(S.cur);
+    const cur = S.cur;  // ждём только шаг из последнего ответа
+    document.querySelectorAll('.ainext').forEach(c => { if (!cur.contains(c)) c.classList.add('old'); });
+    finish(); toBottom();
+  },
+  nextShot(a, step){  // F9 во время пошагового показа: снимок сразу уходит с «что дальше?»
+    if (S.busy || input.value.trim()){ app.addAttachment(a); return; }
+    nextStep(step, a);
   },
   onError(msg, canRetry){
     if (!S.cur) startAi();
@@ -608,6 +643,7 @@ async function openSettings(){
   $('#sFmt').value = s.api_format || 'openai'; $('#sUrl').value = s.base_url || ''; $('#sKey').value = s.api_key || '';
   $('#sModel').value = s.model || ''; $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
   $('#sMarks').checked = s.screen_marks !== false;
+  $('#sCapture').value = s.capture === 'screen' ? 'screen' : 'window';
   $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
   $('#sProgram').value = PROGRAMS.indexOf(s.program) >= 0 ? s.program : 'illustrator';
   $('#sUpd').checked = s.update_check !== false;
@@ -645,7 +681,8 @@ const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vH
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
                           model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
-                          program: $('#sProgram').value, update_check: $('#sUpd').checked}, voiceForm());
+                          program: $('#sProgram').value, update_check: $('#sUpd').checked,
+                          capture: $('#sCapture').value}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';

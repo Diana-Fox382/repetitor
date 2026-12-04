@@ -41,6 +41,8 @@ class H(BaseHTTPRequestHandler):
                   f"stroke=\"#ff3b6b\" stroke-width=\"4\"/>\n```\n\n**Готово.**")
         if "скрипт" in said:
             answer += "\n\n```illustrator\n// круг\nREP.say('ok');\n```"
+        if "экспорт" in said:
+            answer += "\n\n```next\nОткрой меню File\n```"
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
@@ -175,6 +177,19 @@ system = LAST["body"]["messages"][0]
 done = [c for c in win.calls if "onDone" in c]
 check("illustrator instruction back", "Illustrator" in system["content"] and "Зарплата и управление" not in system["content"])
 check("illustrator: script button back", done and "aiscript" in done[-1])
+
+# ------------------------------------------------------------------ пошаговый показ
+win.calls.clear()
+api.send("Как сделать экспорт?", [])
+wait_idle(api)
+check("step from the answer is waited for", api._next_step == "Открой меню File", str(api._next_step))
+check("step card sent to the window", any("ainext" in c for c in win.calls if "onDone" in c))
+api.send("А что-нибудь другое?", [])
+check("new question ends the step-by-step show", api._next_step is None)
+wait_idle(api)
+api._cfg["hotkey"] = "Ctrl+Alt+Q"
+check("prompt names the configured hotkey", "нажми Ctrl+Alt+Q" in api._system_prompt("full") and "F9" not in api._system_prompt("full"))
+api._cfg["hotkey"] = "F9"
 
 # ------------------------------------------------------------------ обновления
 upd = tutor.updates

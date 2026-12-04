@@ -53,6 +53,29 @@ with sync_playwright() as p:
     pg.wait_for_timeout(50)
     r["title_bar_follows_theme"] = pg.evaluate("window.__chrome.join(',')") == "glass,soft,classic"
     r["unknown_theme_is_classic"] = pg.evaluate("document.documentElement.dataset.theme === undefined")
+    # пошаговый показ: карточка «сделай и нажми F9», F9 сразу отправляет снимок, кнопка «Дальше»
+    CARD = "<div class=\"ainext\" data-next=\"Открой меню File\"><p class=\"nextdo\"><b>Открой меню File</b></p><p class=\"nexthint\">Когда сделаешь, нажми F9 или «Дальше»: покажу следующий шаг.</p><button type=\"button\" class=\"onscreen nextbtn\">Дальше</button></div>"
+    pg.evaluate("""window.__sent = []; window.__snaps = 0;
+        window.pywebview = {api: {send: async (t, ids) => { window.__sent.push([t, ids]); return {ok: true}; }, stop: async () => true,
+            snap: async () => { window.__snaps++; return {id: 'snap2', url: '', w: 10, h: 10, label: 'окно'}; }}};
+        app.setInfo({hotkey_display: 'F9'});""")
+    pg.fill('#in', '')
+    pg.evaluate("t => { app.startAi(); app.onDone('<p>Шаги</p>' + t, ''); }", CARD)
+    r["step_card_hint"] = "F9" in pg.inner_text(".ainext:not(.old) .nexthint")
+    pg.evaluate("app.nextShot({id: 'snap1', url: '', w: 10, h: 10, label: 'окно'}, 'Открой меню File')")
+    pg.wait_for_timeout(150)
+    r["step_f9_sends_next"] = pg.evaluate("window.__sent.length === 1 && window.__sent[0][0].includes('Открой меню File') && window.__sent[0][1].includes('snap1')")
+    r["step_old_card_closed"] = pg.evaluate("document.querySelector('.ainext').classList.contains('old')")
+    pg.evaluate("t => app.onDone('<p>Дальше Export</p>' + t, '')", CARD)
+    pg.click(".ainext:not(.old) .nextbtn")
+    pg.wait_for_timeout(150)
+    r["step_button_snaps_and_sends"] = pg.evaluate("window.__snaps === 1 && window.__sent.length === 2 && window.__sent[1][1][0] === 'snap2'")
+    pg.evaluate("t => app.onDone('<p>ещё</p>' + t, '')", CARD)
+    pg.fill('#in', 'свой вопрос')
+    pg.evaluate("app.nextShot({id: 'snap3', url: '', w: 10, h: 10, label: 'окно'}, 'Открой меню File')")
+    pg.wait_for_timeout(100)
+    r["step_f9_with_typed_text_only_attaches"] = pg.evaluate("window.__sent.length === 2 && document.querySelectorAll('#atts .att').length >= 1")
+    pg.fill('#in', '')
     # обновление: полоска внизу, «что нового», подтверждение, ход и ошибка
     pg.evaluate("""window.__upd = []; Object.assign(window.pywebview.api, {
         update_install: async () => { window.__upd.push('install'); return {ok: true}; },

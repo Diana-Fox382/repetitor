@@ -682,6 +682,11 @@ class ScreenOverlay:
 
     def _loop(self):
         try:
+            try:  # окно пометок живёт в настоящих пикселях экрана, как и снимки
+                import wincapture
+                wincapture.physical_pixels_for_thread()
+            except Exception:
+                pass
             hinst = kernel32.GetModuleHandleW(None)
 
             def proc(hwnd, msg, wp, lp):

@@ -475,7 +475,7 @@ fv = FakeVoice()
 api._voice = fv
 from PIL import Image  # noqa: E402
 
-api._capture = lambda target: api._store.add(Image.new("RGB", (320, 200), "white"), "окно «Illustrator»")
+api._capture = lambda target, popup=None: api._store.add(Image.new("RGB", (320, 200), "white"), "окно «Illustrator»")
 
 
 def wait_idle(timeout=10):
