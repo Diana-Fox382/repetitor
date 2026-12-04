@@ -63,6 +63,7 @@ DEFAULTS: dict = {
     "auto_send": False,
     "capture": "window",             # что снимает F9: window (окно программы) или screen (весь экран с ним)
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
+    "window_frame": "custom",        # custom: своя шапка окна в цветах темы; system: рамка Windows
     "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
     "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
     "update_repo": "Diana-Fox382/repetitor",  # откуда брать обновления
@@ -89,7 +90,7 @@ DEFAULTS: dict = {
     "rvc_index_rate": 0.66,          # насколько сильно тянуть тембр к модели
     "rvc_protect": 0.33,
     "stt_model": "auto",             # auto, gpu, cpu, cpu-medium
-    "mic_silence_ms": 1200,          # сколько тишины считать концом вопроса
+    "mic_silence_ms": 2000,          # сколько тишины считать концом вопроса
     "voice_volume": 1.0,
     "voice_device": "auto",          # auto или cpu
     "hf_endpoint": "",               # зеркало huggingface.co, если он не открывается
@@ -275,21 +276,29 @@ class Turn:
     role: str                      # "user" или "assistant"
     text: str
     images: list[ImageRec] = field(default_factory=list)
+    id: int = 0                    # номер реплики, его знает и окно: по нему правят и удаляют
 
 
 class Conversation:
+    """Реплики разговора. Номера только растут, поэтому «всё начиная с реплики N»
+    можно убрать, даже если самой N уже нет (её забыли из-за ошибки или длины разговора)."""
+
     def __init__(self, max_turns: int = 40):
         self.max_turns = max_turns
         self._turns: list[Turn] = []
         self._lock = threading.Lock()
+        self._next_id = 1
 
-    def add(self, turn: Turn) -> None:
+    def add(self, turn: Turn) -> int:
         with self._lock:
+            turn.id = self._next_id
+            self._next_id += 1
             self._turns.append(turn)
             while len(self._turns) > self.max_turns:
                 self._turns.pop(0)
             while self._turns and self._turns[0].role != "user":
                 self._turns.pop(0)
+            return turn.id
 
     def pop_last_user(self) -> None:
         with self._lock:
@@ -304,12 +313,44 @@ class Conversation:
         with self._lock:
             return list(self._turns)
 
-    def last_images(self) -> list[ImageRec]:
-        """Картинки из последнего сообщения пользователя, где они были."""
+    def get(self, turn_id) -> Turn | None:
         with self._lock:
-            for t in reversed(self._turns):
-                if t.role == "user" and t.images:
-                    return list(t.images)
+            return next((t for t in self._turns if t.id == turn_id), None)
+
+    def has(self, turn_id) -> bool:
+        return self.get(turn_id) is not None
+
+    def truncate_from(self, turn_id: int) -> int:
+        """Забыть реплику turn_id и всё, что после неё. Возвращает, сколько забыто."""
+        with self._lock:
+            keep = [t for t in self._turns if t.id < turn_id]
+            gone = len(self._turns) - len(keep)
+            self._turns = keep
+            return gone
+
+    def remove(self, ids) -> int:
+        """Забыть отдельные реплики. Соседние вопросы потом склеиваются при отправке."""
+        drop = {int(i) for i in ids}
+        with self._lock:
+            keep = [t for t in self._turns if t.id not in drop]
+            gone = len(self._turns) - len(keep)
+            self._turns = keep
+            while self._turns and self._turns[0].role != "user":
+                self._turns.pop(0)
+            return gone
+
+    def last_role(self) -> str | None:
+        with self._lock:
+            return self._turns[-1].role if self._turns else None
+
+    def last_images(self) -> list[ImageRec]:
+        """Картинки из последнего сообщения пользователя, где они были. Нумерация та же,
+        что видит модель: вопросы подряд склеены (merge_runs)."""
+        with self._lock:
+            turns = list(self._turns)
+        for t in reversed(merge_runs(turns)):
+            if t.role == "user" and t.images:
+                return list(t.images)
         return []
 
 
@@ -336,7 +377,22 @@ def image_caption(i: int, rec: ImageRec) -> str:
     return f"[Картинка {i}: {rec.w}×{rec.h} px, {rec.label}]"
 
 
+def merge_runs(turns: list[Turn]) -> list[Turn]:
+    """Две реплики одной стороны подряд (например, вопрос, ответ на который удалили, и новый
+    вопрос) склеиваются в одну: так их понимают все провайдеры."""
+    out: list[Turn] = []
+    for t in turns:
+        if out and out[-1].role == t.role:
+            prev = out[-1]
+            text = "\n\n".join(x for x in (prev.text.strip(), t.text.strip()) if x)
+            out[-1] = Turn(t.role, text, list(prev.images) + list(t.images), t.id)
+        else:
+            out.append(t)
+    return out
+
+
 def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int) -> list[dict]:
+    turns = merge_runs(turns)
     with_images = [i for i, t in enumerate(turns) if t.role == "user" and t.images]
     keep = set(with_images[-keep_image_turns:]) if keep_image_turns > 0 else set()
     out = []

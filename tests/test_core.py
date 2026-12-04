@@ -340,5 +340,34 @@ check("next card works in 1C too", "ainext" in core.render_reply("```next\nНа�
 for name in ("prompt.txt", "prompt_1c.txt"):
     check(f"{name}: explains step-by-step", "```next" in (ROOT / name).read_text("utf-8"))
 
+# ---------------- разговор: номера реплик, правка с середины, удаление, склейка
+conv = core.Conversation()
+ids = [conv.add(core.Turn(r, t)) for r, t in (("user", "q1"), ("assistant", "a1"), ("user", "q2"), ("assistant", "a2"))]
+check("turn ids grow", ids == [1, 2, 3, 4], str(ids))
+check("get by id", conv.get(3).text == "q2" and conv.get(99) is None)
+check("truncate from the middle", conv.truncate_from(3) == 2 and [t.text for t in conv.snapshot()] == ["q1", "a1"])
+check("ids keep growing after truncate", conv.add(core.Turn("user", "q2 fixed")) == 5)
+check("truncate from a forgotten id", conv.truncate_from(4) == 1 and conv.last_role() == "assistant")
+conv.add(core.Turn("user", "q3"))
+conv.add(core.Turn("assistant", "a3"))
+check("remove one answer", conv.remove([2]) == 1 and [t.text for t in conv.snapshot()] == ["q1", "q3", "a3"])
+check("remove leaves user first", conv.remove([1]) == 1 and conv.snapshot()[0].text == "q3")
+conv.add(core.Turn("user", "q4"))
+conv.remove([7])  # ответ a3 удалили: дальше два вопроса подряд
+check("removing an answer can leave two questions", [t.role for t in conv.snapshot()] == ["user", "user"])
+img_a = core.ImageRec("a", "", "QQ==", "image/png", 10, 10, "первое окно")
+img_b = core.ImageRec("b", "", "Qg==", "image/png", 10, 10, "второе окно")
+merged = core.merge_runs([core.Turn("user", "раз", [img_a], 1), core.Turn("user", "два", [img_b], 2),
+                          core.Turn("assistant", "ответ", [], 3), core.Turn("assistant", "", [], 4)])
+check("merge runs of one side", [(t.role, t.text) for t in merged] == [("user", "раз\n\nдва"), ("assistant", "ответ")],
+      str([(t.role, t.text) for t in merged]))
+check("merge keeps both pictures", [r.id for r in merged[0].images] == ["a", "b"])
+mm = core.build_messages([core.Turn("user", "раз", [img_a], 1), core.Turn("user", "два", [img_b], 2)], "openai", 2)
+check("request has no two user messages in a row", len(mm) == 1 and sum(p.get("type") == "image_url" for p in mm[0]["content"]) == 2)
+conv2 = core.Conversation()
+conv2.add(core.Turn("user", "раз", [img_a]))
+conv2.add(core.Turn("user", "два", [img_b]))
+check("last images numbered like the model sees them", [r.id for r in conv2.last_images()] == ["a", "b"])
+
 print("\nfails:", fails)
 sys.exit(1 if fails else 0)

@@ -118,7 +118,7 @@ check("image file written", (tutor.UI_DIR / att["url"]).exists())
 check("bad data url handled", "error" in api.add_image("not a picture", "x"))
 
 r = api.send("Что тут не так?", [att["id"]])
-check("send accepted", r == {"ok": True}, str(r))
+check("send accepted", r.get("ok") is True and r.get("turn") == 1, str(r))
 check("second send while busy refused", "error" in api.send("ещё", []))
 wait_idle(api)
 chunks = [c for c in win.calls if "onChunk" in c]
@@ -190,6 +190,151 @@ wait_idle(api)
 api._cfg["hotkey"] = "Ctrl+Alt+Q"
 check("prompt names the configured hotkey", "нажми Ctrl+Alt+Q" in api._system_prompt("full") and "F9" not in api._system_prompt("full"))
 api._cfg["hotkey"] = "F9"
+
+# ------------------------------------------------------------------ правка, удаление, ответ заново, озвучка
+def texts():
+    return [(t.role[0], t.text[:30]) for t in api._conv.snapshot()]
+
+
+def user_msgs():
+    return [m for m in LAST["body"]["messages"] if m["role"] == "user"]
+
+
+def said(m):
+    c = m["content"]
+    return c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict))
+
+
+api.new_chat()
+win.calls.clear()
+u1 = api.send("Вопрос один", [])["turn"]
+wait_idle(api)
+done = [c for c in win.calls if "onDone" in c]
+a1 = api._conv.snapshot()[-1].id
+check("onDone gets the answer's turn", done and done[-1].rstrip(")").endswith(f", {a1}"), done[-1][-40:] if done else "")
+u2 = api.send("Вопрос два с ашыбкой", [])["turn"]
+wait_idle(api)
+r = api.edit(u2, "Вопрос два без ошибки", [])
+check("edit accepted", r.get("ok") and r["turn"] > u2, str(r))
+check("edit while answering refused", "error" in api.edit(r["turn"], "ещё", []))
+wait_idle(api)
+check("edit replaced the question and its answer", len(texts()) == 4 and texts()[0][1] == "Вопрос один"
+      and texts()[2][1] == "Вопрос два без ошибки", str(texts()))
+check("model never saw the misheard question", all("ашыбкой" not in said(m) for m in LAST["body"]["messages"]))
+r = api.edit(u1, "Совсем другой вопрос", [att["id"]])
+wait_idle(api)
+check("edit of the first question forgets everything below", [t for _, t in texts()][0] == "Совсем другой вопрос" and len(texts()) == 2,
+      str(texts()))
+check("edit keeps the picture", "Вижу картинок: 1" in api._conv.snapshot()[-1].text)
+r = api.edit(None, "Без номера", [])
+wait_idle(api)
+check("edit without a turn just asks", len(texts()) == 4 and texts()[2][1] == "Без номера", str(texts()))
+
+before = texts()
+last_answer = api._conv.snapshot()[-1].id
+r = api.regenerate(last_answer)
+check("regenerate accepted", r == {"ok": True}, str(r))
+wait_idle(api)
+check("regenerate keeps the question, new answer", len(texts()) == 4 and texts()[2] == before[2]
+      and api._conv.snapshot()[-1].id != last_answer, str(texts()))
+check("model asked the same question again", said(user_msgs()[-1]) == "Без номера")
+first_answer = api._conv.snapshot()[1].id
+api.regenerate(first_answer)
+wait_idle(api)
+check("regenerate older answer drops everything below", len(texts()) == 2 and texts()[0][1] == "Совсем другой вопрос", str(texts()))
+check("regenerate junk id refused, nothing lost", "error" in api.regenerate("abc") and len(texts()) == 2)
+check("regenerate zero refused, nothing lost", "error" in api.regenerate(0) and len(texts()) == 2)
+
+ans = api._conv.snapshot()[-1].id
+r = api.forget([ans])
+check("forget an answer", r == {"ok": True, "removed": 1} and texts() == [("u", "Совсем другой вопрос")], str(r))
+r = api.regenerate(ans)
+check("regenerate of a forgotten answer explains", "error" in r and "Задай его ещё раз" in r["error"], str(r))
+api.send("И ещё вопрос", [])
+wait_idle(api)
+um = user_msgs()
+check("two questions in a row go as one message", len(um) == 1 and "Совсем другой вопрос" in said(um[0]) and "И ещё вопрос" in said(um[0]),
+      json.dumps(LAST["body"]["messages"], ensure_ascii=False)[:300])
+roles = [m["role"] for m in LAST["body"]["messages"] if m["role"] != "system"]
+check("roles alternate in the request", all(a != b for a, b in zip(roles, roles[1:])), str(roles))
+qs = [t.id for t in api._conv.snapshot()]
+check("forget a question with its answer", api.forget(qs[-2:])["removed"] == 2 and len(texts()) == 1, str(texts()))
+check("forget junk ids is harmless", api.forget(["x", None, -5]) == {"ok": True, "removed": 0})
+
+api.send("Как сделать экспорт?", [])
+wait_idle(api)
+step_turn = api._conv.snapshot()[-1].id
+check("step remembers its answer", api._next_step and api._next_turn == step_turn)
+api.forget([api._conv.snapshot()[0].id])  # старый вопрос: шаг остаётся
+check("forgetting other turns keeps the step", api._next_step is not None)
+api.forget([step_turn])
+check("forgetting the answer with the step ends it", api._next_step is None and api._next_turn is None)
+api.send("Долгий вопрос", [])
+check("forget while answering refused", "error" in api.forget([1]))
+check("regenerate while answering refused", "error" in api.regenerate(1))
+wait_idle(api)
+
+check("speak without voice explains", "error" in api.speak_turn(api._conv.snapshot()[-1].id))
+
+
+class FakeVoice:
+    def __init__(self):
+        self.said, self.stopped = [], 0
+        self.state = "ready"
+
+    def status(self):
+        return {"state": self.state, "can_speak": self.state == "ready", "can_listen": True}
+
+    def can_speak(self):
+        return self.state == "ready"
+
+    def loading(self):
+        return self.state == "loading"
+
+    def say(self, t):
+        self.said.append(t)
+
+    def stop_speaking(self):
+        self.stopped += 1
+
+
+real_voice = api._voice
+fv = api._voice = FakeVoice()
+api._cfg["voice_enabled"], api._cfg["voice_muted"], api._cfg["voice_reply"] = True, True, "short"
+t = api._conv.snapshot()[-1]
+t.text = "Длинное объяснение для экрана.\n\n```speak\nКоротко: открой меню File. Потом Export.\n```\n\nЕщё текст."
+r = api.speak_turn(t.id)
+check("speak again even when muted", r == {"ok": True} and fv.stopped == 1 and fv.said, str(r))
+check("speaks the spoken part", "Коротко" in " ".join(fv.said) and "экрана" not in " ".join(fv.said), str(fv.said))
+fv.said.clear()
+api._cfg["voice_reply"] = "full"
+api.speak_turn(t.id)
+check("full mode reads the answer", "экрана" in " ".join(fv.said), str(fv.said))
+fv.state = "loading"
+check("speak while voice loads explains", "загружается" in api.speak_turn(t.id).get("error", ""))
+check("speak a question refused", "error" in api.speak_turn(api._conv.snapshot()[0].id))
+check("speak junk id refused", "error" in api.speak_turn("abc"))
+fv.state = "ready"
+api._busy = True
+check("speak refused while a new answer is coming", "договорю" in api.speak_turn(t.id).get("error", ""))
+api._busy = False
+api._voice = real_voice
+
+# ------------------------------------------------------------------ своя шапка окна (без Windows ничего не делает)
+check("drag off Windows is a no-op", api.win_drag() == {"ok": False, "max": False})
+check("resize off Windows is a no-op", api.win_resize("se") == {"ok": False})
+check("resize refuses the title bar", api.win_resize("") == {"ok": False})
+check("maximize off Windows is a no-op", api.win_max() == {"max": False})
+check("info tells about the frame", api._info()["frameless"] is False and api._info()["maxed"] is False)
+r = api.save_settings({"window_frame": "system", "mic_silence_ms": 99999})
+saved = json.loads((WORK / "config.json").read_text("utf-8"))
+check("frame and silence saved", saved["window_frame"] == "system" and saved["mic_silence_ms"] == 5000 and "restart_note" not in r, str(r)[:200])
+r = api.save_settings({"window_frame": "fancy", "mic_silence_ms": "abc"})
+saved = json.loads((WORK / "config.json").read_text("utf-8"))
+check("unknown frame is custom, bad silence default", saved["window_frame"] == "custom" and saved["mic_silence_ms"] == 2000)
+check("frame change needs a restart", "заново" in r.get("restart_note", ""), str(r.get("restart_note")))
+check("icon for every theme", all(tutor.icon_path(t) and tutor.icon_path(t).name == f"{t}.ico" for t in tutor.THEMES))
+check("unknown theme icon falls back", tutor.icon_path("nope").name == "classic.ico")
 
 # ------------------------------------------------------------------ обновления
 upd = tutor.updates

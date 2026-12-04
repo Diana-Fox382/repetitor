@@ -205,7 +205,8 @@ wc.IS_WINDOWS = True
 wc.place_window = lambda hwnd, saved, size, from_other_thread=False: calls.append(("place", hwnd, saved, size)) or (0, 0, 1, 1)
 wc.find_own_window = lambda title: 77
 api = types.SimpleNamespace(_own_hwnd=None, _cfg={"width": 500, "height": 820}, _window_size=None,
-                            _apply_chrome=lambda: calls.append(("chrome",)))
+                            _apply_chrome=lambda: calls.append(("chrome",)), _frame_custom=False, _maxed=False,
+                            _normal_rect=None)
 api._window_size = lambda: tutor.Api._window_size(api)
 
 
@@ -238,6 +239,24 @@ check("closing: saved in screen pixels", json.loads(state.read_text("utf-8")) ==
 wc.window_normal_rect = lambda hwnd: None  # свёрнуто или развёрнуто
 tutor.Api._on_closing(api)
 check("closing minimized: previous place kept", tutor.load_window_state() == (300, 200, 800, 1000))
+api._maxed, api._normal_rect = True, (40, 50, 560, 900)
+wc.window_normal_rect = lambda hwnd: (0, 0, 1920, 1040)  # развёрнуто своей кнопкой: окно на весь экран
+tutor.Api._on_closing(api)
+check("closing maximized by own button: place before it saved", tutor.load_window_state() == (40, 50, 560, 900))
+api._maxed, api._normal_rect = False, None
+
+# окно без рамки: перед показом ему дают кнопку на панели задач и круглые углы
+orig_prepare = tutor.winframe.prepare
+prepared = []
+tutor.winframe.prepare = lambda hwnd: prepared.append(hwnd)
+wc.place_window = lambda hwnd, saved, size, from_other_thread=False: (0, 0, 1, 1)
+api._frame_custom = True
+tutor.Api._before_show(api, good)
+check("before show: frameless window prepared", prepared == [4242], str(prepared))
+api._frame_custom = False
+tutor.Api._before_show(api, good)
+check("before show: framed window left alone", prepared == [4242])
+tutor.winframe.prepare = orig_prepare
 
 order = []
 wc.ensure_on_screen = lambda hwnd, size: order.append(("ensure", hwnd, size)) or True
@@ -313,7 +332,9 @@ for name in tutor.THEMES:
         if c:
             wc.colorref(c)
 seen = []
-fake = types.SimpleNamespace(_chrome_theme=None, _cfg={"theme": "soft"}, _own=lambda: 55)
+icons = []
+fake = types.SimpleNamespace(_chrome_theme=None, _cfg={"theme": "soft"}, _own=lambda: 55, _icon_theme="soft",
+                             _set_icon=lambda t: icons.append(t))
 orig_set, orig_win = wc.set_title_bar, wc.IS_WINDOWS
 wc.set_title_bar = lambda hwnd, dark, cap, text, border: seen.append((hwnd, dark, cap)) or True
 wc.IS_WINDOWS = True
@@ -324,8 +345,190 @@ try:
     fake._apply_chrome = lambda: tutor.Api._apply_chrome(fake)
     check("preview theme in settings", tutor.Api.theme_chrome(fake, "glass") and seen == [(55, True, "#1f1648")], str(seen))
     check("unknown theme ignored", tutor.Api.theme_chrome(fake, "neon") is False and len(seen) == 1)
+    check("taskbar icon follows the theme", icons == ["glass"], str(icons))
+    tutor.Api.theme_chrome(fake, "glass")
+    check("same theme does not reload the icon", icons == ["glass"], str(icons))
 finally:
     wc.set_title_bar, wc.IS_WINDOWS = orig_set, orig_win
+
+# ------------------------------------------------------------------ своя шапка окна: расчёты и вызовы Windows
+import ctypes  # noqa: E402
+import winframe as wf  # noqa: E402
+
+check("lparam keeps negative coordinates", wf.lparam_point(-10, 20) == (0xFFF6 | (20 << 16)))
+check("lparam plain", wf.lparam_point(300, 5) == (300 | (5 << 16)))
+check("hit codes", wf.hit_code(None) == 2 and wf.hit_code("") == 2 and wf.hit_code("se") == 17 and wf.hit_code("N") == 12
+      and wf.hit_code("zz") is None)
+r = wf.drag_out_rect((100, 100, 580, 900), (0, 0, 1920, 1040), (960, 15))
+check("drag out of maximized: centered under the mouse", r == (720, 0, 1200, 800), str(r))
+r = wf.drag_out_rect((100, 100, 580, 900), (0, 0, 1920, 1040), (1900, 30))
+check("drag out near the right edge keeps the mouse on the bar", r[0] < 1900 < r[2] and r[1] == 6, str(r))
+r = wf.drag_out_rect((100, 100, 580, 900), (-1920, 0, 0, 1040), (-960, 10))
+check("drag out on a left monitor", r == (-1200, 0, -720, 800), str(r))
+check("good rect", wf.good_rect((0, 0, 400, 600)) and not wf.good_rect(None) and not wf.good_rect((0, 0, 10, 10)))
+
+
+class FrameUser32:
+    def __init__(self):
+        self.log, self.down, self.swap, self.style = [], True, 0, 0x06000000
+        self.inmove = True      # Windows сама ведёт перемещение (так и должно быть)
+        self.moves = None       # для запасного пути: куда мышь едет, пока кнопка зажата
+
+    def GetSystemMetrics(self, i):
+        return self.swap if i == wf.SM_SWAPBUTTON else 0
+
+    def GetAsyncKeyState(self, vk):
+        return -32768 if self.down and vk == (wf.VK_RBUTTON if self.swap else wf.VK_LBUTTON) else 0
+
+    def GetCursorPos(self, ref):
+        if self.moves:
+            ref._obj.x, ref._obj.y = self.moves.pop(0)
+            if not self.moves:
+                self.down = False  # последняя точка: кнопку отпустили
+        else:
+            ref._obj.x, ref._obj.y = -50, 12
+        return 1
+
+    def GetWindowThreadProcessId(self, hwnd, pid):
+        return 1
+
+    def GetGUIThreadInfo(self, tid, ref):
+        ref._obj.flags = wf.GUI_INMOVESIZE if self.inmove else 0
+        return 1
+
+    def GetDpiForWindow(self, hwnd):
+        return 144
+
+    def ReleaseCapture(self):
+        self.log.append("release")
+        return 1
+
+    def PostMessageW(self, hwnd, msg, wp, lp):
+        self.log.append(("post", hwnd, msg, wp, lp))
+        return 1
+
+    def GetWindowLongW(self, hwnd, idx):
+        return self.style - (1 << 32) if self.style >= 1 << 31 else self.style
+
+    def SetWindowLongW(self, hwnd, idx, val):
+        self.log.append(("style", val))
+        return 0
+
+    def SetWindowPos(self, hwnd, after, x, y, cx, cy, flags):
+        self.log.append(("pos", hwnd, x, y, cx, cy, flags))
+        return 1
+
+    def MonitorFromWindow(self, hwnd, flags):
+        return 9
+
+    def GetMonitorInfoW(self, hmon, ref):
+        ref._obj.rcWork.left, ref._obj.rcWork.top, ref._obj.rcWork.right, ref._obj.rcWork.bottom = -1920, 0, 0, 1040
+        return 1
+
+    def GetWindowRect(self, hwnd, ref):
+        ref._obj.left, ref._obj.top, ref._obj.right, ref._obj.bottom = 10, 20, 490, 820
+        return 1
+
+    def IsIconic(self, hwnd):
+        return 0
+
+
+from ctypes import wintypes  # noqa: E402
+
+
+class _MI(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+
+class _GTI(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+
+
+saved_wf = (wf.IS_WINDOWS, getattr(wf, "user32", None), getattr(wf, "wintypes", None), getattr(wf, "MONITORINFO", None),
+            getattr(wf, "dwmapi", None), getattr(wf, "GUITHREADINFO", None))
+fu = FrameUser32()
+wf.IS_WINDOWS, wf.user32, wf.wintypes, wf.MONITORINFO, wf.dwmapi, wf.GUITHREADINFO = True, fu, wintypes, _MI, None, _GTI
+try:
+    check("begin drag posts a title bar press", wf.begin(77) and fu.log == ["release", ("post", 77, 0xA1, 2, wf.lparam_point(-50, 12))],
+          str(fu.log))
+    fu.log.clear()
+    check("begin resize uses the edge", wf.begin(77, "sw") and fu.log[-1][3] == 16, str(fu.log))
+    fu.log.clear()
+    fu.down = False
+    check("button already up: nothing happens", not wf.begin(77) and fu.log == [], str(fu.log))
+    fu.down, fu.swap = True, 1
+    check("left-handed mouse: the main button is the right one", wf.begin(77) and fu.log[-1][0] == "post")
+    fu.swap = 0
+    check("unknown edge refused", not wf.begin(77, "middle"))
+    fu.log.clear()
+    wf.prepare(77)
+    st = [x for x in fu.log if x[0] == "style"]
+    check("frameless window gets minimize box and system menu", st and (st[0][1] & 0xFFFFFFFF) == 0x06000000 | 0xA0000, str(fu.log))
+    fu.log.clear()
+    fu.style = 0x96000000  # WS_POPUP: старший бит, значение для Windows отрицательное
+    wf.prepare(77)
+    st = [x for x in fu.log if x[0] == "style"]
+    check("high style bit passed as a signed number", st and st[0][1] < 0 and (st[0][1] & 0xFFFFFFFF) == 0x96000000 | 0xA0000, str(st))
+    fu.log.clear()
+    fu.style = 0x06000000 | 0xA0000
+    wf.prepare(77)
+    check("style already right: not touched", not [x for x in fu.log if x[0] == "style"])
+    check("work area of the window's monitor", wf.work_area(77) == (-1920, 0, 0, 1040))
+    check("window rect", wf.window_rect(77) == (10, 20, 490, 820))
+    fu.log.clear()
+    wf.set_rect(77, (5, 6, 405, 606))
+    check("set rect", fu.log == [("pos", 77, 5, 6, 400, 600, wf.SWP_NOZORDER | wf.SWP_NOACTIVATE)], str(fu.log))
+
+    # Api: развернуть и вернуть, перетащить развёрнутое
+    fa = types.SimpleNamespace(_frame_custom=True, _maxed=False, _normal_rect=None, _own=lambda: 77,
+                               _window=types.SimpleNamespace(), _on_ui=None)
+    fa._on_ui = lambda fn: tutor.Api._on_ui(fa, fn)
+    fa._start_frame_drag = lambda hwnd, edge: tutor.Api._start_frame_drag(fa, hwnd, edge)
+    fu.log.clear()
+    r = tutor.Api.win_max(fa)
+    check("maximize to the work area", r == {"max": True} and fa._normal_rect == (10, 20, 490, 820)
+          and fu.log[-1] == ("pos", 77, -1920, 0, 1920, 1040, wf.SWP_NOZORDER | wf.SWP_NOACTIVATE), str(fu.log))
+    check("no resize while maximized", tutor.Api.win_resize(fa, "se") == {"ok": False})
+    fu.log.clear()
+    r = tutor.Api.win_drag(fa)
+    pos = [x for x in fu.log if x[0] == "pos"]
+    check("drag maximized: back to normal size under the mouse, then moved by Windows",
+          r == {"ok": True, "max": False} and pos and pos[0][4:6] == (480, 800) and fu.log[-1][0] == "post", str(fu.log))
+    tutor.Api.win_max(fa)
+    fu.log.clear()
+    r = tutor.Api.win_max(fa)
+    check("restore by the button", r == {"max": False} and fu.log[-1] == ("pos", 77, 10, 20, 480, 800, wf.SWP_NOZORDER | wf.SWP_NOACTIVATE),
+          str(fu.log))
+    fu.log.clear()
+    check("resize starts at the edge", tutor.Api.win_resize(fa, "e") == {"ok": True} and fu.log[-1][3] == 11, str(fu.log))
+    fu.down = False
+    check("drag after the button was released does nothing", tutor.Api.win_drag(fa) == {"ok": False, "max": False})
+
+    # запасной путь: Windows не начала двигать окно, оно едет за мышью само
+    check("moved rect: whole window", wf.moved_rect((0, 0, 400, 600), None, 30, -10, 380, 520) == (30, -10, 430, 590))
+    check("moved rect: right edge", wf.moved_rect((0, 0, 400, 600), "e", 50, 99, 380, 520) == (0, 0, 450, 600))
+    check("moved rect: corner never smaller than the minimum",
+          wf.moved_rect((0, 0, 400, 600), "nw", 300, 300, 380, 520) == (20, 80, 400, 600))
+    check("moved rect: bottom-left", wf.moved_rect((100, 100, 500, 700), "sw", -40, 30, 380, 520) == (60, 100, 500, 730))
+    fu.inmove, fu.down = True, True
+    check("fallback not needed when Windows drags", wf.follow_if_needed(77, None, (0, 0), (10, 20, 490, 820), wait=0.05) == "windows")
+    fu.inmove, fu.down = False, False
+    check("fallback not needed after a quick release", wf.follow_if_needed(77, None, (0, 0), (10, 20, 490, 820), wait=0.05) == "released")
+    fu.log.clear()
+    fu.inmove, fu.down, fu.moves = False, True, [(10, 5), (10, 5), (40, 25)]
+    how = wf.follow_if_needed(77, None, (0, 0), (10, 20, 490, 820), wait=0.05, step=0.001)
+    pos = [x[2:4] for x in fu.log if x[0] == "pos"]
+    check("fallback moves the window after the mouse", how == "by hand" and pos == [(20, 25), (50, 45)], f"{how} {pos}")
+    fu.log.clear()
+    fu.down, fu.moves = True, [(-500, 0)]
+    how = wf.follow_if_needed(77, "w", (0, 0), (100, 100, 700, 900), wait=0.05, step=0.001)
+    pos = [x[2:6] for x in fu.log if x[0] == "pos"]
+    check("fallback resize keeps the minimum size at 150 %", how == "by hand" and pos == [(-400, 100, 1100, 800)], f"{how} {pos}")
+    fu.inmove, fu.moves = True, None
+finally:
+    wf.IS_WINDOWS, wf.user32, wf.wintypes, wf.MONITORINFO, wf.dwmapi, wf.GUITHREADINFO = saved_wf
 
 print(f"\nfails: {fails}")
 sys.exit(1 if fails else 0)

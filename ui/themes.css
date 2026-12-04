@@ -211,6 +211,29 @@ html[data-theme="glass"] .btn.primary:hover{filter:brightness(1.08);box-shadow:v
 html[data-theme="glass"] #chk:not(:empty){border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14)}
 html[data-theme="glass"] #chk .ok{color:#a8f0d0} html[data-theme="glass"] #chk .bad{color:#ffb0c6}
 
+/* своя шапка окна: маленькие стеклянные пузыри */
+html[data-theme="glass"] .wctl{border-left:0;gap:7px;margin-left:2px;padding-left:4px}
+html[data-theme="glass"] .wb{width:26px;height:26px;border-radius:50%;border:1px solid transparent;color:#d9cff7;
+  background:var(--bubble) padding-box,var(--rim) border-box;box-shadow:inset 0 -3px 8px rgba(120,90,255,.22),0 3px 10px rgba(10,6,30,.35);transition:box-shadow .2s,color .2s,transform .15s}
+html[data-theme="glass"] .wb svg{width:13px;height:13px;stroke-width:1.8}
+html[data-theme="glass"] .wb:hover{color:#fff;transform:translateY(-1px);box-shadow:inset 0 -3px 8px rgba(120,90,255,.35),var(--glow)}
+html[data-theme="glass"] .wb:active{transform:scale(.9)}
+html[data-theme="glass"] .wb.close:hover{color:#fff;background:radial-gradient(circle at 30% 25%,#fff9,#ff9cc8 40%,#d4417f) padding-box,var(--rim) border-box;box-shadow:0 0 16px rgba(255,120,180,.6)}
+
+/* действия с сообщениями */
+html[data-theme="glass"] .act{width:28px;height:28px;border-radius:50%;color:#bdb2e3}
+html[data-theme="glass"] .act:hover{color:#fff;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2),var(--glow)}
+html[data-theme="glass"] .act.armed,html[data-theme="glass"] .act.armed:hover{width:auto;padding:0 12px 0 9px;border-radius:999px;color:#fff;background:radial-gradient(circle at 30% 25%,#fff8,#ff9cc8 40%,#d4417f);box-shadow:0 0 14px rgba(255,120,180,.55)}
+html[data-theme="glass"] .act.done{color:#a8f0d0}
+html[data-theme="glass"] .msg:has(>.acts){margin-bottom:12px}
+html[data-theme="glass"] .editbox{position:relative;border:1px solid transparent;border-radius:20px;padding:12px;
+  background:linear-gradient(135deg,rgba(150,115,255,.28),rgba(110,140,255,.12)) padding-box;backdrop-filter:blur(16px) saturate(150%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 26px rgba(140,100,255,.25)}
+html[data-theme="glass"] .editbox::after{content:"";position:absolute;inset:-1px;padding:1px;border-radius:inherit;background:var(--rim);pointer-events:none;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+html[data-theme="glass"] .ehint{color:#a99fc9}
+html[data-theme="glass"] .enote{color:var(--warn)}
+
 @media (prefers-reduced-motion: reduce){
   html[data-theme="glass"] *{animation:none !important;transition:none !important}
 }
@@ -437,6 +460,28 @@ html[data-theme^="soft"] .btn:disabled{opacity:.55}
 html[data-theme^="soft"] #chk:not(:empty){border:0;border-radius:14px;padding:10px 14px;background:var(--well);box-shadow:var(--in-s)}
 html[data-theme^="soft"] #chk .ok{color:var(--ok)} html[data-theme^="soft"] #chk .bad{color:var(--danger)}
 
+/* своя шапка окна: маленькие выпуклые кружки, при нажатии вдавливаются */
+html[data-theme^="soft"] .wctl{border-left:0;gap:9px;margin-left:3px;padding-left:2px}
+html[data-theme^="soft"] .wb{width:28px;height:28px;border-radius:50%;color:var(--icon);background:var(--surface);box-shadow:var(--out-xs);transition:color .2s,box-shadow .2s,background .2s}
+html[data-theme^="soft"] .wb svg{width:13px;height:13px;stroke-width:2}
+html[data-theme^="soft"] .wb:hover{color:var(--accent2);background:var(--surface)}
+html[data-theme^="soft"] .wb:active{box-shadow:var(--in-s)}
+html[data-theme^="soft"] .wb.close:hover{color:#fff;background:linear-gradient(145deg,color-mix(in srgb,var(--danger) 70%,#fff),var(--danger));box-shadow:2px 2px 5px rgba(var(--err-btn),.6),-2px -2px 5px var(--hi)}
+
+/* действия с сообщениями */
+html[data-theme^="soft"] .msg:has(>.acts){margin-bottom:12px}
+html[data-theme^="soft"] .acts{gap:6px;margin-top:8px}
+html[data-theme^="soft"] .msg.user .acts{padding-right:2px}
+html[data-theme^="soft"] .msg.ai .acts{padding-left:4px}
+html[data-theme^="soft"] .act{width:28px;height:28px;border-radius:10px;color:var(--icon)}
+html[data-theme^="soft"] .act:hover{color:var(--accent2);background:var(--surface);box-shadow:var(--out-xs)}
+html[data-theme^="soft"] .act:active{box-shadow:var(--in-s)}
+html[data-theme^="soft"] .act.armed,html[data-theme^="soft"] .act.armed:hover{width:auto;padding:0 12px 0 9px;border-radius:999px;color:#fff;font-weight:700;background:linear-gradient(145deg,color-mix(in srgb,var(--danger) 70%,#fff),var(--danger));box-shadow:2px 2px 5px rgba(var(--err-btn),.6),-2px -2px 5px var(--hi)}
+html[data-theme^="soft"] .act.done{color:var(--ok)}
+html[data-theme^="soft"] .editbox{border:0;border-radius:22px;padding:14px;background:var(--surface);box-shadow:var(--out)}
+html[data-theme^="soft"] .ehint{color:var(--muted);font-weight:600}
+html[data-theme^="soft"] .enote{color:var(--warn);font-weight:700}
+
 @media (prefers-reduced-motion: reduce){
   html[data-theme^="soft"] *{animation:none !important;transition:none !important}
 }
@@ -476,7 +521,7 @@ html[data-theme="clay"] .top :focus-visible{outline-color:var(--butter)}
 html[data-theme="clay"] .ib,html[data-theme="clay"] .bubble,html[data-theme="clay"] .aiscript,html[data-theme="clay"] .mchip,
 html[data-theme="clay"] .onscreen,html[data-theme="clay"] .btn,html[data-theme="clay"] .err button,html[data-theme="clay"] .aifix,
 html[data-theme="clay"] .mchip button,html[data-theme="clay"] .vbar button,html[data-theme="clay"] .vbar,html[data-theme="clay"] .att button,
-html[data-theme="clay"] .send.stop,html[data-theme="clay"] .send:disabled{
+html[data-theme="clay"] .send.stop,html[data-theme="clay"] .send:disabled,html[data-theme="clay"] .wb{
   --c:var(--navy);background:var(--noise),linear-gradient(160deg,color-mix(in srgb,var(--c) 80%,#fff),var(--c));background-blend-mode:overlay,normal}
 html[data-theme="clay"] #toast{background:var(--noise),linear-gradient(160deg,#5a5c64,var(--char));background-blend-mode:overlay,normal}
 
@@ -659,6 +704,27 @@ html[data-theme="clay"] .btn.primary{padding:8px 15px}
 html[data-theme="clay"] .btn:disabled{opacity:.6}
 html[data-theme="clay"] #chk:not(:empty){border:0;border-radius:16px;padding:10px 14px;background:var(--cream);box-shadow:var(--clay-in)}
 html[data-theme="clay"] #chk .ok{color:var(--ok)} html[data-theme="clay"] #chk .bad{color:var(--danger)}
+
+/* своя шапка окна: маленькие войлочные пуговки за строчкой */
+html[data-theme="clay"] .wctl{gap:8px;margin-left:4px;padding-left:10px;border-left:var(--stitch)}
+html[data-theme="clay"] .wb{--c:#efe2c6;width:28px;height:28px;border-radius:50%;color:#2a3f8f;box-shadow:var(--clay-s);transition:transform .12s,box-shadow .12s,filter .2s}
+html[data-theme="clay"] .wb svg{width:13px;height:13px;stroke-width:2.2}
+html[data-theme="clay"] .wb:hover{filter:brightness(1.05)}
+html[data-theme="clay"] .wb:active{transform:translateY(2px);box-shadow:var(--clay-down)}
+html[data-theme="clay"] .wb.close:hover{color:#fff6e6;background:var(--noise),linear-gradient(160deg,color-mix(in srgb,var(--terra) 80%,#fff),var(--terra));background-blend-mode:overlay,normal}
+
+/* действия с сообщениями */
+html[data-theme="clay"] .msg:has(>.acts){margin-bottom:12px}
+html[data-theme="clay"] .acts{gap:5px;margin-top:8px}
+html[data-theme="clay"] .msg.ai .acts{padding-left:4px}
+html[data-theme="clay"] .act{width:30px;height:28px;border-radius:11px;color:#8a7a68}
+html[data-theme="clay"] .act:hover{color:var(--accent2);background:#ebe1d2;box-shadow:inset 0 2px 3px rgba(60,45,30,.12)}
+html[data-theme="clay"] .act.armed,html[data-theme="clay"] .act.armed:hover{width:auto;padding:0 12px 0 9px;border-radius:999px;color:#fff6e6;font-weight:800;background:var(--terra-cord);box-shadow:var(--clay-s)}
+html[data-theme="clay"] .act.done{color:var(--ok)}
+html[data-theme="clay"] .editbox{border:0;border-radius:22px;padding:14px;background:var(--cream);box-shadow:var(--slab);
+  outline:1.5px dashed rgba(143,184,149,.75);outline-offset:-7px}
+html[data-theme="clay"] .ehint{color:var(--muted);font-weight:700}
+html[data-theme="clay"] .enote{color:var(--warn);font-weight:800}
 
 @media (prefers-reduced-motion: reduce){
   html[data-theme="clay"] *{animation:none !important;transition:none !important}

@@ -985,7 +985,7 @@ class Speaker:
 VOICE_DEFAULTS = {
     "voice_enabled": True, "voice_reply": "short", "tts_speaker": "aidar", "rvc_model": "",
     "rvc_index": "", "rvc_pitch": 0, "rvc_index_rate": 0.66, "rvc_protect": 0.33,
-    "stt_model": "auto", "mic_silence_ms": 1200, "voice_volume": 1.0, "hf_endpoint": "",
+    "stt_model": "auto", "mic_silence_ms": 2000, "voice_volume": 1.0, "hf_endpoint": "",
     "voice_device": "auto", "tts_engine": "silero", "fish_api_key": "", "fish_voice": "",
     "fish_model": "s3-pro-free", "fish_speed": 1.0,
 }
@@ -1305,7 +1305,7 @@ class VoiceEngine:
         return self.stt is not None
 
     def record(self, stop_event: threading.Event):
-        silence = _num(self.cfg.get("mic_silence_ms"), 1200, int)
+        silence = _num(self.cfg.get("mic_silence_ms"), 2000, int)
         return self.recorder.record(stop_event, silence_ms=max(400, min(silence, 5000)))
 
     def transcribe(self, audio) -> str:

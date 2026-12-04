@@ -9,8 +9,9 @@
 - `test_overlay.py`: пометки поверх экрана: рисование, привязка к снимку, окно Windows на подделке
 - `test_illustrator.py`: скрипты для Illustrator: помощник REP на подделке Illustrator в node, запуск через PowerShell на подделке
 - `test_mouse.py`: показ мышкой: проверка действий, движение на подделке мыши, цикл со снимками
-- `test_window.py`: где появляется окно, если мониторов несколько и у них разный масштаб
+- `test_window.py`: где появляется окно, если мониторов несколько и у них разный масштаб; своя шапка окна на подделке Windows
 - `test_updates.py`: обновления: проверка версии на поддельном GitHub, скачивание, распаковка и установщик на временных папках (без интернета и без pip)
-- `preview.py`, `ui_behavior.py`, `ui_voice.py`, `preview_voice.py`, `ui_marks.py`, `ui_script.py`: интерфейс в браузере через Playwright, скриншоты складываются в `tests/out`. `ui_behavior.py` запускается после `preview.py`.
+- `preview.py`, `ui_behavior.py`, `ui_actions.py`, `ui_voice.py`, `preview_voice.py`, `ui_marks.py`, `ui_script.py`: интерфейс в браузере через Playwright, скриншоты складываются в `tests/out`. `ui_behavior.py` и `ui_actions.py` (правка, удаление, ответ заново, озвучка, копирование, своя шапка окна) запускаются после `preview.py`.
+- `preview_actions.py`: превью шапки окна, кнопок у сообщений и правки вопроса во всех темах
 
 Что нужно: Python 3.10+, пакеты из `requirements.txt`, а ещё `numpy`, `soundfile` и `num2words`. Для проверок интерфейса нужен `playwright` (`python -m playwright install chromium`). Настоящие модели, микрофон и интернет не нужны: всё внешнее подменено.

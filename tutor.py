@@ -29,7 +29,7 @@ STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check", "capture")
+                "update_check", "capture", "window_frame")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -43,7 +43,7 @@ THEME_CHROME = {
 WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4"}
 VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
-                      "tts_engine", "fish_api_key", "fish_voice")
+                      "tts_engine", "fish_api_key", "fish_voice", "mic_silence_ms")
 TEST_PHRASE = "Привет! Так теперь звучит мой голос. Если что-то режет слух, поменяй высоту в настройках."
 
 # pythonw запускает программу без консоли: sys.stdout и sys.stderr тогда None, и некоторые
@@ -75,6 +75,7 @@ try:
     import updates
     import voice
     import webview
+    import winframe
     IMPORT_ERROR = None
 except Exception:  # покажем понятное окно с ошибкой вместо молчаливого падения
     IMPORT_ERROR = traceback.format_exc()
@@ -131,6 +132,12 @@ class Api:
         self._update_busy = False
         self._update_result = updates.take_result()  # что написал установщик после обновления
         self._next_step = None      # «сделай это и нажми F9»: что ждём от неё перед следующим шагом
+        self._next_turn = None      # номер ответа с этим шагом: удалят ответ, забудем и шаг
+        self._ask_lock = threading.Lock()  # два вопроса сразу (двойной щелчок) не отправятся
+        self._frame_custom = False  # окно без системной рамки, со своей шапкой (решается при запуске)
+        self._icon_theme = None     # в цветах какой темы сейчас значок окна
+        self._maxed = False         # такое окно развёрнуто на весь экран своей кнопкой
+        self._normal_rect = None    # где оно было до этого
 
     # ------------------------------------------------------------ для интерфейса
 
@@ -143,20 +150,106 @@ class Api:
         return info
 
     def send(self, text: str, ids: list) -> dict:
-        if self._busy:
-            return {"error": "Подожди, я ещё отвечаю на прошлый вопрос."}
+        with self._ask_lock:
+            problem = self._busy_text() or self._setup_text()
+            if problem:
+                return {"error": problem}
+            return self._ask(text, ids)
+
+    # ------------------------------------------------ правка, удаление, ответ заново, озвучка
+    # Окно знает номер каждой реплики (Turn.id) и присылает его сюда. Окно меняет ленту
+    # так же, как здесь меняется разговор, поэтому модель видит ровно то, что на экране.
+
+    def edit(self, from_id, text: str, ids: list) -> dict:
+        """Свой вопрос поправили: разговор продолжается с него, всё, что было ниже, забывается.
+        from_id: номер этого вопроса или первой реплики после него (None, если ниже ничего нет)."""
+        with self._ask_lock:
+            if self._busy:
+                return {"error": self._busy_text()}
+            if _turn_id(from_id):
+                self._conv.truncate_from(_turn_id(from_id))
+            problem = self._setup_text()
+            if problem:
+                return {"error": problem}
+            return self._ask(text, ids)
+
+    def regenerate(self, turn_id) -> dict:
+        """«Ответить заново»: забыть этот ответ и всё, что ниже, и ответить на тот же вопрос."""
+        with self._ask_lock:
+            if self._busy:
+                return {"error": self._busy_text()}
+            tid = _turn_id(turn_id)
+            if not tid:
+                return {"error": "Непонятно, какой ответ повторить."}
+            t = self._conv.get(tid)
+            self._conv.truncate_from(tid)  # окно уже убрало этот ответ и всё, что ниже
+            if t is None or t.role != "assistant" or self._conv.last_role() != "user":
+                return {"error": "Вопроса к этому ответу уже нет в памяти разговора, поэтому ответить "
+                                 "заново не получится. Задай его ещё раз."}
+            problem = self._setup_text()
+            if problem:
+                return {"error": problem}
+            self._start_answer()
+            return {"ok": True}
+
+    def forget(self, ids: list) -> dict:
+        """Удалить реплики: модель их больше не увидит."""
+        with self._ask_lock:
+            if self._busy:
+                return {"error": self._busy_text()}
+            n = self._conv.remove(i for i in map(_turn_id, ids or []) if i)
+            if self._next_turn and not self._conv.has(self._next_turn):
+                self._next_step = self._next_turn = None  # ответ с шагом удалили: F9 снова просто снимок
+            return {"ok": True, "removed": n}
+
+    def speak_turn(self, turn_id) -> dict:
+        """Озвучить ответ ещё раз, даже если ответы сейчас без звука: об этом попросили кнопкой."""
+        if self._busy:  # новый ответ звучит сам, не перебиваем его старым
+            return {"error": "Подожди, пока я договорю новый ответ."}
+        t = self._conv.get(_turn_id(turn_id)) if _turn_id(turn_id) else None
+        if t is None or t.role != "assistant":
+            return {"error": "Этого ответа уже нет в памяти разговора, озвучить его не получится."}
+        problem = self._voice_problem(listen=False)
+        if problem:
+            return {"error": problem}
+        v = self._voice
+        if not v.can_speak():
+            st = v.status()
+            if st.get("state") == "loading" or v.loading():
+                return {"error": "Голос ещё загружается, попробуй через минутку."}
+            return {"error": "Голос не готов: " + str(st.get("tts_error") or st.get("note") or st.get("state"))}
+        mode = self._cfg.get("voice_reply")
+        feeder = speech_text.SpeechFeeder(mode if mode in ("short", "full") else "short")
+        sentences = feeder.feed(t.text) + feeder.finish()
+        if not sentences:
+            return {"error": "В этом ответе нечего прочитать вслух."}
+        v.stop_speaking()
+        for s in sentences:
+            v.say(s)
+        return {"ok": True}
+
+    def _busy_text(self) -> str:
+        return "Подожди, я ещё отвечаю на прошлый вопрос." if self._busy else ""
+
+    def _setup_text(self) -> str:
         if core.needs_setup(self._cfg):
-            return {"error": "Сначала заполни подключение к модели: кнопка с ползунками вверху."}
+            return "Сначала заполни подключение к модели: кнопка с ползунками вверху."
+        return ""
+
+    def _ask(self, text: str, ids: list) -> dict:
         images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
         text = (text or "").strip() or self._default_question()
-        self._next_step = None  # новый вопрос: прежний пошаговый показ закончился
+        turn = self._conv.add(core.Turn("user", text, images))
+        self._start_answer()
+        return {"ok": True, "turn": turn}
+
+    def _start_answer(self) -> None:
+        self._next_step = self._next_turn = None  # новый ответ: прежний пошаговый показ закончился
         if self._voice:
             self._voice.stop_speaking()
-        self._conv.add(core.Turn("user", text, images))
         self._busy = True
         self._cancel.clear()
         threading.Thread(target=self._answer, daemon=True).start()
-        return {"ok": True}
 
     def show_marks(self, key: str) -> dict:
         """Показать пометки из ответа поверх настоящего окна."""
@@ -346,7 +439,7 @@ class Api:
 
     def new_chat(self) -> bool:
         self._conv.clear()
-        self._next_step = None
+        self._next_step = self._next_turn = None
         self._overlay.hide()
         if self._voice:
             self._voice.stop_speaking()
@@ -400,7 +493,10 @@ class Api:
             self._voice.apply(self._cfg)
         self._chrome_theme = None
         self._apply_chrome()
-        return self._info()
+        info = self._info()
+        if (new["window_frame"] == "custom") != self._frame_custom:
+            info["restart_note"] = "Рамка окна поменяется, когда репетитор запустится заново."
+        return info
 
     def check(self, data: dict) -> dict:
         cfg = dict(self._cfg)
@@ -505,12 +601,15 @@ class Api:
                 new[k] = _clamp(v, -24, 24, 0, int)
             elif k == "rvc_index_rate":
                 new[k] = round(_clamp(v, 0.0, 1.0, 0.66), 2)
+            elif k == "mic_silence_ms":
+                new[k] = _clamp(v, 400, 5000, 2000, int)
             else:
                 new[k] = str(v).strip()
         if new.get("theme") not in THEMES:
             new["theme"] = "classic"
         new["program"] = core.program_of(new)
         new["capture"] = "screen" if new.get("capture") == "screen" else "window"
+        new["window_frame"] = "system" if new.get("window_frame") == "system" else "custom"
         if new["api_format"] not in ("openai", "anthropic"):
             return new, "Неизвестный формат API."
         if new.get("voice_reply") not in ("short", "full", "off"):
@@ -562,6 +661,8 @@ class Api:
             "voice_muted": bool(self._cfg.get("voice_muted", False)),
             "voice_reply": self._cfg.get("voice_reply", "short"),
             "voice": self._voice_status(),
+            "frameless": self._frame_custom,
+            "maxed": self._maxed,
         }
 
     def _voice_status(self) -> dict:
@@ -752,17 +853,18 @@ class Api:
                 else:
                     done("onError", "Модель прислала пустой ответ. Попробуй ещё раз.", True)
                 return
-            self._conv.add(core.Turn("assistant", text))
+            turn = self._conv.add(core.Turn("assistant", text))
             keys: list[str] = []
             steps: list[str] = []
             html = core.render_reply(text, self._conv.last_images(), keys, actions=self._actions(), next_out=steps)
             self._next_step = steps[-1] if steps and not stopped else None
+            self._next_turn = turn if self._next_step else None
             note = ""
             if stopped:
                 note = "Ответ остановлен."
             elif truncated:
                 note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
-            done("onDone", html, note)
+            done("onDone", html, note, turn)
             if keys and self._cfg.get("screen_marks", True) and not stopped:
                 res = self.show_marks(keys[0])
                 if res.get("ok"):
@@ -1009,6 +1111,8 @@ class Api:
             wincapture.place_window(self._own_hwnd, load_window_state(), self._window_size())
         except Exception:
             log.exception("place window")
+        if self._frame_custom:
+            winframe.prepare(self._own_hwnd)
         self._apply_chrome()
         try:
             # pywebview сам перекрашивает заголовок, когда меняются настройки Windows;
@@ -1023,6 +1127,9 @@ class Api:
         if name not in THEMES:
             return False
         self._chrome_theme = name
+        if wincapture.IS_WINDOWS and name != self._icon_theme:
+            self._icon_theme = name
+            self._set_icon(name)
         return self._apply_chrome()
 
     def _apply_chrome(self) -> bool:
@@ -1035,6 +1142,111 @@ class Api:
         except Exception:
             log.exception("title bar")
             return False
+
+    # ------------------------------------------------------------ своя шапка окна
+    # Окно без системной рамки (window_frame: custom): шапка нарисована в интерфейсе,
+    # её кнопки и края окна вызывают эти методы.
+
+    def win_drag(self) -> dict:
+        """Потянули за шапку. Развёрнутое окно сначала возвращается к прежнему размеру."""
+        hwnd = self._own()
+        if not self._frame_custom or not hwnd or not winframe.IS_WINDOWS:
+            return {"ok": False, "max": self._maxed}
+        if not winframe.button_down():
+            return {"ok": False, "max": self._maxed}
+        if self._maxed and winframe.good_rect(self._normal_rect):
+            rect = winframe.drag_out_rect(self._normal_rect, winframe.window_rect(hwnd), winframe.cursor())
+            winframe.set_rect(hwnd, rect)
+            winframe.set_round(hwnd, True)
+            self._maxed = False
+        self._start_frame_drag(hwnd, None)
+        return {"ok": True, "max": self._maxed}
+
+    def win_resize(self, edge: str) -> dict:
+        hwnd = self._own()
+        if not self._frame_custom or self._maxed or not hwnd or winframe.hit_code(edge) in (None, winframe.HTCAPTION):
+            return {"ok": False}
+        self._start_frame_drag(hwnd, str(edge).lower())
+        return {"ok": True}
+
+    def _start_frame_drag(self, hwnd: int, edge: str | None) -> None:
+        """Двигать окно (edge=None) или менять размер: просим Windows, а если её цикл
+        перемещения почему-то не начался, окно поедет за мышью из запасного потока."""
+        start = (winframe.cursor(), winframe.window_rect(hwnd))
+        self._on_ui(lambda: winframe.begin(hwnd, edge))
+
+        def fallback():
+            try:
+                how = winframe.follow_if_needed(hwnd, edge, *start)
+                if how == "by hand":
+                    log.warning("window %s: Windows did not take over, moved by hand", "drag" if not edge else "resize " + edge)
+            except Exception:
+                log.exception("frame drag fallback")
+        threading.Thread(target=fallback, daemon=True).start()
+
+    def win_min(self) -> bool:
+        try:
+            self._window.minimize()
+        except Exception:
+            log.exception("minimize")
+        return True
+
+    def win_max(self) -> dict:
+        """Развернуть на весь экран (без панели задач) или вернуть как было."""
+        hwnd = self._own()
+        if not hwnd or not winframe.IS_WINDOWS or winframe.is_minimized(hwnd):
+            return {"max": self._maxed}
+        try:
+            if self._maxed:
+                if winframe.good_rect(self._normal_rect):
+                    winframe.set_rect(hwnd, self._normal_rect)
+                winframe.set_round(hwnd, True)
+                self._maxed = False
+            else:
+                self._normal_rect = winframe.window_rect(hwnd)
+                winframe.set_rect(hwnd, winframe.work_area(hwnd))
+                winframe.set_round(hwnd, False)
+                self._maxed = True
+        except Exception:
+            log.exception("maximize")
+        return {"max": self._maxed}
+
+    def win_close(self) -> bool:
+        try:
+            self._window.destroy()  # как крестик: сначала запомнится место окна
+        except Exception:
+            log.exception("close")
+        return True
+
+    def _on_ui(self, fn) -> None:
+        """Выполнить в потоке окна: только там Windows разрешает отпустить мышь у страницы.
+        Отсюда нельзя звать self._js: окно ждало бы само себя."""
+        def safe():
+            try:
+                fn()
+            except Exception:
+                log.exception("ui call")
+        form = getattr(self._window, "native", None)
+        if form is not None:
+            try:
+                from System import Action
+                form.BeginInvoke(Action(safe))
+                return
+            except Exception:
+                log.debug("BeginInvoke failed", exc_info=True)
+        safe()
+
+    def _set_icon(self, theme: str) -> None:
+        """Значок окна и кнопки на панели задач в цветах темы."""
+        path = icon_path(theme)
+        form = getattr(self._window, "native", None)
+        if form is None or not path:
+            return
+
+        def go():
+            from System.Drawing import Icon
+            form.Icon = Icon(str(path))
+        self._on_ui(go)
 
     def _check_on_screen(self) -> None:
         """Запасная проверка после показа: окно не должно остаться за краем экранов."""
@@ -1070,6 +1282,8 @@ class Api:
     def _on_closing(self) -> None:
         try:  # свёрнутое и развёрнутое окно не запоминаем, остаётся прошлое место
             rect = wincapture.window_normal_rect(self._own())
+            if self._maxed:  # развёрнуто своей кнопкой: запоминаем, где окно было до этого
+                rect = self._normal_rect if winframe.good_rect(self._normal_rect) else None
             if rect:
                 STATE_PATH.write_text(json.dumps({"v": 2, "rect": list(rect)}), "utf-8")
         except Exception:
@@ -1085,6 +1299,36 @@ class Api:
         if self._voice:
             self._voice.stop_speaking()
         shutil.rmtree(TMP_DIR, ignore_errors=True)
+
+
+def icon_path(theme: str) -> Path | None:
+    """Значок в цветах темы (icons/<тема>.ico), запасной: классический."""
+    for name in (theme, "classic"):
+        p = APP_DIR / "icons" / f"{name}.ico"
+        if p.exists():
+            return p
+    return None
+
+
+def set_app_id() -> None:
+    """Своя «карточка» на панели задач: значок репетитора, а не Python, и не в одной куче
+    с другими программами на Python."""
+    if not wincapture.IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FleshAndLore.Repetitor")
+    except Exception:
+        log.debug("app id", exc_info=True)
+
+
+def _turn_id(value) -> int | None:
+    """Номер реплики из окна. Мусор не превращаем в 0: «всё начиная с 0» стёрло бы весь разговор."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
 
 
 def load_window_state() -> tuple | None:
@@ -1113,17 +1357,24 @@ def main() -> None:
     shutil.rmtree(TMP_DIR, ignore_errors=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     api = Api()
+    set_app_id()
     x, y, w, h = initial_geometry(api._cfg)
+    theme = api._cfg.get("theme") if api._cfg.get("theme") in THEMES else "classic"
+    # своя шапка вместо белой системной; в config.json "window_frame": "system" вернёт обычную рамку
+    api._frame_custom = wincapture.IS_WINDOWS and api._cfg.get("window_frame") != "system"
+    api._icon_theme = theme
     window = webview.create_window(
         TITLE, url="ui/index.html", js_api=api, width=w, height=h, x=x, y=y,
         min_size=(380, 520), on_top=bool(api._cfg.get("always_on_top", True)),
-        background_color=WINDOW_BG.get(api._cfg.get("theme"), WINDOW_BG["classic"]), text_select=True)
+        frameless=api._frame_custom, easy_drag=False, shadow=True,
+        background_color=WINDOW_BG.get(theme, WINDOW_BG["classic"]), text_select=True)
     api._window = window
     window.events.before_show += api._before_show
     window.events.closing += api._on_closing
     window.events.closed += api._on_closed
     log.info("start, config: %s", CONFIG_PATH)
-    webview.start(api._on_start, debug=bool(api._cfg.get("debug", False)))
+    icon = icon_path(theme)
+    webview.start(api._on_start, debug=bool(api._cfg.get("debug", False)), icon=str(icon) if icon else None)
     logging.shutdown()
     os._exit(0)  # фоновые потоки голоса не должны держать процесс после закрытия окна
 

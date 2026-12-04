@@ -173,16 +173,68 @@ textarea::placeholder{color:#7d767b}
 #vStatus.bad{color:#f3c27f}
 .vonly{display:none}
 body.voice .vonly{display:block}
+
+/* своя шапка окна: окно без системной рамки, кнопки «свернуть, развернуть, закрыть» и края */
+.wctl{display:none;align-items:center;gap:2px;margin-left:4px;padding-left:6px;border-left:1px solid var(--line)}
+body.frameless .wctl{display:flex}
+.wb{display:grid;place-items:center;width:32px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);flex:none;transition:background .15s,color .15s}
+.wb svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.wb:hover{background:var(--panel3);color:var(--text)}
+.wb.close:hover{background:#c42b1c;color:#fff}
+body.inactive .brand,body.inactive .wctl{opacity:.55}
+.rz{position:fixed;z-index:60;display:none}
+body.frameless:not(.maxed) .rz{display:block}
+.rz[data-edge=n]{top:0;left:8px;right:8px;height:4px;cursor:ns-resize}
+.rz[data-edge=s]{bottom:0;left:8px;right:8px;height:5px;cursor:ns-resize}
+.rz[data-edge=w]{left:0;top:8px;bottom:8px;width:5px;cursor:ew-resize}
+.rz[data-edge=e]{right:0;top:8px;bottom:8px;width:5px;cursor:ew-resize}
+.rz[data-edge=nw]{left:0;top:0;width:8px;height:8px;cursor:nwse-resize}
+.rz[data-edge=ne]{right:0;top:0;width:8px;height:8px;cursor:nesw-resize}
+.rz[data-edge=sw]{left:0;bottom:0;width:10px;height:10px;cursor:nesw-resize}
+.rz[data-edge=se]{right:0;bottom:0;width:12px;height:12px;cursor:nwse-resize}
+body.frameless #log{margin-right:4px}
+html body.frameless .top{position:relative;z-index:35}  /* шапка окна доступна и поверх настроек и картинок */
+@media (max-width:440px){ body.frameless .brand span{display:none} }
+
+/* действия с сообщениями: изменить, удалить, ответить заново, озвучить, скопировать */
+.acts{display:flex;gap:2px;margin:4px 0 0;visibility:hidden;opacity:0;transition:opacity .15s,visibility .15s}
+.msg.user .acts{justify-content:flex-end}
+.msg:hover>.acts,.msg:focus-within>.acts,.msg.last>.acts{visibility:visible;opacity:1}
+.msg.last:not(:hover):not(:focus-within)>.acts{opacity:.62}
+.msg:has(>.acts){margin-bottom:10px}
+.act{display:grid;place-items:center;width:28px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);transition:background .15s,color .15s}
+.act svg{width:15px;height:15px}
+.act:hover{background:var(--panel2);color:var(--text)}
+.act.armed,.act.armed:hover{width:auto;padding:0 10px 0 8px;display:inline-flex;align-items:center;gap:5px;color:#fff;background:#c2405f}
+.act.armed::after{content:attr(data-confirm);font-size:12px;font-weight:600;white-space:nowrap}
+.act.done{color:var(--ok)}
+.act[data-act=speak]{display:none}
+body.voice .act[data-act=speak]{display:grid}
+.msg.editing>.acts,.msg.editing>.bubble,.msg.editing>.thumbs{display:none}
+.msg.user.editing{align-items:stretch}
+.editbox{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:14px;background:var(--panel2);border:1px solid var(--accent)}
+.editbox textarea{flex:none;width:100%;min-height:44px;max-height:260px}
+.eatts{display:flex;flex-wrap:wrap;gap:8px;padding-top:4px}
+.eatts:empty{display:none}
+.enote{font-size:12px;color:#f3c27f}
+.ebtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ehint{flex:1;font-size:12px;color:var(--muted);white-space:nowrap}
+.ebtns .btn{padding:6px 13px}
 </style>
 <link rel="stylesheet" href="themes.css">
 </head>
 <body>
 <div class="top">
-  <div class="brand"><b></b>Репетитор</div>
+  <div class="brand"><b></b><span>Репетитор</span></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
   <button class="ib" id="bNew" title="Новый разговор"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <button class="ib" id="bPin" title="Поверх всех окон"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8"/></svg></button>
   <button class="ib" id="bSet" title="Подключение и настройки"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button>
+  <div class="wctl" id="wctl">
+    <button class="wb" id="wMin" type="button" title="Свернуть"><svg viewBox="0 0 24 24"><path d="M6.5 12.5h11"/></svg></button>
+    <button class="wb" id="wMax" type="button" title="Развернуть"></button>
+    <button class="wb close" id="wClose" type="button" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
+  </div>
 </div>
 
 <main id="log">
@@ -212,6 +264,8 @@ body.voice .vonly{display:block}
 
 <div id="toast"></div>
 <div id="lb"></div>
+<div class="rz" data-edge="n"></div><div class="rz" data-edge="s"></div><div class="rz" data-edge="w"></div><div class="rz" data-edge="e"></div>
+<div class="rz" data-edge="nw"></div><div class="rz" data-edge="ne"></div><div class="rz" data-edge="sw"></div><div class="rz" data-edge="se"></div>
 
 <div id="set">
   <div class="card">
@@ -238,6 +292,9 @@ body.voice .vonly{display:block}
     <div class="f"><label for="sTheme">Оформление</label>
       <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option></select>
       <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
+    <div class="f"><label for="sFrame">Рамка окна</label>
+      <select id="sFrame"><option value="custom">Своя шапка в цветах темы</option><option value="system">Обычная рамка Windows</option></select>
+      <small>Поменяется, когда репетитор запустится заново.</small></div>
     <div id="chk"></div>
 
     <h3 class="sec">Голос</h3>
@@ -249,6 +306,9 @@ body.voice .vonly{display:block}
         <select id="vReply"><option value="short">коротко, главное</option><option value="full">весь ответ</option><option value="off">не озвучивать</option></select></div>
     </div>
     <div class="f chk"><label><input type="checkbox" id="vAuto"> Сразу отправлять вопрос, когда я договорю</label></div>
+    <div class="f"><label for="vSilence">Сколько молчать, чтобы вопрос закончился</label>
+      <select id="vSilence"><option value="1200">1,2 секунды</option><option value="2000">2 секунды</option><option value="3000">3 секунды</option><option value="4000">4 секунды</option></select>
+      <small>Если вопрос уходит, пока ты ещё говоришь или думаешь, поставь побольше. Закончить сразу можно кнопкой «Готово» или той же клавишей.</small></div>
     <div class="f"><label for="vEngine">Чем озвучивать</label>
       <select id="vEngine"><option value="silero">Silero: на компьютере, без интернета</option><option value="fish">Fish Audio: голос из библиотеки, онлайн</option></select></div>
     <div class="fishonly">
@@ -298,6 +358,7 @@ const ICON_VOICE = '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.
 const ICON_MUTED = '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
 const SPEAKER_NAMES = {aidar: 'Айдар, мужской', eugene: 'Евгений, мужской', baya: 'Бая, женский', kseniya: 'Ксения, женский', xenia: 'Ксения 2, женский'};
 const S = {atts: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
+           editing: null, afterStop: null, maxed: false,
            info: {hotkey_display: 'F9', hotkey_error: '', on_top: true, default_question: '',
                   voice_hotkey_display: 'F10', voice_hotkey_error: '', voice_enabled: true, voice_muted: false,
                   voice: {state: 'off'}}};
@@ -342,17 +403,203 @@ async function addFiles(files, label){
 }
 
 /* ---------- сообщения ---------- */
-function addUser(text, atts){
-  hideEmpty();
-  const m = document.createElement('div'); m.className = 'msg user';
+// Каждое сообщение в ленте знает номер своей реплики в программе (data-turn). По нему
+// программа правит, удаляет и повторяет: модель видит ровно то, что видно в ленте.
+const ACT_ICONS = {
+  edit: '<svg class="i" viewBox="0 0 24 24"><path d="M4.5 19.5h3.8L18.6 9.2a2.7 2.7 0 0 0-3.8-3.8L4.5 15.7z"/><path d="M13.4 6.8l3.8 3.8"/></svg>',
+  del: '<svg class="i" viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V5.3c0-.7.5-1.3 1.2-1.3h1.6c.7 0 1.2.6 1.2 1.3V7M6.6 7l.8 11.5c.1 1 .9 1.8 1.9 1.8h5.4c1 0 1.8-.8 1.9-1.8L17.4 7"/></svg>',
+  copy: '<svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>',
+  regen: '<svg class="i" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.6 4.6v4h-4"/></svg>',
+  speak: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.5 7.5 0 0 1 0 10.4"/></svg>',
+};
+const ACT_TITLES = {edit: 'Изменить вопрос и спросить заново', copy: 'Скопировать текст ответа',
+  regen: 'Ответить заново', speak: 'Озвучить ещё раз'};
+function actsEl(kinds, user){
+  const d = document.createElement('div'); d.className = 'acts';
+  kinds.forEach(k => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'act'; b.dataset.act = k;
+    b.title = k === 'del' ? (user ? 'Удалить вопрос и ответ на него' : 'Удалить ответ') : ACT_TITLES[k];
+    b.innerHTML = ACT_ICONS[k]; d.appendChild(b);
+  });
+  return d;
+}
+function fillUser(m, text, atts){
+  m._text = text; m._atts = atts.slice();
+  m.querySelectorAll(':scope > .thumbs, :scope > .bubble').forEach(x => x.remove());
+  const acts = m.querySelector(':scope > .acts');
   if (atts.length){
     const t = document.createElement('div'); t.className = 'thumbs';
     atts.forEach(a => { const im = document.createElement('img'); im.src = a.url; im.title = a.label; im.onclick = () => openImg(a.url); t.appendChild(im); });
-    m.appendChild(t);
+    m.insertBefore(t, acts);
   }
-  if (text){ const b = document.createElement('div'); b.className = 'bubble'; b.textContent = text; m.appendChild(b); }
-  log.appendChild(m); toBottom(true);
+  if (text){ const b = document.createElement('div'); b.className = 'bubble'; b.textContent = text; m.insertBefore(b, acts); }
 }
+function addUser(text, atts){
+  hideEmpty();
+  const m = document.createElement('div'); m.className = 'msg user';
+  m.appendChild(actsEl(['edit', 'del'], true));
+  fillUser(m, text, atts || []);
+  log.appendChild(m); markLast(); toBottom(true);
+  return m;
+}
+function markLast(){  // у последнего вопроса и ответа кнопки видны всегда, у остальных при наведении
+  log.querySelectorAll('.msg.last').forEach(x => x.classList.remove('last'));
+  const us = log.querySelectorAll('.msg.user'), as = log.querySelectorAll('.msg.ai[data-turn]');
+  if (us.length) us[us.length - 1].classList.add('last');
+  if (as.length) as[as.length - 1].classList.add('last');
+}
+const laterMsgs = m => { const out = []; for (let x = m.nextElementSibling; x; x = x.nextElementSibling) if (x.classList.contains('msg')) out.push(x); return out; };
+const prevUser = m => { for (let x = m.previousElementSibling; x; x = x.previousElementSibling) if (x.classList.contains('user')) return x; return null; };
+// с какой реплики забыть разговор: с этого сообщения или первого после него, у которого есть номер
+const truncPoint = m => { for (let x = m; x; x = x.nextElementSibling) if (x.dataset && x.dataset.turn) return Number(x.dataset.turn); return null; };
+function confirmTap(b, label){  // опасное действие: первое нажатие спрашивает прямо на кнопке, второе делает
+  if (b.classList.contains('armed')){ b.classList.remove('armed'); clearTimeout(b._t); return true; }
+  document.querySelectorAll('.act.armed').forEach(x => x.classList.remove('armed'));
+  b.dataset.confirm = label; b.classList.add('armed');
+  clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('armed'), 4000);
+  return false;
+}
+function afterRemove(){
+  if (S.editing && !document.contains(S.editing)) S.editing = null;
+  if (!log.querySelector('.msg')){ log.innerHTML = ''; log.appendChild(emptyTpl.cloneNode(true)); applyHint(); }
+  markLast();
+}
+
+/* правка своего вопроса: голос мог отправить раньше времени или услышать не то */
+function startEdit(m){
+  if (S.editing === m) return;
+  if (S.editing) cancelEdit(S.editing);
+  if (S.busy){  // ответ ещё идёт: останавливаем его и сразу открываем правку
+    S.afterStop = () => startEdit(m);
+    if (api()) api().stop();
+    return;
+  }
+  S.editing = m; m.classList.add('editing');
+  const box = document.createElement('div'); box.className = 'editbox';
+  box._atts = (m._atts || []).slice();
+  const below = laterMsgs(m).some(x => x.classList.contains('user'));
+  box.innerHTML = '<div class="eatts"></div><textarea rows="1" spellcheck="true" aria-label="Вопрос"></textarea>' +
+    (below ? '<div class="enote">Разговор продолжится отсюда: сообщения ниже удалятся.</div>' : '') +
+    '<div class="ebtns"><span class="ehint">Enter: отправить · Esc: отмена</span>' +
+    '<button type="button" class="btn ecancel">Отмена</button><button type="button" class="btn primary esend">Отправить</button></div>';
+  const ta = box.querySelector('textarea');
+  ta.value = m._text || '';
+  renderEditAtts(box);
+  m.insertBefore(box, m.querySelector(':scope > .acts'));
+  const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 260) + 'px'; };
+  ta.addEventListener('input', fit);
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); submitEdit(m); }
+    else if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); cancelEdit(m); input.focus(); }
+  });
+  box.querySelector('.ecancel').onclick = () => { cancelEdit(m); input.focus(); };
+  box.querySelector('.esend').onclick = () => submitEdit(m);
+  fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  m.scrollIntoView({block: 'nearest'});
+}
+function renderEditAtts(box){
+  const wrap = box.querySelector('.eatts'); wrap.innerHTML = '';
+  box._atts.forEach((a, i) => {
+    const d = document.createElement('div'); d.className = 'att';
+    d.innerHTML = `<img src="${esc(a.url)}" title="${esc(a.label)}"><button type="button" title="Убрать картинку">✕</button>`;
+    d.querySelector('img').onclick = () => openImg(a.url);
+    d.querySelector('button').onclick = () => { box._atts.splice(i, 1); renderEditAtts(box); };
+    wrap.appendChild(d);
+  });
+}
+function cancelEdit(m){
+  const box = m.querySelector(':scope > .editbox'); if (box) box.remove();
+  m.classList.remove('editing'); if (S.editing === m) S.editing = null;
+}
+async function submitEdit(m){
+  const box = m.querySelector(':scope > .editbox'); if (!box) return;
+  let text = box.querySelector('textarea').value.trim(); const atts = box._atts.slice();
+  if (!text && !atts.length){ toast('Напиши вопрос или оставь картинку'); return; }
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
+  if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
+  const from = truncPoint(m);
+  laterMsgs(m).forEach(x => x.remove());
+  cancelEdit(m); fillUser(m, text, atts); delete m.dataset.turn;
+  document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
+  const last = S.last = {text, ids: atts.map(a => a.id), el: m};
+  markLast(); startAi(null);
+  try {
+    const r = await api().edit(from, text, last.ids);
+    if (r && r.error) app.onError(r.error, false);
+    else if (r && r.turn) m.dataset.turn = r.turn;
+  } catch (e) { app.onError('Ошибка связи с программой: ' + e, true); }
+}
+
+async function deleteMsg(m, b){
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  const user = m.classList.contains('user');
+  if (!confirmTap(b, user ? 'Удалить вопрос и ответ?' : 'Удалить ответ?')) return;
+  const els = [m];
+  if (user) for (const x of laterMsgs(m)){ if (x.classList.contains('user')) break; els.push(x); }
+  const ids = els.map(x => Number(x.dataset.turn)).filter(Boolean);
+  if (ids.length){
+    if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
+    const r = await api().forget(ids);
+    if (r && r.error){ toast(r.error, 4000); return; }
+  }
+  els.forEach(x => x.remove());
+  afterRemove();
+}
+async function regenMsg(m, b){
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  const id = Number(m.dataset.turn); if (!id || !api()) return;
+  const below = laterMsgs(m);
+  if (below.length && !confirmTap(b, 'Ответить заново? Всё ниже удалится')) return;
+  const um = prevUser(m);  // если ответ не получится, «Повторить» спросит этот же вопрос
+  S.last = um ? {text: um._text || '', ids: (um._atts || []).map(a => a.id), el: um} : null;
+  below.forEach(x => x.remove());
+  if (S.editing && !document.contains(S.editing)) S.editing = null;
+  delete m.dataset.turn;
+  const acts = m.querySelector(':scope > .acts'); if (acts) acts.remove();
+  startAi(m.querySelector('.body')); markLast();
+  try {
+    const r = await api().regenerate(id);
+    if (r && r.error) app.onError(r.error, false);
+  } catch (e) { app.onError('Ошибка связи с программой: ' + e, !!S.last); }
+}
+async function speakMsg(m){
+  const id = Number(m.dataset.turn); if (!id || !api()) return;
+  const r = await api().speak_turn(id);
+  if (r && r.error) toast(r.error, 4500);
+}
+function plainText(m){  // текст ответа без картинок, кнопок и служебных карточек
+  const md = m.querySelector('.md'); if (!md) return '';
+  const c = md.cloneNode(true);
+  c.querySelectorAll('figure, button, .aiscript, .nexthint, .draw-error, style, script').forEach(x => x.remove());
+  c.style.cssText = 'position:fixed;left:-10000px;top:0;width:600px';
+  document.body.appendChild(c); const t = c.innerText; c.remove();
+  return t.replace(/\n{3,}/g, '\n\n').trim();
+}
+async function copyMsg(m, b){
+  const t = plainText(m);
+  if (!t){ toast('Здесь нечего копировать'); return; }
+  let ok = false;
+  try { await navigator.clipboard.writeText(t); ok = true; } catch (e) {}
+  if (!ok){
+    const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+  }
+  toast(ok ? 'Текст ответа скопирован' : 'Не получилось скопировать', 2000);
+  if (ok){ b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200); }
+}
+log.addEventListener('click', e => {
+  const b = e.target.closest('.act'); if (!b) return;
+  const m = b.closest('.msg'); if (!m) return;
+  const k = b.dataset.act;
+  if (k === 'edit') startEdit(m);
+  else if (k === 'del') deleteMsg(m, b);
+  else if (k === 'regen') regenMsg(m, b);
+  else if (k === 'speak') speakMsg(m);
+  else if (k === 'copy') copyMsg(m, b);
+});
 function startAi(body){
   if (!body){
     const m = document.createElement('div'); m.className = 'msg ai';
@@ -363,9 +610,10 @@ function startAi(body){
   S.cur = body; S.raw = ''; S.busy = true; updateSend(); toBottom(true);
 }
 function finish(){
-  S.cur = null; S.busy = false; updateSend();
+  S.cur = null; S.busy = false; updateSend(); markLast();
+  if (S.afterStop){ const f = S.afterStop; S.afterStop = null; S.pending = null; setTimeout(f, 30); return; }
   if (S.pending !== null){ const t = S.pending; S.pending = null; setTimeout(() => send(t), 30); }
-  else input.focus();
+  else if (!S.editing) input.focus();
 }
 function preview(raw){
   return raw
@@ -450,18 +698,21 @@ async function send(spoken){
   if (!text && !atts.length) return;
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
   if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
-  addUser(text, atts);
+  if (S.editing) cancelEdit(S.editing);
+  const m = addUser(text, atts);
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
   if (!byVoice){ input.value = ''; autosize(); }
   S.atts = []; renderAtts();
-  S.last = {text, ids: atts.map(a => a.id)};
+  S.last = {text, ids: atts.map(a => a.id), el: m};
   await ask(null);
 }
 async function ask(body){
   startAi(body);
+  const last = S.last;
   try {
-    const r = await api().send(S.last.text, S.last.ids);
+    const r = await api().send(last.text, last.ids);
     if (r && r.error) app.onError(r.error, false);
+    else if (r && r.turn && last.el) last.el.dataset.turn = r.turn;
   } catch (e) { app.onError('Ошибка связи с программой: ' + e, true); }
 }
 
@@ -476,10 +727,15 @@ const app = {
     el.textContent = shown;
     toBottom();
   },
-  onDone(html, note){
+  onDone(html, note, turn){
     if (!S.cur) return;
     S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '');
     wire(S.cur);
+    const m = S.cur.closest('.msg');
+    if (m && turn){
+      m.dataset.turn = turn;
+      if (!m.querySelector(':scope > .acts')) m.appendChild(actsEl(['copy', 'regen', 'speak', 'del'], false));
+    }
     const cur = S.cur;  // ждём только шаг из последнего ответа
     document.querySelectorAll('.ainext').forEach(c => { if (!cur.contains(c)) c.classList.add('old'); });
     finish(); toBottom();
@@ -528,7 +784,9 @@ const app = {
     $('#mchip').classList.toggle('show', !!key);
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
-  setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top); applyHint(); renderVoice(); },
+  setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top);
+    document.body.classList.toggle('frameless', !!S.info.frameless); setMaxed(S.info.maxed); applyHint(); renderVoice(); },
+  winState(max){ setMaxed(max); },
   setVoice(st){ S.info.voice = st || {state: 'off'}; applyHint(); renderVoice(); if ($('#set').classList.contains('open')) renderVoiceStatus(); },
   voiceState(state){ S.vstate = state || 'idle'; renderVoice(); },
   speaking(v){ S.speaking = !!v; renderVoice(); },
@@ -647,9 +905,11 @@ async function openSettings(){
   $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
   $('#sProgram').value = PROGRAMS.indexOf(s.program) >= 0 ? s.program : 'illustrator';
   $('#sUpd').checked = s.update_check !== false;
+  $('#sFrame').value = s.window_frame === 'system' ? 'system' : 'custom';
   $('#updStatus').textContent = S.info.version ? 'Сейчас версия ' + S.info.version + '.' : '';
   $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
   $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
+  setSilence(s.mic_silence_ms);
   fillVoiceFiles(s.files, s.rvc_model || '', s.rvc_index || '');
   $('#vPitch').value = s.rvc_pitch ?? 0; $('#vRate').value = s.rvc_index_rate ?? 0.66; showRate();
   const speakers = (s.voice && s.voice.speakers) || Object.keys(SPEAKER_NAMES);
@@ -671,18 +931,27 @@ function applyTheme(t){
   const name = THEMES.indexOf(t) < 0 ? 'classic' : t, a = api();
   if (name !== applyTheme.last && a && a.theme_chrome){ applyTheme.last = name; a.theme_chrome(name).catch(() => {}); }
 }
+function setSilence(ms){  // своё значение из config.json тоже показываем, а не теряем
+  const sel = $('#vSilence'), v = String(parseInt(ms, 10) || 2000);
+  if (![...sel.options].some(o => o.value === v)){
+    const o = document.createElement('option'); o.value = v; o.textContent = (v / 1000).toLocaleString('ru-RU') + ' с';
+    sel.appendChild(o);
+  }
+  sel.value = v;
+}
 const closeSettings = () => { $('#set').classList.remove('open'); applyTheme(S.info.theme); };
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
 const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
   voice_reply: $('#vReply').value, voice_auto_send: $('#vAuto').checked, rvc_model: $('#vModel').value,
   rvc_index: $('#vIndex').value, rvc_pitch: parseInt($('#vPitch').value || '0', 10) || 0,
   rvc_index_rate: Number($('#vRate').value), tts_speaker: $('#vSpk').value, stt_model: $('#vStt').value,
-  tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim()});
+  tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim(),
+  mic_silence_ms: parseInt($('#vSilence').value, 10) || 2000});
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
                           model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
-                          capture: $('#sCapture').value}, voiceForm());
+                          capture: $('#sCapture').value, window_frame: $('#sFrame').value}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -703,10 +972,10 @@ $('#sSave').onclick = async () => {
   if (!api()) return;
   const r = await api().save_settings(d);
   if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
-  app.setInfo(r); closeSettings(); toast('Сохранено');
+  app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
 };
 $('#sClose').onclick = closeSettings;
-$('#bSet').onclick = openSettings;
+$('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSettings(); else openSettings(); };
 $('#vRate').oninput = showRate;
 $('#vEngine').onchange = syncEngine;
 $('#sTheme').onchange = () => applyTheme($('#sTheme').value);
@@ -737,6 +1006,7 @@ input.addEventListener('input', () => { autosize(); updateSend(); });
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();
+  S.editing = null; S.afterStop = null; S.last = null;
   log.innerHTML = ''; log.appendChild(emptyTpl.cloneNode(true)); applyHint(); toast('Начали новый разговор');
 };
 $('#bPin').onclick = async () => {
@@ -773,9 +1043,17 @@ document.addEventListener('keydown', e => {
     if (!open && S.speaking && api()) api().stop_speaking();
   }
 });
-document.addEventListener('paste', e => {
+document.addEventListener('paste', async e => {
   const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile());
-  if (files.length){ e.preventDefault(); addFiles(files, 'вставленная картинка'); }
+  if (!files.length) return;
+  e.preventDefault();
+  const box = e.target.closest && e.target.closest('.editbox');
+  if (!box){ addFiles(files, 'вставленная картинка'); return; }
+  for (const f of files){  // правят вопрос: картинка добавляется к нему, а не в поле внизу
+    if (!api()) return;
+    const a = await api().add_image(await readFile(f), 'вставленная картинка');
+    if (a && a.error) toast(a.error, 4000); else if (a){ box._atts.push(a); renderEditAtts(box); }
+  }
 });
 let dragDepth = 0;
 document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dropping'); });
@@ -785,6 +1063,42 @@ document.addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping');
   addFiles([...(e.dataTransfer?.files || [])], 'картинка из файла');
 });
+
+// ---------------------------------------------------------------- своя шапка окна
+// Окно без системной рамки: тянуть за шапку, двойной щелчок разворачивает, края меняют размер.
+// Само перемещение делает Windows (как с обычным заголовком), сюда только сигнал «начали».
+const WIN_MAX = '<svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
+const WIN_RESTORE = '<svg viewBox="0 0 24 24"><rect x="5.5" y="9" width="9.5" height="9.5" rx="2"/><path d="M9 9V7.4c0-.9.7-1.6 1.6-1.6h6.1c.9 0 1.6.7 1.6 1.6v6.1c0 .9-.7 1.6-1.6 1.6H15"/></svg>';
+function setMaxed(v){
+  S.maxed = !!v; document.body.classList.toggle('maxed', S.maxed);
+  const b = $('#wMax'); b.innerHTML = S.maxed ? WIN_RESTORE : WIN_MAX; b.title = S.maxed ? 'Вернуть прежний размер' : 'Развернуть';
+}
+async function winMax(){ if (!api()) return; try { const r = await api().win_max(); if (r) setMaxed(r.max); } catch (e) {} }
+$('#wMin').onclick = () => { if (api()) api().win_min(); };
+$('#wMax').onclick = winMax;
+$('#wClose').onclick = () => { if (api()) api().win_close(); };
+$('.top').addEventListener('mousedown', e => {
+  if (!document.body.classList.contains('frameless') || e.button !== 0 || e.target.closest('button, input, select, textarea, a')) return;
+  e.preventDefault();
+  const x0 = e.screenX, y0 = e.screenY;
+  const stop = () => { window.removeEventListener('mousemove', move, true); window.removeEventListener('mouseup', stop, true); };
+  const move = ev => {  // окно поедет, только когда мышь сдвинулась: простой щелчок и двойной остаются щелчками
+    if (!(ev.buttons & 1)) return stop();
+    if (Math.abs(ev.screenX - x0) + Math.abs(ev.screenY - y0) < 4) return;
+    stop();
+    if (api()) api().win_drag().then(r => { if (r && 'max' in r) setMaxed(r.max); }).catch(() => {});
+  };
+  window.addEventListener('mousemove', move, true); window.addEventListener('mouseup', stop, true);
+});
+$('.top').addEventListener('dblclick', e => { if (document.body.classList.contains('frameless') && !e.target.closest('button')) winMax(); });
+document.querySelectorAll('.rz').forEach(h => h.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  if (api()) api().win_resize(h.dataset.edge);
+}));
+window.addEventListener('blur', () => document.body.classList.add('inactive'));
+window.addEventListener('focus', () => document.body.classList.remove('inactive'));
+setMaxed(false);
 
 // ---------------------------------------------------------------- обновления
 const U = {info: null, confirm: false};
