@@ -67,6 +67,8 @@ figure{margin:12px 0}
 .onscreen:hover{border-color:var(--accent)}
 .mchip{display:none;align-items:center;gap:8px;margin:0 0 6px;padding:6px 8px 6px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--accent);font-size:12.5px}
 .mchip.show{display:flex}
+.mchip [hidden]{display:none!important}
+.mchip.upd span{line-height:1.35}
 .aiscript{margin:12px 0;padding:11px 12px;border-radius:11px;border:1px solid var(--accent);background:var(--panel2)}
 .aititle{font-size:13px;font-weight:600;margin-bottom:8px}
 .aibtns{display:flex;gap:8px;flex-wrap:wrap}
@@ -192,6 +194,7 @@ body.voice .vonly{display:block}
   <div class="vbar" id="vbar"><span class="eq"><i></i><i></i><i></i></span><span class="txt" id="vtxt"></span><button id="vbtn"></button></div>
   <div id="atts"></div>
   <div class="mchip" id="mchip"><span>Пометки сейчас на экране, поверх окна</span><button id="mHide" type="button">Убрать</button></div>
+  <div class="mchip upd" id="uchip"><span id="uText"></span><button id="uNotes" type="button">Что нового</button><button id="uGo" type="button">Обновить</button><button id="uLater" type="button" title="Скрыть до следующего запуска">✕</button></div>
   <div class="row">
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     <button class="ib mic" id="bMic" title="Спросить голосом"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
@@ -262,6 +265,11 @@ body.voice .vonly{display:block}
     <div class="f"><label for="vStt">Распознавание речи</label>
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
     <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="vTest">Проверить голос</button></div>
+
+    <h3 class="sec">Обновления</h3>
+    <div class="f chk"><label><input type="checkbox" id="sUpd"> Проверять обновления при запуске</label></div>
+    <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sUpdCheck">Проверить сейчас</button></div>
+    <p class="sub" id="updStatus"></p>
 
     <div class="btns">
       <button class="btn" id="sCheck">Проверить связь</button>
@@ -477,6 +485,9 @@ const app = {
     res.textContent = (ok ? '✓ ' : '■ ') + summary;
     card.scrollIntoView({block: 'nearest'});
   },
+  updateAvailable(info){ showUpdate(info); },
+  updateProgress(p){ updateProgress(p); },
+  updateError(msg){ updateFailed(msg); },
   marksShown(key, seconds){
     clearTimeout(S.marksTimer);
     $('#mchip').classList.toggle('show', !!key);
@@ -599,6 +610,8 @@ async function openSettings(){
   $('#sMarks').checked = s.screen_marks !== false;
   $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
   $('#sProgram').value = PROGRAMS.indexOf(s.program) >= 0 ? s.program : 'illustrator';
+  $('#sUpd').checked = s.update_check !== false;
+  $('#updStatus').textContent = S.info.version ? 'Сейчас версия ' + S.info.version + '.' : '';
   $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
   $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
   fillVoiceFiles(s.files, s.rvc_model || '', s.rvc_index || '');
@@ -632,7 +645,7 @@ const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vH
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
                           model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
-                          program: $('#sProgram').value}, voiceForm());
+                          program: $('#sProgram').value, update_check: $('#sUpd').checked}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -736,10 +749,80 @@ document.addEventListener('drop', e => {
   addFiles([...(e.dataTransfer?.files || [])], 'картинка из файла');
 });
 
+// ---------------------------------------------------------------- обновления
+const U = {info: null, confirm: false};
+function chipButtons(notes, go, later){ $('#uNotes').hidden = !notes; $('#uGo').hidden = !go; $('#uLater').hidden = !later; }
+function showUpdate(info){
+  if (!info || !info.version) return;
+  U.info = info; U.confirm = false;
+  $('#uText').textContent = 'Вышла новая версия\u00a0' + info.version;
+  $('#uGo').textContent = 'Обновить'; $('#uGo').disabled = false;
+  chipButtons(!!(info.notes && info.notes.length), true, true);
+  $('#uchip').classList.add('show');
+}
+function noteMessage(title, items){
+  hideEmpty();
+  const m = document.createElement('div'); m.className = 'msg ai';
+  m.innerHTML = '<div class="who"><b></b>Репетитор</div><div class="body"><div class="md"></div></div>';
+  const md = m.querySelector('.md'), h = document.createElement('p'), b = document.createElement('strong');
+  b.textContent = title; h.appendChild(b); md.appendChild(h);
+  if (items && items.length){
+    const ul = document.createElement('ul');
+    items.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+    md.appendChild(ul);
+  }
+  log.appendChild(m); toBottom(true);
+}
+function updateProgress(p){
+  chipButtons(false, false, false); $('#uchip').classList.add('show');
+  let t = 'Скачиваю обновление…';
+  if (p.stage === 'download' && p.total > 0) t = 'Скачиваю обновление… ' + Math.min(100, Math.round(100 * p.done / p.total)) + '%';
+  else if (p.stage === 'download' && p.done > 0) t = 'Скачиваю обновление… ' + (p.done / 1048576).toFixed(1) + ' МБ';
+  else if (p.stage === 'unpack') t = 'Проверяю архив…';
+  else if (p.stage === 'install') t = 'Устанавливаю. Репетитор сейчас закроется и откроется заново.';
+  $('#uText').textContent = t;
+}
+function updateFailed(msg){
+  $('#uText').textContent = msg || 'Обновление не получилось.';
+  $('#uGo').textContent = 'Ещё раз'; $('#uGo').disabled = false; U.confirm = true;
+  chipButtons(false, !!U.info, true); $('#uchip').classList.add('show');
+}
+function updated(r){
+  if (!r || !r.ok) return;
+  toast('Репетитор обновлён до версии ' + r.to + '.', 5000);
+  if (r.note) noteMessage(r.note, []);
+}
+$('#uNotes').onclick = () => { if (U.info) noteMessage('Что нового в версии ' + U.info.version, U.info.notes); };
+$('#uLater').onclick = () => $('#uchip').classList.remove('show');
+$('#uGo').onclick = async () => {
+  if (!U.info || !api()) return;
+  if (!U.confirm){  // сначала предупреждаем: окно закроется, разговор начнётся заново
+    U.confirm = true;
+    $('#uText').textContent = 'Репетитор закроется и откроется заново, этот разговор не сохранится. Обновить?';
+    $('#uGo').textContent = 'Да, обновить'; chipButtons(false, true, true);
+    return;
+  }
+  $('#uGo').disabled = true;
+  const r = await api().update_install();
+  if (r && r.error) updateFailed(r.error); else updateProgress({stage: 'download', done: 0, total: 0});
+};
+$('#sUpdCheck').onclick = async () => {
+  if (!api()) return;
+  const st = $('#updStatus'), btn = $('#sUpdCheck');
+  btn.disabled = true; st.textContent = 'Проверяю…';
+  try {
+    const r = await api().update_check();
+    if (r.error) st.textContent = r.error;
+    else if (r.available){ st.textContent = 'Есть новая версия ' + r.version + ', сейчас у тебя ' + r.current + '. Кнопка «Обновить» внизу окна.'; showUpdate(r); }
+    else st.textContent = 'Обновлений нет, у тебя последняя версия ' + r.current + '.';
+  } finally { btn.disabled = false; }
+};
+
 window.addEventListener('pywebviewready', async () => {
   try {
     const info = await api().ready();
     app.setInfo(info);
+    if (info.updated) updated(info.updated);
     if (info.needs_setup) openSettings();
   } catch (e) { toast('Не получилось связаться с программой: ' + e, 5000); }
   input.focus();

@@ -56,7 +56,7 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 (WORK / "config.json").write_text(json.dumps({
     "api_format": "openai", "base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1",
-    "api_key": "k", "model": "m"}), "utf-8")
+    "api_key": "k", "model": "m", "update_check": False}), "utf-8")
 
 import tutor  # noqa: E402
 
@@ -175,6 +175,46 @@ system = LAST["body"]["messages"][0]
 done = [c for c in win.calls if "onDone" in c]
 check("illustrator instruction back", "Illustrator" in system["content"] and "Зарплата и управление" not in system["content"])
 check("illustrator: script button back", done and "aiscript" in done[-1])
+
+# ------------------------------------------------------------------ обновления
+upd = tutor.updates
+orig = (upd.check, upd.download, upd.unpack, upd.launch_installer, upd.IS_WINDOWS)
+upd.check = lambda cfg: {"available": True, "version": "9.9.9", "current": "1.0.0", "notes": ["новое"]}
+r = api.update_check()
+check("update check via api", r["available"] and r["version"] == "9.9.9")
+check("install refused off Windows", "Windows" in api.update_install().get("error", ""))
+upd.IS_WINDOWS = True
+steps = []
+upd.download = lambda urls, dest, on_progress=None, **k: steps.append(("download", urls[0])) or dest
+upd.unpack = lambda z, staging, expect_version=None: steps.append(("unpack", expect_version)) or staging
+upd.launch_installer = lambda root, app_dir: steps.append(("launch", str(app_dir)))
+closed = []
+api._close_for_update = lambda: closed.append(True)
+win.calls.clear()
+check("install starts", api.update_install() == {"ok": True})
+t0 = time.time()
+while not closed and time.time() - t0 < 5:
+    time.sleep(0.05)
+check("downloads the tagged version, then closes for the installer",
+      [s[0] for s in steps] == ["download", "unpack", "launch"] and steps[0][1].endswith("/refs/tags/v9.9.9")
+      and steps[1][1] == "9.9.9" and closed == [True], str(steps))
+check("progress shown", any("updateProgress" in c and "install" in c for c in win.calls))
+upd.download = lambda *a, **k: (_ for _ in ()).throw(upd.UpdateError("Не получилось скачать обновление."))
+win.calls.clear()
+api._update_busy = False
+api.update_install()
+t0 = time.time()
+while not any("updateError" in c for c in win.calls) and time.time() - t0 < 5:
+    time.sleep(0.05)
+check("download error shown in the window", any("updateError" in c and "скачать" in c for c in win.calls))
+api._busy = True
+check("no update while answering", "закончит" in api.update_install()["error"])
+api._busy = False
+upd.check, upd.download, upd.unpack, upd.launch_installer, upd.IS_WINDOWS = orig
+api._update_result = {"ok": True, "from": "1.0.0", "to": "1.0.1", "note": ""}
+first, second = api.ready(), api.ready()
+check("window told about finished update once", first.get("updated", {}).get("to") == "1.0.1" and "updated" not in second)
+check("version in info", first.get("version") and first.get("update_check") is False)
 
 api._on_closed()
 check("tmp cleaned on close", not tutor.TMP_DIR.exists())

@@ -10,6 +10,7 @@
 - `test_illustrator.py`: скрипты для Illustrator: помощник REP на подделке Illustrator в node, запуск через PowerShell на подделке
 - `test_mouse.py`: показ мышкой: проверка действий, движение на подделке мыши, цикл со снимками
 - `test_window.py`: где появляется окно, если мониторов несколько и у них разный масштаб
+- `test_updates.py`: обновления: проверка версии на поддельном GitHub, скачивание, распаковка и установщик на временных папках (без интернета и без pip)
 - `preview.py`, `ui_behavior.py`, `ui_voice.py`, `preview_voice.py`, `ui_marks.py`, `ui_script.py`: интерфейс в браузере через Playwright, скриншоты складываются в `tests/out`. `ui_behavior.py` запускается после `preview.py`.
 
 Что нужно: Python 3.10+, пакеты из `requirements.txt`, а ещё `numpy`, `soundfile` и `num2words`. Для проверок интерфейса нужен `playwright` (`python -m playwright install chromium`). Настоящие модели, микрофон и интернет не нужны: всё внешнее подменено.

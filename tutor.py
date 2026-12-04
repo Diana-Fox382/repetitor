@@ -28,7 +28,8 @@ VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
 STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
-SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program")
+SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
+                "update_check")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -71,6 +72,7 @@ try:
     import mouse
     import overlay
     import speech_text
+    import updates
     import voice
     import webview
     IMPORT_ERROR = None
@@ -124,12 +126,20 @@ class Api:
         self._listening = False
         self._listen_stop = threading.Event()
         self._listen_lock = threading.Lock()
+        self._ui_ready = threading.Event()
+        self._update_seen = None    # найденная новая версия, её и ставим по кнопке
+        self._update_busy = False
+        self._update_result = updates.take_result()  # что написал установщик после обновления
 
     # ------------------------------------------------------------ для интерфейса
 
     def ready(self) -> dict:
         self._started.wait(3)
-        return self._info()
+        self._ui_ready.set()
+        info = self._info()
+        if self._update_result:  # «Репетитор обновлён до версии …» показываем один раз
+            info["updated"], self._update_result = self._update_result, None
+        return info
 
     def send(self, text: str, ids: list) -> dict:
         if self._busy:
@@ -485,7 +495,7 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks"):
+            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check"):
                 new[k] = bool(v)
             elif k == "rvc_pitch":
                 new[k] = _clamp(v, -24, 24, 0, int)
@@ -539,6 +549,8 @@ class Api:
             "needs_setup": core.needs_setup(self._cfg),
             "default_question": self._default_question(),
             "program": core.program_of(self._cfg),
+            "version": updates.local_info(APP_DIR)["version"],
+            "update_check": bool(self._cfg.get("update_check", True)),
             "app_dir": str(APP_DIR),
             "theme": self._cfg.get("theme", "classic") if self._cfg.get("theme") in THEMES else "classic",
             "voice_enabled": bool(self._cfg.get("voice_enabled", True)),
@@ -577,6 +589,85 @@ class Api:
             return "off"
         mode = self._cfg.get("voice_reply", "short")
         return mode if mode in ("short", "full") else "off"
+
+    # ------------------------------------------------------------ обновления
+    def update_check(self) -> dict:
+        """Кнопка «Проверить сейчас» в настройках."""
+        try:
+            info = updates.check(self._cfg)
+        except updates.UpdateError as e:
+            return {"error": str(e)}
+        except Exception:
+            log.exception("update check")
+            return {"error": "Не получилось проверить обновления. Подробности в tutor.log."}
+        self._update_seen = info if info.get("available") else None
+        return info
+
+    def update_install(self) -> dict:
+        """Скачать новую версию и запустить установщик. Репетитор закроется и откроется заново."""
+        if self._update_busy:
+            return {"error": "Обновление уже идёт."}
+        if self._busy or self._mouse_running:
+            return {"error": "Подожди, пока репетитор закончит, и нажми ещё раз."}
+        info = self._update_seen
+        if not info:
+            return {"error": "Сначала проверь обновления в настройках."}
+        if not updates.IS_WINDOWS:
+            return {"error": "Обновление само ставится только в Windows."}
+        self._update_busy = True
+        threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
+        return {"ok": True}
+
+    def _update_worker(self, info: dict) -> None:
+        last = [0.0]
+
+        def progress(done: int, total: int) -> None:
+            now = time.monotonic()
+            if now - last[0] >= 0.2 or done == total:
+                last[0] = now
+                self._js("updateProgress", {"stage": "download", "done": done, "total": total})
+
+        try:
+            self._js("updateProgress", {"stage": "download", "done": 0, "total": 0})
+            urls = updates.archive_urls(updates.repo_of(self._cfg), info["version"])
+            zip_path = updates.download(urls, updates.STAGING / "update.zip", on_progress=progress)
+            self._js("updateProgress", {"stage": "unpack"})
+            root = updates.unpack(zip_path, updates.STAGING / "unpacked", expect_version=info["version"])
+            self._js("updateProgress", {"stage": "install"})
+            updates.launch_installer(root, APP_DIR)
+            log.info("update to %s: installer started", info["version"])
+            time.sleep(0.8)
+            self._close_for_update()
+        except updates.UpdateError as e:
+            self._js("updateError", str(e))
+        except Exception:
+            log.exception("update")
+            self._js("updateError", "Обновление не получилось. Подробности в tutor.log.")
+        finally:
+            self._update_busy = False
+
+    def _close_for_update(self) -> None:
+        """Закрываем окно, чтобы установщик мог заменить файлы."""
+        try:
+            self._window.destroy()
+        except Exception:
+            log.exception("close for update")
+            os._exit(0)
+
+    def _update_loop(self) -> None:
+        """Тихая проверка: через несколько секунд после запуска и дальше раз в 12 часов."""
+        self._ui_ready.wait(60)
+        time.sleep(4)
+        while True:
+            if self._cfg.get("update_check", True) and not self._update_busy:
+                try:
+                    info = updates.check(self._cfg)
+                    if info.get("available"):
+                        self._update_seen = info
+                        self._js("updateAvailable", info)
+                except Exception as e:
+                    log.info("update check: %s", e)
+            time.sleep(12 * 3600)
 
     # ------------------------------------------------------------ чему учит репетитор
     def _load_prompts(self) -> None:
@@ -937,6 +1028,8 @@ class Api:
                                             on_speaking=self._on_speaking)
             self._start_voice_hotkey()
             self._voice.start()
+            if self._cfg.get("update_check", True):
+                threading.Thread(target=self._update_loop, daemon=True).start()
         except Exception:
             log.exception("start")
         finally:

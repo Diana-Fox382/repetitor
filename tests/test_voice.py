@@ -398,6 +398,7 @@ class H(BaseHTTPRequestHandler):
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 (WORK / "config.json").write_text(json.dumps({
+    "update_check": False,
     "api_format": "openai", "base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1",
     "api_key": "k", "model": "m"}), "utf-8")
 

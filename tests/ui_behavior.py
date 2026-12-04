@@ -53,6 +53,25 @@ with sync_playwright() as p:
     pg.wait_for_timeout(50)
     r["title_bar_follows_theme"] = pg.evaluate("window.__chrome.join(',')") == "glass,soft,classic"
     r["unknown_theme_is_classic"] = pg.evaluate("document.documentElement.dataset.theme === undefined")
+    # обновление: полоска внизу, «что нового», подтверждение, ход и ошибка
+    pg.evaluate("""window.__upd = []; Object.assign(window.pywebview.api, {
+        update_install: async () => { window.__upd.push('install'); return {ok: true}; },
+        update_check: async () => ({available: true, version: '1.0.1', current: '1.0.0', notes: ['раз', 'два']})});
+        app.updateAvailable({available: true, version: '1.0.1', current: '1.0.0', notes: ['раз', 'два']});""")
+    r["update_chip_shown"] = pg.evaluate("document.querySelector('#uchip').classList.contains('show') && document.querySelector('#uText').textContent.includes('1.0.1')")
+    pg.click("#uNotes")
+    r["update_notes_in_chat"] = pg.evaluate("[...document.querySelectorAll('.msg.ai:last-child li')].map(e => e.textContent).join(',')") == "раз,два"
+    pg.click("#uGo")
+    r["update_asks_first"] = pg.evaluate("window.__upd.length === 0 && document.querySelector('#uText').textContent.includes('не сохранится')")
+    pg.click("#uGo")
+    pg.wait_for_timeout(100)
+    r["update_install_called"] = pg.evaluate("window.__upd.join(',') === 'install'")
+    pg.evaluate("app.updateProgress({stage: 'download', done: 50, total: 200})")
+    r["update_progress_percent"] = pg.evaluate("document.querySelector('#uText').textContent.includes('25%') && document.querySelector('#uGo').hidden")
+    pg.evaluate("app.updateError('Не получилось скачать обновление.')")
+    r["update_error_retry"] = pg.evaluate("document.querySelector('#uGo').textContent === 'Ещё раз' && !document.querySelector('#uGo').hidden")
+    pg.click("#uLater")
+    r["update_chip_hidden"] = pg.evaluate("!document.querySelector('#uchip').classList.contains('show')")
     for k, v in r.items(): print(f"{k}: {v}")
     print("page errors:", errs or "none")
     b.close()

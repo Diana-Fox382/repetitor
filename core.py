@@ -63,6 +63,8 @@ DEFAULTS: dict = {
     "auto_send": False,
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
     "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
+    "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
+    "update_repo": "Diana-Fox382/repetitor",  # откуда брать обновления
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
     "screen_marks_seconds": 30,      # через сколько секунд они исчезают сами (0: пока не уберёшь)
     "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
