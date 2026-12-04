@@ -37,7 +37,7 @@ DEFAULTS: dict = {
     "stream": True,
     "hotkey": "F9",
     "auto_send": False,
-    "theme": "classic",              # оформление: classic, glass, soft, clay
+    "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
     "screen_marks_seconds": 30,      # через сколько секунд они исчезают сами (0: пока не уберёшь)
     "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",

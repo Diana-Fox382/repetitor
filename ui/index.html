@@ -219,7 +219,7 @@ body.voice .vonly{display:block}
       <small>Например F9, Ctrl+Alt+S или Ctrl+Shift+Q.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sMarks"> Показывать пометки прямо на экране, поверх окна программы</label></div>
     <div class="f"><label for="sTheme">Оформление</label>
-      <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: светлая</option><option value="clay">Тактильная: войлок и глина</option></select>
+      <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option></select>
       <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
     <div id="chk"></div>
 
@@ -607,7 +607,7 @@ async function openSettings(){
   renderVoiceStatus();
   $('#set').classList.add('open'); setTimeout(() => (s.base_url ? $('#sModel') : $('#sUrl')).focus(), 50);
 }
-const THEMES = ['classic', 'glass', 'soft', 'clay'];
+const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay'];
 function applyTheme(t){
   if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;

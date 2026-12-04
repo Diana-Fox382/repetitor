@@ -41,7 +41,7 @@ DEMO = """Рог уже выглядит аккуратно. Чтобы он с�
 REP.say("Готово");
 ```
 """
-THEMES = [("classic", "Классика"), ("glass", "Лавандовое стекло"), ("soft", "Нежный софт"), ("clay", "Тактильная")]
+THEMES = [("classic", "Классика"), ("glass", "Лавандовое стекло"), ("soft", "Софт: коралл"), ("soft-mint", "Софт: мята"), ("clay", "Тактильная")]
 
 html = core.render_reply(DEMO, [rec])
 att = {"id": "demo", "url": "tmp/demo.png", "w": rec.w, "h": rec.h, "label": rec.label}

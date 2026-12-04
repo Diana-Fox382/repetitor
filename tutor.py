@@ -29,16 +29,17 @@ STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme")
-THEMES = ("classic", "glass", "soft", "clay")
+THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
     "classic": (True, "#222023", "#ece8ea", None),
     "glass": (True, "#1f1648", "#ece6ff", "#3b2e78"),
     "soft": (False, "#e8ebef", "#3c4250", None),
+    "soft-mint": (False, "#e6e3dc", "#34322e", None),
     "clay": (True, "#2f4386", "#fff6e6", None),
 }
 # фон окна, пока страница ещё грузится: без вспышки чужого цвета
-WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "clay": "#f3ede4"}
+WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4"}
 VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
                       "tts_engine", "fish_api_key", "fish_voice")
