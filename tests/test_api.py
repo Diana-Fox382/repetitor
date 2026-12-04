@@ -320,6 +320,65 @@ check("speak refused while a new answer is coming", "договорю" in api.sp
 api._busy = False
 api._voice = real_voice
 
+# ------------------------------------------------------------------ «Оценить работу» и тёплый режим
+def system_text():
+    return LAST["body"]["messages"][0]["content"]
+
+
+api.new_chat()
+api._cfg["voice_reply"] = "off"
+r = api.send("🤩 Оцени мою работу (режим «Фанат»).", [att["id"]], "fan")
+wait_idle(api)
+check("review question accepted", r.get("ok") and api._conv.snapshot()[0].review == "fan", str(r))
+check("review mode goes to the instruction", "Кто сейчас отвечает" in system_text() and "Режим: фанат" in system_text()
+      and "Режим: строгий учитель" not in system_text())
+check("review keeps the picture", "Вижу картинок: 1" in api._conv.snapshot()[-1].text)
+api.send("А как поправить бровь?", [])
+wait_idle(api)
+check("follow-up question is a normal one", "Кто сейчас отвечает" not in system_text())
+first_q = api._conv.snapshot()[0]
+ans = api._conv.snapshot()[1].id
+api.regenerate(ans)
+wait_idle(api)
+check("regenerate keeps the review mode", "Режим: фанат" in system_text() and len(api._conv.snapshot()) == 2)
+r = api.edit(first_q.id, "🧐 Оцени мою работу (режим «Строгий учитель»). Особенно посмотри: брови", [att["id"]], "strict")
+wait_idle(api)
+check("edit can change the review mode", "Режим: строгий учитель" in system_text() and api._conv.snapshot()[0].review == "strict")
+api.send("Оцени", [], "evil")
+wait_idle(api)
+check("unknown review mode is a normal question", "Кто сейчас отвечает" not in system_text() and api._conv.snapshot()[-2].review is None)
+check("warm mode off by default", "Тёплый режим" not in system_text() and not said(user_msgs()[-1]).startswith("[Время от программы"))
+r = api.save_settings({"friendly": True})
+check("warm mode saved", r.get("friendly") is True and json.loads((WORK / "config.json").read_text("utf-8"))["friendly"] is True)
+api.send("Как сделать ухо мягче?", [])
+wait_idle(api)
+last_said = said(LAST["body"]["messages"][-1])
+check("warm mode adds its instruction", "Тёплый режим" in system_text() and "моська" in system_text())
+check("warm mode tells the time before the question", last_said.startswith("[Время от программы: пауза с её прошлого вопроса")
+      and last_said.endswith("Как сделать ухо мягче?"), last_said[:120])
+check("time line is not stored in the chat", api._conv.snapshot()[-2].text == "Как сделать ухо мягче?")
+older = [said(m) for m in LAST["body"]["messages"][1:-1] if m["role"] == "user"]
+check("only the last question gets the time line", not any(x.startswith("[Время от программы") for x in older))
+api.send("🌿 Оцени мою работу (режим «Мягкий учитель»).", [], "soft")
+wait_idle(api)
+sp = system_text()
+check("warm mode and review together: review comes last", sp.index("Тёплый режим") < sp.index("Кто сейчас отвечает") and "Режим: мягкий учитель" in sp)
+api.save_settings({"program": "1c"})
+api.send("🤩 Оцени мою работу (режим «Фанат»).", [], "fan")
+wait_idle(api)
+sp = system_text()
+check("1C: own warm mode and review", "ведомость" in sp and "Тут деньги настоящих людей" in sp and "Режим: фанат" in sp and "моська" not in sp)
+api.save_settings({"program": "illustrator", "friendly": False})
+api.send("Обычный вопрос", [])
+wait_idle(api)
+check("warm mode off again", "Тёплый режим" not in system_text() and not said(LAST["body"]["messages"][-1]).startswith("[Время"))
+
+r = api.set_review("fan")
+check("standing persona saved", r == {"ok": True, "review_mode": "fan"} and api._info()["review_mode"] == "fan"
+      and json.loads((WORK / "config.json").read_text("utf-8"))["review_mode"] == "fan")
+check("unknown persona is none", api.set_review("evil")["review_mode"] is None and api._info()["review_mode"] is None)
+api.set_review(None)
+
 # ------------------------------------------------------------------ своя шапка окна (без Windows ничего не делает)
 check("drag off Windows is a no-op", api.win_drag() == {"ok": False, "max": False})
 check("resize off Windows is a no-op", api.win_resize("se") == {"ok": False})

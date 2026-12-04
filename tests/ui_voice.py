@@ -66,7 +66,7 @@ with sync_playwright() as p:
     pg.evaluate("app.voiceQuestion('Как сделать острый кончик?', [{id:'a', url:'tmp/a.png', w:320, h:200, label:'окно «Illustrator»'}], true)")
     pg.wait_for_timeout(100)
     sent = pg.evaluate("calls.filter(c => c[0] === 'send').slice(-1)[0]")
-    r["voice question sent with snapshot"] = sent == ["send", "Как сделать острый кончик?", ["a"]]
+    r["voice question sent with snapshot"] = sent[:3] == ["send", "Как сделать острый кончик?", ["a"]] and sent[3:4] == [None]
     r["user bubble shows text and thumb"] = pg.evaluate("(() => { const u = [...document.querySelectorAll('.msg.user')].pop(); return [u.querySelector('.bubble').textContent, !!u.querySelector('.thumbs img')]; })()") == ["Как сделать острый кончик?", True]
     # пока идёт устная часть, показываем точки
     pg.evaluate("app.onChunk('```speak\\nСмотри, кончик круглый.')")

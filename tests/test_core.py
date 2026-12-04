@@ -369,5 +369,46 @@ conv2.add(core.Turn("user", "раз", [img_a]))
 conv2.add(core.Turn("user", "два", [img_b]))
 check("last images numbered like the model sees them", [r.id for r in conv2.last_images()] == ["a", "b"])
 
+# ---------------- оценка работы и тёплый режим
+ROOT = Path(__file__).resolve().parents[1]
+for fname in ("review_prompt.txt", "review_prompt_1c.txt"):
+    text = (ROOT / fname).read_text("utf-8")
+    titles = {"strict": "строгий учитель", "soft": "мягкий учитель", "loving": "любящий учитель", "fan": "фанат"}
+    for mode, title in titles.items():
+        block = core.review_prompt(text, mode)
+        others = [t for m, t in titles.items() if m != mode]
+        check(f"{fname}: {mode} block has common part and only its mode",
+              block.startswith("Кто сейчас отвечает") and "как лучше?" in block and f"Режим: {title}" in block
+              and not any(f"Режим: {o}" in block for o in others), block[:80])
+    check(f"{fname}: unknown mode gives nothing", core.review_prompt(text, "evil") == "" and core.review_prompt(text, None) == "")
+    check(f"{fname}: no long dashes", "—" not in text)
+check("review prompt without sections", core.review_prompt("просто текст", "fan") == "")
+check("review mode check", core.review_mode(" FAN ") == "fan" and core.review_mode("evil") is None)
+for fname in ("friend_prompt.txt", "friend_prompt_1c.txt"):
+    text = (ROOT / fname).read_text("utf-8")
+    check(f"{fname}: explains the time line and bans the smiley", "Время от программы" in text and "🙂 никогда" in text and "—" not in text)
+D = core.duration_ru
+cases = {30: "меньше минуты", 60: "1 минута", 180: "3 минуты", 600: "10 минут", 660: "11 минут", 1260: "21 минута",
+         1320: "22 минуты", 3600: "1 час", 3900: "1 час 5 минут", 7320: "2 часа 2 минуты", 5 * 3600: "5 часов",
+         90000: "1 день", 3 * 86400: "3 дня", 5 * 86400: "5 дней"}
+bad = {k: D(k) for k, v in cases.items() if D(k) != v}
+check("durations in Russian", not bad, str(bad))
+check("time note: first question", "первый вопрос" in core.time_note(None, 1_700_000_000))
+note = core.time_note(1_700_000_000, 1_700_000_600)
+check("time note: pause", note.startswith("[Время от программы: пауза с её прошлого вопроса 10 минут, сейчас ") and note.endswith("]"), note)
+t1 = core.Turn("user", "раз", at=1_700_000_000)
+t2 = core.Turn("assistant", "ответ", at=1_700_000_100)
+t3 = core.Turn("user", "два", at=1_700_000_700, review="fan")
+noted = core.with_time_note([t1, t2, t3])
+check("time note goes before the last question only", noted[2].text.startswith("[Время от программы: пауза с её прошлого вопроса 11 минут")
+      and noted[2].text.endswith("\nдва") and noted[0].text == "раз", noted[2].text)
+check("time note keeps the stored turns untouched", t3.text == "два" and noted[2].review == "fan" and noted[2] is not t3)
+check("time note without questions", core.with_time_note([]) == [])
+c3 = core.Conversation()
+c3.add(core.Turn("user", "раз"))
+check("turn gets its time", abs(c3.snapshot()[0].at - __import__("time").time()) < 5)
+m2 = core.merge_runs([core.Turn("user", "раз", review="fan"), core.Turn("user", "два")])
+check("merge keeps the review mode", len(m2) == 1 and m2[0].review == "fan")
+
 print("\nfails:", fails)
 sys.exit(1 if fails else 0)

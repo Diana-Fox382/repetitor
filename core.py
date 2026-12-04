@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -33,16 +33,94 @@ PROGRAMS: dict = {
     "illustrator": {
         "title": "Adobe Illustrator",
         "prompt": "prompt.txt", "voice_prompt": "voice_prompt.txt",
+        "friend_prompt": "friend_prompt.txt", "review_prompt": "review_prompt.txt",
         "actions": ("script", "mouse"),
         "question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
     },
     "1c": {
         "title": "1С: Зарплата и управление персоналом",
         "prompt": "prompt_1c.txt", "voice_prompt": "voice_prompt_1c.txt",
+        "friend_prompt": "friend_prompt_1c.txt", "review_prompt": "review_prompt_1c.txt",
         "actions": (),  # в 1С настоящий учёт: только объяснения и пометки на экране
         "question": "Посмотри на мой экран: что здесь происходит и что мне делать дальше?",
     },
 }
+
+
+# Кнопка «Оценить работу»: режимы. Что каждый делает, написано в review_prompt*.txt.
+REVIEW_MODES: dict = {
+    "strict": "Строгий учитель",
+    "soft": "Мягкий учитель",
+    "loving": "Любящий учитель",
+    "fan": "Фанат",
+}
+
+
+def review_mode(value) -> str | None:
+    v = str(value or "").strip().lower()
+    return v if v in REVIEW_MODES else None
+
+
+def review_prompt(text: str, mode: str | None) -> str:
+    """Из файла с режимами оценки: общая часть плюс раздел выбранного режима.
+    Разделы начинаются строкой [strict], [soft], [loving] или [fan]."""
+    mode = review_mode(mode)
+    if not mode or not text.strip():
+        return ""
+    parts = re.split(r"^\[(\w+)\][ \t]*$", text, flags=re.M)
+    common, sections = parts[0].strip(), {}
+    for i in range(1, len(parts) - 1, 2):
+        sections[parts[i].strip().lower()] = parts[i + 1].strip()
+    if mode not in sections:
+        return ""
+    return (common + "\n\n" + sections[mode]).strip()
+
+
+def plural_ru(n: int, forms: tuple[str, str, str]) -> str:
+    """1 минута, 3 минуты, 5 минут."""
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return forms[0]
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return forms[1]
+    return forms[2]
+
+
+def duration_ru(seconds: float) -> str:
+    s = max(0, int(seconds))
+    if s < 60:
+        return "меньше минуты"
+    if s < 3600:
+        m = s // 60
+        return f"{m} {plural_ru(m, ('минута', 'минуты', 'минут'))}"
+    if s < 86400:
+        h, m = s // 3600, s % 3600 // 60
+        out = f"{h} {plural_ru(h, ('час', 'часа', 'часов'))}"
+        return out + (f" {m} {plural_ru(m, ('минута', 'минуты', 'минут'))}" if m else "")
+    d = s // 86400
+    return f"{d} {plural_ru(d, ('день', 'дня', 'дней'))}"
+
+
+def time_note(prev_at: float | None, at: float) -> str:
+    """Служебная строка про время для тёплого режима: модель может сказать «прошло
+    всего десять минут, а ты уже сделала целое ухо». Пишет её программа, не ученица."""
+    clock = time.strftime("%H:%M", time.localtime(at))
+    if not prev_at:
+        return f"[Время от программы: сейчас {clock}, это первый вопрос в разговоре]"
+    return f"[Время от программы: пауза с её прошлого вопроса {duration_ru(at - prev_at)}, сейчас {clock}]"
+
+
+def with_time_note(turns: list) -> list:
+    """Копия разговора, где перед последним вопросом стоит строка про время.
+    Сохранённые реплики не меняются: в ленте и в истории строки нет."""
+    users = [i for i, t in enumerate(turns) if t.role == "user"]
+    if not users:
+        return list(turns)
+    last = turns[users[-1]]
+    prev = turns[users[-2]] if len(users) > 1 else None
+    out = list(turns)
+    out[users[-1]] = replace(last, text=time_note(prev.at if prev else None, last.at or time.time()) + "\n" + last.text)
+    return out
 
 
 def program_of(cfg: dict | None) -> str:
@@ -64,6 +142,8 @@ DEFAULTS: dict = {
     "capture": "window",             # что снимает F9: window (окно программы) или screen (весь экран с ним)
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
     "window_frame": "custom",        # custom: своя шапка окна в цветах темы; system: рамка Windows
+    "friendly": False,               # тёплый режим: общаться нежно, как близкий друг
+    "review_mode": "",               # кто сейчас отвечает: strict, soft, loving, fan или пусто
     "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
     "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
     "update_repo": "Diana-Fox382/repetitor",  # откуда брать обновления
@@ -278,6 +358,8 @@ class Turn:
     text: str
     images: list[ImageRec] = field(default_factory=list)
     id: int = 0                    # номер реплики, его знает и окно: по нему правят и удаляют
+    review: str | None = None      # вопрос с кнопки «Оценить работу»: какой режим выбран
+    at: float = 0.0                # когда реплика появилась (для тёплого режима)
 
 
 class Conversation:
@@ -292,6 +374,8 @@ class Conversation:
 
     def add(self, turn: Turn) -> int:
         with self._lock:
+            if not turn.at:
+                turn.at = time.time()
             turn.id = self._next_id
             self._next_id += 1
             self._turns.append(turn)
@@ -386,7 +470,7 @@ def merge_runs(turns: list[Turn]) -> list[Turn]:
         if out and out[-1].role == t.role:
             prev = out[-1]
             text = "\n\n".join(x for x in (prev.text.strip(), t.text.strip()) if x)
-            out[-1] = Turn(t.role, text, list(prev.images) + list(t.images), t.id)
+            out[-1] = replace(t, text=text, images=list(prev.images) + list(t.images), review=t.review or prev.review)
         else:
             out.append(t)
     return out

@@ -29,7 +29,7 @@ STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check", "capture", "window_frame")
+                "update_check", "capture", "window_frame", "friendly")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -110,6 +110,8 @@ class Api:
         self._cfg = core.load_config(CONFIG_PATH)
         self._prompt = ""
         self._voice_prompt = ""
+        self._friend_prompt = ""    # тёплый режим (friend_prompt*.txt)
+        self._review_prompt = ""    # режимы кнопки «Оценить работу» (review_prompt*.txt)
         self._load_prompts()
         self._store = core.ImageStore(TMP_DIR, int(self._cfg["max_image_side"]),
                                       int(self._cfg["max_image_pixels"]))
@@ -149,18 +151,19 @@ class Api:
             info["updated"], self._update_result = self._update_result, None
         return info
 
-    def send(self, text: str, ids: list) -> dict:
+    def send(self, text: str, ids: list, review=None) -> dict:
+        """review: режим кнопки «Оценить работу» (strict, soft, loving, fan) или None."""
         with self._ask_lock:
             problem = self._busy_text() or self._setup_text()
             if problem:
                 return {"error": problem}
-            return self._ask(text, ids)
+            return self._ask(text, ids, review)
 
     # ------------------------------------------------ правка, удаление, ответ заново, озвучка
     # Окно знает номер каждой реплики (Turn.id) и присылает его сюда. Окно меняет ленту
     # так же, как здесь меняется разговор, поэтому модель видит ровно то, что на экране.
 
-    def edit(self, from_id, text: str, ids: list) -> dict:
+    def edit(self, from_id, text: str, ids: list, review=None) -> dict:
         """Свой вопрос поправили: разговор продолжается с него, всё, что было ниже, забывается.
         from_id: номер этого вопроса или первой реплики после него (None, если ниже ничего нет)."""
         with self._ask_lock:
@@ -171,7 +174,7 @@ class Api:
             problem = self._setup_text()
             if problem:
                 return {"error": problem}
-            return self._ask(text, ids)
+            return self._ask(text, ids, review)
 
     def regenerate(self, turn_id) -> dict:
         """«Ответить заново»: забыть этот ответ и всё, что ниже, и ответить на тот же вопрос."""
@@ -228,6 +231,13 @@ class Api:
             v.say(s)
         return {"ok": True}
 
+    def set_review(self, mode) -> dict:
+        """Кто сейчас отвечает: учитель или фанат «стоит», пока его не убрали, и отвечает
+        на все вопросы, в том числе на «как лучше?». None: обычный репетитор."""
+        self._cfg["review_mode"] = core.review_mode(mode) or ""
+        self._save_cfg()
+        return {"ok": True, "review_mode": core.review_mode(self._cfg["review_mode"])}
+
     def _busy_text(self) -> str:
         return "Подожди, я ещё отвечаю на прошлый вопрос." if self._busy else ""
 
@@ -236,10 +246,10 @@ class Api:
             return "Сначала заполни подключение к модели: кнопка с ползунками вверху."
         return ""
 
-    def _ask(self, text: str, ids: list) -> dict:
+    def _ask(self, text: str, ids: list, review=None) -> dict:
         images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
         text = (text or "").strip() or self._default_question()
-        turn = self._conv.add(core.Turn("user", text, images))
+        turn = self._conv.add(core.Turn("user", text, images, review=core.review_mode(review)))
         self._start_answer()
         return {"ok": True, "turn": turn}
 
@@ -602,7 +612,7 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check"):
+            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly"):
                 new[k] = bool(v)
             elif k == "rvc_pitch":
                 new[k] = _clamp(v, -24, 24, 0, int)
@@ -668,6 +678,8 @@ class Api:
             "voice_muted": bool(self._cfg.get("voice_muted", False)),
             "voice_reply": self._cfg.get("voice_reply", "short"),
             "voice": self._voice_status(),
+            "friendly": bool(self._cfg.get("friendly", False)),
+            "review_mode": core.review_mode(self._cfg.get("review_mode")),
             "frameless": self._frame_custom,
             "maxed": self._maxed,
         }
@@ -793,6 +805,8 @@ class Api:
 
         self._prompt = read(prog["prompt"])
         self._voice_prompt = read(prog["voice_prompt"])
+        self._friend_prompt = read(prog["friend_prompt"])
+        self._review_prompt = read(prog["review_prompt"])
 
     def _actions(self) -> tuple:
         return core.PROGRAMS[core.program_of(self._cfg)]["actions"]
@@ -804,7 +818,7 @@ class Api:
             q = core.PROGRAMS[core.program_of(self._cfg)]["question"]
         return q
 
-    def _system_prompt(self, mode: str) -> str:
+    def _system_prompt(self, mode: str, review: str | None = None) -> str:
         prompt = self._prompt
         try:  # в инструкции про пошаговый показ называем ту клавишу, что стоит в настройках
             key = core.parse_hotkey(self._cfg.get("hotkey", "F9"))[2]
@@ -812,9 +826,15 @@ class Api:
                 prompt = prompt.replace("F9", key)
         except ValueError:
             pass
+        parts = [prompt.rstrip()]
         if mode == "short" and self._voice_prompt:
-            return prompt.rstrip() + "\n\n" + self._voice_prompt
-        return prompt
+            parts.append(self._voice_prompt.strip())
+        if self._cfg.get("friendly") and self._friend_prompt.strip():
+            parts.append(self._friend_prompt.strip())
+        block = core.review_prompt(self._review_prompt, review)
+        if block:  # самое конкретное в конце: тон этого ответа задаёт режим оценки
+            parts.append(block)
+        return "\n\n".join(parts)
 
     def _answer(self) -> None:
         buf: list[str] = []
@@ -846,8 +866,12 @@ class Api:
             def on_retry(i: int, n: int) -> None:
                 self._js("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…")
 
-            text, truncated = core.ask(self._cfg, self._system_prompt(mode), self._conv.snapshot(),
-                                       on_delta, self._cancel.is_set, on_retry)
+            turns = self._conv.snapshot()
+            last_user = next((t for t in reversed(turns) if t.role == "user"), None)
+            system = self._system_prompt(mode, last_user.review if last_user else None)
+            if self._cfg.get("friendly"):  # тёплому режиму полезно знать, сколько прошло времени
+                turns = core.with_time_note(turns)
+            text, truncated = core.ask(self._cfg, system, turns, on_delta, self._cancel.is_set, on_retry)
             if buf:
                 self._js("onChunk", "".join(buf))
             stopped = self._cancel.is_set()

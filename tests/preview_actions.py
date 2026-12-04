@@ -65,6 +65,13 @@ with sync_playwright() as p:
         pg.wait_for_timeout(100)
         pg.screenshot(path=str(OUT / f"actions_{t}_edit.png"))
         pg.close()
+        # «Оценить работу»: выбор режима, прошлый режим отмечен
+        pg = page(t)
+        pg.evaluate(CHAT)
+        pg.evaluate("S.rateLast = 'loving'; document.querySelector('#in').value = 'брови'; openRate()")
+        pg.wait_for_timeout(500)
+        pg.screenshot(path=str(OUT / f"actions_{t}_rate.png"))
+        pg.close()
         # шапка в натуральную величину при самой узкой ширине и при обычной
         for w in (380, 520):
             pg = page(t, w=w, h=200)
@@ -77,10 +84,10 @@ with sync_playwright() as p:
 G = 20
 cols = []
 for t in THEMES:
-    ims = [Image.open(OUT / f"actions_{t}_{n}.png") for n in ("chat", "edit")]
+    ims = [Image.open(OUT / f"actions_{t}_{n}.png") for n in ("chat", "edit", "rate")]
     cols.append([im.resize((480, round(im.height * 480 / im.width)), Image.LANCZOS) for im in ims])
 W = len(cols) * 480 + (len(cols) + 1) * G
-H = sum(im.height for im in cols[0]) + 3 * G
+H = sum(im.height for im in cols[0]) + (len(cols[0]) + 1) * G
 sheet = Image.new("RGB", (W, H), "#f4f1ee")
 for i, col in enumerate(cols):
     y = G

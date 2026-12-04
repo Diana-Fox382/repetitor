@@ -220,6 +220,35 @@ body.voice .act[data-act=speak]{display:grid}
 .ebtns{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ehint{flex:1;font-size:12px;color:var(--muted);white-space:nowrap}
 .ebtns .btn{padding:6px 13px}
+
+/* кнопка «Оценить работу» и выбор режима */
+.ratepop{position:fixed;left:12px;right:12px;bottom:120px;z-index:28;padding:12px;border-radius:14px;background:var(--panel);border:1px solid var(--line);box-shadow:0 14px 40px rgba(0,0,0,.5)}
+.ratepop[hidden]{display:none}
+.rhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 2px 10px}
+.rhead b{font-size:14px}
+.rhead span{font-size:12px;color:var(--muted)}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
+.rmode{display:grid;grid-template-columns:auto 1fr;column-gap:10px;row-gap:2px;align-items:center;text-align:left;padding:10px 11px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--text);transition:border-color .15s,background .15s,transform .12s}
+.rmode i{grid-row:1/3;font-style:normal;font-size:22px;line-height:1}
+.rmode b{font-size:13px;font-weight:600}
+.rmode span{font-size:11.5px;line-height:1.35;color:var(--muted)}
+.rmode:hover{border-color:var(--accent)}
+.rmode:active{transform:scale(.98)}
+.rmode.last{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.rfoot{margin:10px 2px 0;font-size:11.5px;color:var(--muted)}
+#bRate{position:relative}
+#bRate .remo{display:none;font-size:17px;line-height:1}
+#bRate.standing .rico{display:none}
+#bRate.standing .remo{display:block}
+#bRate.standing{border-color:var(--accent)}
+#bRate .roff{display:none;position:absolute;top:-6px;right:-6px;width:17px;height:17px;border-radius:50%;font-size:9px;line-height:15px;text-align:center;
+  background:var(--panel3);border:1px solid var(--line);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.3)}
+#bRate.standing:hover .roff,#bRate.standing:focus-visible .roff{display:block}
+#bRate .roff:hover{background:#c2405f;border-color:#c2405f;color:#fff}
+.rstop{display:block;margin:8px 2px 0;padding:0;border:0;background:none;font-size:12px;color:var(--accent2);text-decoration:underline;text-underline-offset:3px}
+.rstop[hidden]{display:none}
+.msg.user[data-badge]::before{content:attr(data-badge);font-size:11.5px;color:var(--muted);margin:0 2px 3px}
+.who .persona{color:var(--text);font-weight:600}
 </style>
 <link rel="stylesheet" href="themes.css">
 </head>
@@ -256,12 +285,24 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="row">
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     <button class="ib mic" id="bMic" title="Спросить голосом"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
+    <button class="ib" id="bRate" title="Оценить работу" aria-haspopup="true" aria-expanded="false"><svg class="i rico" viewBox="0 0 24 24"><path d="M11 3.8l1.8 4.9 4.9 1.8-4.9 1.8L11 17.2l-1.8-4.9-4.9-1.8 4.9-1.8z"/><path d="M18.2 14.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span class="remo"></span><span class="roff" title="Убрать: дальше отвечает обычный репетитор">✕</span></button>
     <textarea id="in" rows="1" placeholder="Спроси что-нибудь…"></textarea>
     <button class="send" id="bSend" title="Отправить (Enter)"></button>
   </div>
   <div class="hint" id="hint"></div>
 </div>
 
+<div class="ratepop" id="ratePop" role="dialog" aria-label="Оценить работу" hidden>
+  <div class="rhead"><b>Оценить работу</b><span id="rateHint"></span></div>
+  <div class="rgrid">
+    <button class="rmode" type="button" data-mode="strict"><i>🧐</i><b>Строгий учитель</b><span></span></button>
+    <button class="rmode" type="button" data-mode="soft"><i>🌿</i><b>Мягкий учитель</b><span></span></button>
+    <button class="rmode" type="button" data-mode="loving"><i>💗</i><b>Любящий учитель</b><span></span></button>
+    <button class="rmode" type="button" data-mode="fan"><i>🤩</i><b>Фанат</b><span></span></button>
+  </div>
+  <div class="rfoot">Можно сначала написать в поле внизу, на что посмотреть, например «брови». Кто выбран, тот и отвечает дальше, можно спросить «как лучше?».</div>
+  <button class="rstop" id="rateOff" type="button" hidden>Убрать, пусть дальше отвечает обычный репетитор</button>
+</div>
 <div id="toast"></div>
 <div id="lb"></div>
 <div class="rz" data-edge="n"></div><div class="rz" data-edge="s"></div><div class="rz" data-edge="w"></div><div class="rz" data-edge="e"></div>
@@ -273,6 +314,8 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="sProgram">Чему учит репетитор</label>
       <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="1c">1С: Зарплата и управление персоналом</option></select>
       <small>От этого зависит, как он объясняет и какие кнопки под ответами. В 1С нет кнопок «Сделать за меня» и «Показать мышкой»: там легко задеть настоящий учёт, поэтому репетитор только объясняет и показывает пометками.</small></div>
+    <div class="f chk"><label><input type="checkbox" id="sFriendly"> Общаться нежно, как близкий друг</label>
+      <small>Тёплые слова и иногда немного приятной отсебятины к месту: заметит, как быстро ты продвинулась, или какой милый получился персонаж. Объяснения остаются такими же точными.</small></div>
 
     <h3 class="sec">Подключение к модели</h3>
     <p class="sub">Данные из личного кабинета провайдера (например, DDTokens). Ключ хранится только у тебя на компьютере, в файле config.json.</p>
@@ -358,7 +401,7 @@ const ICON_VOICE = '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.
 const ICON_MUTED = '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
 const SPEAKER_NAMES = {aidar: 'Айдар, мужской', eugene: 'Евгений, мужской', baya: 'Бая, женский', kseniya: 'Ксения, женский', xenia: 'Ксения 2, женский'};
 const S = {atts: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
-           editing: null, afterStop: null, maxed: false,
+           editing: null, afterStop: null, maxed: false, review: null,
            info: {hotkey_display: 'F9', hotkey_error: '', on_top: true, default_question: '',
                   voice_hotkey_display: 'F10', voice_hotkey_error: '', voice_enabled: true, voice_muted: false,
                   voice: {state: 'off'}}};
@@ -442,6 +485,11 @@ function addUser(text, atts){
   log.appendChild(m); markLast(); toBottom(true);
   return m;
 }
+function setReviewBadge(m, review){
+  m._review = review || null;
+  const r = m._review && RATE[m._review];
+  if (r) m.dataset.badge = r.emoji + ' ' + r.title; else delete m.dataset.badge;
+}
 function markLast(){  // у последнего вопроса и ответа кнопки видны всегда, у остальных при наведении
   log.querySelectorAll('.msg.last').forEach(x => x.classList.remove('last'));
   const us = log.querySelectorAll('.msg.user'), as = log.querySelectorAll('.msg.ai[data-turn]');
@@ -522,10 +570,10 @@ async function submitEdit(m){
   laterMsgs(m).forEach(x => x.remove());
   cancelEdit(m); fillUser(m, text, atts); delete m.dataset.turn;
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
-  const last = S.last = {text, ids: atts.map(a => a.id), el: m};
+  const last = S.last = {text, ids: atts.map(a => a.id), el: m, review: m._review || null};
   markLast(); startAi(null);
   try {
-    const r = await api().edit(from, text, last.ids);
+    const r = await api().edit(from, text, last.ids, last.review);
     if (r && r.error) app.onError(r.error, false);
     else if (r && r.turn) m.dataset.turn = r.turn;
   } catch (e) { app.onError('Ошибка связи с программой: ' + e, true); }
@@ -552,7 +600,7 @@ async function regenMsg(m, b){
   const below = laterMsgs(m);
   if (below.length && !confirmTap(b, 'Ответить заново? Всё ниже удалится')) return;
   const um = prevUser(m);  // если ответ не получится, «Повторить» спросит этот же вопрос
-  S.last = um ? {text: um._text || '', ids: (um._atts || []).map(a => a.id), el: um} : null;
+  S.last = um ? {text: um._text || '', ids: (um._atts || []).map(a => a.id), el: um, review: um._review || null} : null;
   below.forEach(x => x.remove());
   if (S.editing && !document.contains(S.editing)) S.editing = null;
   delete m.dataset.turn;
@@ -600,10 +648,14 @@ log.addEventListener('click', e => {
   else if (k === 'speak') speakMsg(m);
   else if (k === 'copy') copyMsg(m, b);
 });
+function whoHtml(review){  // в шапке ответа видно, кто отвечает: учитель или фанат
+  const r = review && RATE[review];
+  return '<div class="who"><b></b>Репетитор' + (r ? ' <span class="persona">· ' + r.emoji + ' ' + r.title + '</span>' : '') + '</div>';
+}
 function startAi(body){
   if (!body){
     const m = document.createElement('div'); m.className = 'msg ai';
-    m.innerHTML = '<div class="who"><b></b>Репетитор</div><div class="body"></div>';
+    m.innerHTML = whoHtml(S.last && S.last.review) + '<div class="body"></div>';
     log.appendChild(m); body = m.querySelector('.body');
   }
   body.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
@@ -690,7 +742,7 @@ function wire(root){
   });
 }
 
-async function send(spoken){
+async function send(spoken, review){
   const byVoice = typeof spoken === 'string';
   if (S.busy && !byVoice){ if (api()) api().stop(); return; }
   let text = byVoice ? spoken.trim() : input.value.trim();
@@ -699,18 +751,20 @@ async function send(spoken){
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
   if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
   if (S.editing) cancelEdit(S.editing);
+  if (review === undefined) review = S.review;  // кто «стоит», тот и отвечает
   const m = addUser(text, atts);
+  setReviewBadge(m, review);
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
   if (!byVoice){ input.value = ''; autosize(); }
   S.atts = []; renderAtts();
-  S.last = {text, ids: atts.map(a => a.id), el: m};
+  S.last = {text, ids: atts.map(a => a.id), el: m, review: m._review};
   await ask(null);
 }
 async function ask(body){
   startAi(body);
   const last = S.last;
   try {
-    const r = await api().send(last.text, last.ids);
+    const r = await api().send(last.text, last.ids, last.review || null);
     if (r && r.error) app.onError(r.error, false);
     else if (r && r.turn && last.el) last.el.dataset.turn = r.turn;
   } catch (e) { app.onError('Ошибка связи с программой: ' + e, true); }
@@ -785,6 +839,7 @@ const app = {
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
   setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top);
+    if (info && 'review_mode' in info) setStanding(info.review_mode, true);
     document.body.classList.toggle('frameless', !!S.info.frameless); setMaxed(S.info.maxed); applyHint(); renderVoice(); },
   winState(max){ setMaxed(max); },
   setVoice(st){ S.info.voice = st || {state: 'off'}; applyHint(); renderVoice(); if ($('#set').classList.contains('open')) renderVoiceStatus(); },
@@ -904,6 +959,7 @@ async function openSettings(){
   $('#sCapture').value = s.capture === 'screen' ? 'screen' : 'window';
   $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
   $('#sProgram').value = PROGRAMS.indexOf(s.program) >= 0 ? s.program : 'illustrator';
+  $('#sFriendly').checked = !!s.friendly;
   $('#sUpd').checked = s.update_check !== false;
   $('#sFrame').value = s.window_frame === 'system' ? 'system' : 'custom';
   $('#updStatus').textContent = S.info.version ? 'Сейчас версия ' + S.info.version + '.' : '';
@@ -951,7 +1007,8 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
-                          capture: $('#sCapture').value, window_frame: $('#sFrame').value}, voiceForm());
+                          capture: $('#sCapture').value, window_frame: $('#sFrame').value,
+                          friendly: $('#sFriendly').checked}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1037,6 +1094,7 @@ $('#bVoice').onclick = async () => {
   app.setInfo(r); toast(S.info.voice_muted ? 'Отвечаю молча' : 'Отвечаю вслух');
 };
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#ratePop').hidden){ closeRate(); return; }
   if (e.key === 'Escape'){
     const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open');
     $('#lb').classList.remove('open'); closeSettings();
@@ -1062,6 +1120,78 @@ document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping');
   addFiles([...(e.dataTransfer?.files || [])], 'картинка из файла');
+});
+
+// ---------------------------------------------------------------- «Оценить работу»
+// Кнопка для художницы, когда глаз замылился: выбираешь режим, репетитор снимает окно
+// (или берёт уже прикреплённую картинку) и оценивает работу в этом тоне.
+const RATE = {
+  strict: {emoji: '🧐', title: 'Строгий учитель',
+    illustrator: 'Разбор по делу: перспектива, симметрия, линии, цвет. С пометками на экране.',
+    '1c': 'Проверка по делу: что пропущено и что выглядит подозрительно. С пометками.'},
+  soft: {emoji: '🌿', title: 'Мягкий учитель',
+    illustrator: 'Сначала что получилось хорошо, потом что поправить.',
+    '1c': 'Сначала что сделано хорошо, потом что стоит проверить.'},
+  loving: {emoji: '💗', title: 'Любящий учитель',
+    illustrator: 'Много тепла и похвалы, а потом бережные советы.',
+    '1c': 'Много тепла и похвалы, а потом бережные подсказки.'},
+  fan: {emoji: '🤩', title: 'Фанат',
+    illustrator: 'Восторг от каждой детали, чтобы хотелось рисовать дальше.',
+    '1c': 'Восторг от твоей аккуратности, чтобы работалось с удовольствием.'},
+};
+function openRate(){
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  const pop = $('#ratePop'), prog = S.info.program === '1c' ? '1c' : 'illustrator';
+  pop.querySelectorAll('.rmode').forEach(b => {
+    b.querySelector('span').textContent = RATE[b.dataset.mode][prog];
+    b.classList.toggle('last', b.dataset.mode === (S.review || S.rateLast));
+  });
+  const cur = S.review && RATE[S.review];
+  $('#rateHint').textContent = (cur ? 'сейчас отвечает ' + cur.emoji + ' ' + cur.title + ' · ' : '')
+    + (S.atts.length ? 'оценю прикреплённую картинку' : 'сниму окно, где ты работаешь');
+  $('#rateOff').hidden = !cur;
+  const c = $('.composer'); pop.style.bottom = ((c && c.offsetHeight) || 100) + 8 + 'px';
+  pop.hidden = false; $('#bRate').classList.add('on'); $('#bRate').setAttribute('aria-expanded', 'true');
+  (pop.querySelector('.rmode.last') || pop.querySelector('.rmode')).focus();
+}
+function closeRate(){
+  $('#ratePop').hidden = true; $('#bRate').classList.remove('on'); $('#bRate').setAttribute('aria-expanded', 'false');
+}
+async function rateWork(mode){
+  closeRate();
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
+  if (!S.atts.length){
+    const a = await api().snap();
+    if (!a || a.error){ toast((a && a.error) || 'Не получилось сделать снимок.', 5000); return; }
+    S.atts.push(a); renderAtts();
+  }
+  const focus = input.value.trim();
+  setStanding(mode);
+  input.value = ''; autosize();
+  send('Оцени мою работу.' + (focus ? ' Особенно посмотри: ' + focus : ''), mode);
+}
+function setStanding(mode, quiet){  // выбранный учитель или фанат отвечает, пока его не убрали
+  S.review = RATE[mode] ? mode : null;
+  if (S.review) S.rateLast = S.review;
+  renderStanding();
+  if (!quiet && api() && api().set_review) api().set_review(S.review).catch(() => {});
+}
+function renderStanding(){  // кто отвечает, видно прямо на кнопке со звёздочкой
+  const r = S.review && RATE[S.review], b = $('#bRate');
+  b.classList.toggle('standing', !!r);
+  b.querySelector('.remo').textContent = r ? r.emoji : '';
+  b.title = r ? 'Сейчас отвечает: ' + r.title + '. Можно спросить «как лучше?». Нажми, чтобы оценить ещё раз или сменить' : 'Оценить работу';
+}
+function dropStanding(){ setStanding(null); closeRate(); toast('Дальше отвечает обычный репетитор'); }
+$('#rateOff').onclick = dropStanding;
+$('#bRate').onclick = e => {
+  if (e.target.closest('.roff')){ dropStanding(); return; }  // крестик в уголке
+  if ($('#ratePop').hidden) openRate(); else closeRate();
+};
+document.querySelectorAll('#ratePop .rmode').forEach(b => b.onclick = () => rateWork(b.dataset.mode));
+document.addEventListener('mousedown', e => {
+  if (!$('#ratePop').hidden && !e.target.closest('#ratePop, #bRate')) closeRate();
 });
 
 // ---------------------------------------------------------------- своя шапка окна

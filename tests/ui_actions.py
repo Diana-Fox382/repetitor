@@ -19,8 +19,9 @@ MOCK = """
 window.__calls = []; window.__turn = 0;
 const rec = (n, ...a) => { window.__calls.push([n, ...a]); };
 window.pywebview = {api: {
-  send: async (t, ids) => { rec('send', t, ids); return {ok: true, turn: ++window.__turn}; },
-  edit: async (from, t, ids) => { rec('edit', from, t, ids); return {ok: true, turn: ++window.__turn}; },
+  send: async (t, ids, review) => { rec('send', t, ids, review); return {ok: true, turn: ++window.__turn}; },
+  edit: async (from, t, ids, review) => { rec('edit', from, t, ids, review); return {ok: true, turn: ++window.__turn}; },
+  snap: async () => { rec('snap'); return {id: 'snapR', url: '', w: 5, h: 5, label: 'окно'}; },
   regenerate: async id => { rec('regenerate', id); return {ok: true}; },
   forget: async ids => { rec('forget', ids); return {ok: true, removed: ids.length}; },
   speak_turn: async id => { rec('speak', id); return {ok: true}; },
@@ -32,9 +33,10 @@ window.pywebview = {api: {
   win_max: async () => { rec('win_max'); window.__max = !window.__max; return {max: window.__max}; },
   win_min: async () => { rec('win_min'); return true; },
   win_close: async () => { rec('win_close'); return true; },
+  set_review: async m => { rec('set_review', m); return {ok: true, review_mode: m}; },
   theme_chrome: async () => true,
   get_settings: async () => ({api_format: 'openai', hotkey: 'F9', theme: 'classic', voice_enabled: true, voice_hotkey: 'F10',
-    voice_reply: 'short', voice_auto_send: true, window_frame: 'system', mic_silence_ms: 1500, files: {models: [], indexes: []},
+    voice_reply: 'short', voice_auto_send: true, window_frame: 'system', mic_silence_ms: 1500, friendly: true, files: {models: [], indexes: []},
     voice: {state: 'ready', can_speak: true, can_listen: true}}),
 }};
 """
@@ -199,6 +201,86 @@ with sync_playwright() as p:
     pg.wait_for_timeout(60)
     check("new chat closes edit", pg.query_selector(".editbox") is None and pg.is_visible("#empty"))
 
+    # ---- «Оценить работу»: выбор режима, снимок, режим уходит в программу
+    pg.click("#bRate")
+    check("review picker opens", pg.is_visible("#ratePop") and pg.evaluate("document.querySelector('#bRate').classList.contains('on')"))
+    check("review modes described for Illustrator", "перспектива" in pg.inner_text("#ratePop .rmode[data-mode=strict] span"))
+    check("picker says it will take a snapshot", "сниму окно" in pg.inner_text("#rateHint"))
+    pg.keyboard.press("Escape")
+    check("Esc closes the picker", not pg.is_visible("#ratePop"))
+    pg.click("#bRate")
+    pg.mouse.click(240, 300)
+    check("click outside closes the picker", not pg.is_visible("#ratePop"))
+    pg.fill("#in", "брови")
+    pg.click("#bRate")
+    pg.click("#ratePop .rmode[data-mode=fan]")
+    pg.wait_for_timeout(120)
+    snd = calls(pg, "send")[-1]
+    check("review takes a snapshot first", len(calls(pg, "snap")) == 1 and snd[2] == ["snapR"], str(snd))
+    check("review sends the mode", snd[3] == "fan" and snd[1] == "Оцени мою работу. Особенно посмотри: брови", str(snd))
+    check("picker closes, field cleared", not pg.is_visible("#ratePop") and pg.input_value("#in") == "")
+    check("chosen persona stands on the button", pg.evaluate("document.querySelector('#bRate').classList.contains('standing')")
+          and pg.inner_text("#bRate .remo") == "🤩" and "Фанат" in pg.get_attribute("#bRate", "title")
+          and calls(pg, "set_review")[-1][1] == "fan")
+    check("no big bar for the persona", pg.query_selector("#pchip") is None)
+    check("question shows who answers", pg.evaluate("document.querySelector('.msg.user.last').dataset.badge") == "🤩 Фанат")
+    check("answer header shows who answers", "Фанат" in pg.inner_text(".msg.ai:last-child .who"))
+    answer(pg, "<p>Восторг!</p>", 20)
+    ask(pg, "как лучше, с бликом или без?")
+    check("standing persona answers the next question", calls(pg, "send")[-1][3] == "fan", str(calls(pg, "send")[-1]))
+    answer(pg, "<p>С бликом сильнее.</p>", 22)
+    pg.hover("#bRate")
+    check("tiny cross on hover", pg.is_visible("#bRate .roff"))
+    pg.click("#bRate .roff")
+    check("persona removed by the cross", not pg.evaluate("document.querySelector('#bRate').classList.contains('standing')")
+          and calls(pg, "set_review")[-1][1] is None and not pg.is_visible("#ratePop"))
+    ask(pg, "а теперь?")
+    check("after removing, a normal question", calls(pg, "send")[-1][3] is None
+          and pg.evaluate("document.querySelector('.msg.user.last').dataset.badge") is None)
+    answer(pg, "<p>ок</p>", 24)
+    pg.click("#bRate")
+    check("last mode remembered", pg.evaluate("document.querySelector('#ratePop .rmode.last').dataset.mode") == "fan")
+    pg.keyboard.press("Escape")
+    pg.evaluate("app.addAttachment({id: 'att9', url: '', w: 5, h: 5, label: 'картинка'}, true)")
+    pg.click("#bRate")
+    check("picker says it will use the attached picture", "прикреплённую" in pg.inner_text("#rateHint"))
+    pg.click("#ratePop .rmode[data-mode=strict]")
+    pg.wait_for_timeout(120)
+    snd = calls(pg, "send")[-1]
+    check("attached picture used, no new snapshot", len(calls(pg, "snap")) == 1 and snd[2] == ["att9"] and snd[3] == "strict", str(snd))
+    answer(pg, "<p>Разбор.</p>", 26)
+    pg.click(".msg.user.last .act[data-act=edit]")
+    pg.fill(".editbox textarea", "🧐 Оцени мою работу (режим «Строгий учитель»). Особенно посмотри: руки")
+    pg.press(".editbox textarea", "Enter")
+    pg.wait_for_timeout(80)
+    check("edit keeps the review mode", calls(pg, "edit")[-1][4] == "strict", str(calls(pg, "edit")[-1]))
+    answer(pg, "<p>Руки.</p>", 28)
+    pg.click(".msg.ai.last .act[data-act=regen]")
+    pg.wait_for_timeout(60)
+    pg.evaluate("app.onError('Ошибка 503.', true)")
+    pg.click(".err button")
+    pg.wait_for_timeout(80)
+    check("retry after regenerate keeps the review mode", calls(pg, "send")[-1][3] == "strict", str(calls(pg, "send")[-1]))
+    answer(pg, "<p>ок</p>", 30)
+    n_set = len(calls(pg, "set_review"))
+    pg.evaluate("app.setInfo({review_mode: 'loving'})")
+    check("persona restored at start without saving again", pg.inner_text("#bRate .remo") == "💗"
+          and len(calls(pg, "set_review")) == n_set)
+    pg.click("#bRate")
+    check("picker says who answers and offers to remove", "Любящий учитель" in pg.inner_text("#rateHint") and pg.is_visible("#rateOff"))
+    pg.click("#rateOff")
+    check("removed from the picker", not pg.is_visible("#ratePop") and pg.inner_text("#bRate .remo") == ""
+          and calls(pg, "set_review")[-1][1] is None)
+    pg.evaluate("app.startAi()")
+    pg.click("#bRate")
+    check("no picker while answering", not pg.is_visible("#ratePop"))
+    pg.evaluate("app.onStopped()")
+    pg.evaluate("app.setInfo({program: '1c'})")
+    pg.click("#bRate")
+    check("review modes described for 1C", "пропущено" in pg.inner_text("#ratePop .rmode[data-mode=strict] span"))
+    pg.keyboard.press("Escape")
+    pg.evaluate("app.setInfo({program: 'illustrator'})")
+
     # ---- своя шапка окна
     check("window buttons hidden with system frame", not pg.is_visible("#wctl"))
     pg.mouse.move(200, 20); pg.mouse.down(); pg.mouse.move(260, 40, steps=4); pg.mouse.up()
@@ -249,6 +331,9 @@ with sync_playwright() as p:
     check("custom silence kept", pg.input_value("#vSilence") == "1500")
     fd = pg.evaluate("formData()")
     check("form sends frame and silence", fd.get("window_frame") == "system" and fd.get("mic_silence_ms") == 1500, str(fd))
+    check("warm mode setting shown and sent", pg.is_checked("#sFriendly") and fd.get("friendly") is True)
+    pg.uncheck("#sFriendly")
+    check("warm mode can be switched off", pg.evaluate("formData()").get("friendly") is False)
     pg.click("#bSet")
     pg.wait_for_timeout(50)
     check("settings button closes settings", not pg.evaluate("document.querySelector('#set').classList.contains('open')"))

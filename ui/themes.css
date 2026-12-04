@@ -234,6 +234,17 @@ html[data-theme="glass"] .editbox::after{content:"";position:absolute;inset:-1px
 html[data-theme="glass"] .ehint{color:#a99fc9}
 html[data-theme="glass"] .enote{color:var(--warn)}
 
+/* «Оценить работу»: выбор режима */
+html[data-theme="glass"] .ratepop{border-radius:22px;padding:14px;border:1px solid rgba(255,255,255,.18);background:rgba(30,22,60,.9);
+  backdrop-filter:blur(22px) saturate(160%);box-shadow:var(--shine),0 20px 50px rgba(5,3,20,.55),0 0 26px rgba(140,100,255,.25);animation:var(--rise)}
+html[data-theme="glass"] .rhead b{background:linear-gradient(90deg,#fff,#d9c8ff);-webkit-background-clip:text;background-clip:text;color:transparent;font-size:15px}
+html[data-theme="glass"] .rhead span,html[data-theme="glass"] .rmode span,html[data-theme="glass"] .rfoot{color:#b9b0d8}
+html[data-theme="glass"] .rmode{border-radius:16px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#f3efff;transition:background .2s,box-shadow .2s,transform .15s}
+html[data-theme="glass"] .rmode:hover{background:rgba(185,156,255,.18);border-color:rgba(205,185,255,.45);box-shadow:var(--glow)}
+html[data-theme="glass"] #bRate.standing{box-shadow:inset 0 -4px 10px rgba(120,90,255,.3),0 0 0 2px rgba(205,185,255,.55),var(--glow)}
+html[data-theme="glass"] #bRate .roff{border:1px solid rgba(255,255,255,.3);background:rgba(40,30,80,.9);color:#fff}
+html[data-theme="glass"] .rmode.last{border-color:rgba(205,185,255,.7);box-shadow:inset 0 0 0 1px rgba(205,185,255,.45),0 0 14px rgba(185,156,255,.3)}
+
 @media (prefers-reduced-motion: reduce){
   html[data-theme="glass"] *{animation:none !important;transition:none !important}
 }
@@ -482,6 +493,22 @@ html[data-theme^="soft"] .editbox{border:0;border-radius:22px;padding:14px;backg
 html[data-theme^="soft"] .ehint{color:var(--muted);font-weight:600}
 html[data-theme^="soft"] .enote{color:var(--warn);font-weight:700}
 
+/* «Оценить работу»: выбор режима, выпуклые плитки */
+html[data-theme^="soft"] .ratepop{border:0;border-radius:24px;padding:16px;background:var(--surface);box-shadow:var(--out-l);animation:softrise .3s cubic-bezier(.2,.8,.3,1) backwards}
+html[data-theme^="soft"] .rhead b{color:var(--strong);font-weight:800;font-size:15px}
+html[data-theme^="soft"] .rhead span,html[data-theme^="soft"] .rfoot{color:var(--muted);font-weight:600}
+html[data-theme^="soft"] .rgrid{gap:12px}
+html[data-theme^="soft"] .rmode{border:0;border-radius:18px;padding:11px 12px;background:var(--surface);color:var(--text);box-shadow:var(--out-s);transition:box-shadow .2s,color .2s}
+html[data-theme^="soft"] .rmode b{color:var(--strong);font-weight:800}
+html[data-theme^="soft"] .rmode span{color:var(--muted);font-weight:600}
+html[data-theme^="soft"] .rmode:hover b{color:var(--accent2)}
+html[data-theme^="soft"] .rmode:active{transform:none;box-shadow:var(--in-s)}
+html[data-theme^="soft"] #bRate.standing{box-shadow:var(--out-s),var(--ring-soft)}
+html[data-theme^="soft"] #bRate .roff{border:0;background:var(--surface);color:var(--icon);box-shadow:var(--out-xs)}
+html[data-theme^="soft"] #bRate .roff:hover{color:#fff;background:var(--danger)}
+html[data-theme^="soft"] .rstop{color:var(--accent2);font-weight:700}
+html[data-theme^="soft"] .rmode.last{box-shadow:var(--out-s),var(--ring-soft)}
+
 @media (prefers-reduced-motion: reduce){
   html[data-theme^="soft"] *{animation:none !important;transition:none !important}
 }
@@ -725,6 +752,31 @@ html[data-theme="clay"] .editbox{border:0;border-radius:22px;padding:14px;backgr
   outline:1.5px dashed rgba(143,184,149,.75);outline-offset:-7px}
 html[data-theme="clay"] .ehint{color:var(--muted);font-weight:700}
 html[data-theme="clay"] .enote{color:var(--warn);font-weight:800}
+
+/* «Оценить работу»: кремовая подушка, режимы как войлочные плитки разных цветов */
+html[data-theme="clay"] #bRate{--c:var(--lav)}
+html[data-theme="clay"] .ratepop{border:0;border-radius:24px;padding:16px;background:var(--bg);
+  box-shadow:0 6px 0 #d8cbb8,0 24px 50px rgba(20,25,50,.35);outline:1.5px dashed rgba(122,109,95,.35);outline-offset:-7px;
+  animation:claypop .32s cubic-bezier(.3,1.4,.5,1) backwards}
+html[data-theme="clay"] .rhead b{color:var(--strong);font-weight:900;font-size:15px}
+html[data-theme="clay"] .rhead span,html[data-theme="clay"] .rfoot{color:var(--muted);font-weight:700}
+html[data-theme="clay"] .rgrid{gap:12px}
+html[data-theme="clay"] .rmode{--c:var(--navy);border:0;border-radius:18px;padding:11px 12px;color:#fff6e6;
+  background:var(--noise),linear-gradient(160deg,color-mix(in srgb,var(--c) 80%,#fff),var(--c));background-blend-mode:overlay,normal;
+  box-shadow:var(--clay-s);transition:transform .12s,box-shadow .12s,filter .2s}
+html[data-theme="clay"] .rmode b{font-weight:900;text-shadow:0 1px 0 rgba(0,0,0,.12)}
+html[data-theme="clay"] .rmode span{color:inherit;opacity:.88;font-weight:700}
+html[data-theme="clay"] .rmode[data-mode=soft]{--c:var(--sage);color:#1f3326}
+html[data-theme="clay"] .rmode[data-mode=loving]{--c:var(--terra)}
+html[data-theme="clay"] .rmode[data-mode=fan]{--c:var(--mustard);color:#3b2a12}
+html[data-theme="clay"] .rmode:hover{filter:brightness(1.06)}
+html[data-theme="clay"] .rmode:active{transform:translateY(3px);box-shadow:var(--clay-down)}
+html[data-theme="clay"] #bRate.standing{outline:1.5px dashed rgba(255,250,240,.8);outline-offset:-5px}
+html[data-theme="clay"] #bRate .roff{border:0;width:18px;height:18px;line-height:18px;color:#fff6e6;
+  background:var(--noise),linear-gradient(160deg,#5a5c64,var(--char));background-blend-mode:overlay,normal;box-shadow:var(--clay-s)}
+html[data-theme="clay"] #bRate .roff:hover{background:var(--terra-cord)}
+html[data-theme="clay"] .rstop{color:var(--accent2);font-weight:800}
+html[data-theme="clay"] .rmode.last{box-shadow:var(--clay-s);outline:1.5px dashed rgba(255,250,240,.75);outline-offset:-6px}
 
 @media (prefers-reduced-motion: reduce){
   html[data-theme="clay"] *{animation:none !important;transition:none !important}
