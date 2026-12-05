@@ -358,6 +358,7 @@ class ImageRec:
     screen: tuple | None = None   # где на экране был снимок (l, t, r, b), если это снимок окна
     hwnd: int | None = None       # окно, которое снимали
     win: tuple | None = None      # где было это окно целиком в момент снимка
+    title: str = ""               # заголовок окна в момент снимка: поменялся, значит, вид другой
 
     def public(self) -> dict:
         return {"id": self.id, "url": self.url, "w": self.w, "h": self.h, "label": self.label}

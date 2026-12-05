@@ -1316,6 +1316,8 @@ if IS_WINDOWS:
     user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, wintypes.LPVOID]
     user32.SetTimer.restype = ctypes.c_size_t
     user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
+    user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
     user32.GetDC.argtypes = [wintypes.HWND]
     user32.GetDC.restype = wintypes.HDC
     user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -1342,6 +1344,7 @@ WS_EX_TOOLWINDOW = 0x00000080    # нет кнопки в панели зада�
 WS_EX_NOACTIVATE = 0x08000000    # не забирает фокус у Illustrator
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = -1
+WDA_EXCLUDEFROMCAPTURE = 0x00000011  # окно видно на мониторе, но не попадает в снимки экрана (Windows 10 2004+)
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
 WM_TIMER, WM_APP = 0x0113, 0x8000
 ULW_ALPHA, AC_SRC_OVER, AC_SRC_ALPHA = 0x02, 0x00, 0x01
@@ -1368,6 +1371,7 @@ class ScreenOverlay:
         self._proc = None
         self._anim = None       # идущая анимация: {"kind": "fade"|"draw"|"live", "step": n, ...}
         self._seconds = 0.0
+        self.capture_safe = False  # окно пометок не попадает в снимки экрана: можно сравнивать вид в окне
 
     # ---------- снаружи
     @property
@@ -1466,6 +1470,12 @@ class ScreenOverlay:
                 log.error("overlay: окно не создалось, код %s", ctypes.get_last_error())
                 return
             user32.SetTimer(self._hwnd, 1, 250, None)
+            try:  # свои пометки не должны попадать ни в снимки, ни в сравнение вида в окне
+                self.capture_safe = bool(user32.SetWindowDisplayAffinity(self._hwnd, WDA_EXCLUDEFROMCAPTURE))
+            except Exception:
+                self.capture_safe = False
+            if not self.capture_safe:
+                log.info("overlay: this Windows cannot exclude the marks window from captures")
         finally:
             self._ready.set()
         self._drain()

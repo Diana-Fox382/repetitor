@@ -151,6 +151,9 @@ fake_overlay = types.SimpleNamespace(available=True, visible=False,
 api = types.SimpleNamespace(_overlay=fake_overlay, _cfg={"screen_marks_seconds": 20}, _sync_lock=threading.Lock(),
                             _voice=None, _voice_plan=[], _voice_heard=0, _marks_sync=False, _js=lambda *a: None)
 api._voice_holds = lambda live: tutor.Api._voice_holds(api, live)
+api._view_watch, api._own = None, lambda: None
+api._make_watch = lambda rec, snap, base: tutor.Api._make_watch(api, rec, snap, base)
+api._stop_watch = lambda: tutor.Api._stop_watch(api)
 tutor.wincapture.IS_WINDOWS = False      # окно не проверяем: под Linux его нет
 res = tutor.Api.show_marks(api, keys[0])
 check("show_marks draws and shows", res == {"ok": True, "seconds": 20.0} and shown
@@ -207,6 +210,53 @@ api._voice = types.SimpleNamespace(speaking=False)
 tutor.Api.show_marks(api, gkeys[0], sync=True)
 check("voice silent: nothing waits", shown_kw[-1]["live"].held == set() and not api._marks_sync)
 api._voice_plan, api._voice_heard, api._voice = [], 0, None
+
+# вид в окне: пока она ждала ответ, холст приблизили -> пометки на экран не идут; потом сторож
+import random  # noqa: E402
+from PIL import ImageDraw  # noqa: E402
+
+random.seed(5)
+busy = Image.new("RGB", (1280, 720), (255, 238, 242))
+dr = ImageDraw.Draw(busy)
+for _ in range(120):
+    x0, y0 = random.randint(0, 1200), random.randint(0, 650)
+    dr.ellipse((x0, y0, x0 + random.randint(30, 120), y0 + random.randint(30, 100)),
+               fill=(random.randint(120, 255), random.randint(80, 220), 160), outline=(97, 40, 53), width=4)
+vsnap = store.add(busy, "окно «Кот.ai @ 66,67 %»")
+vsnap.screen, vsnap.hwnd = rect, None
+vkeys = []
+core.render_reply("```overlay 1\n" + marks + "\n```", [vsnap], vkeys)
+zoomed = busy.resize((1600, 900)).crop((160, 90, 1440, 810))
+notices, hidden_calls = [], []
+fake_overlay.capture_safe = True
+fake_overlay.hide = lambda wait=False: hidden_calls.append(1)
+api._js = lambda fn, *a: notices.append((fn, a))
+tutor.wincapture.IS_WINDOWS = False
+real_grab = tutor.wincapture.grab
+tutor.wincapture.grab = lambda r: zoomed
+n_shown = len(shown)
+res = tutor.Api.show_marks(api, vkeys[0])
+check("view changed since the snapshot: not shown, explained, the chat keeps the marks",
+      res.get("view_changed") and "Вид в окне поменялся" in res["error"] and len(shown) == n_shown, str(res))
+tutor.wincapture.grab = lambda r: busy
+res = tutor.Api.show_marks(api, vkeys[0])
+w = api._view_watch
+check("same view: shown, and the watch starts", res.get("ok") and w is not None and w.running and w.pixels)
+w.on_change("big")
+check("watch saw a change: marks hidden, the window told why", hidden_calls and not api._view_watch
+      and ("marksShown", (False,)) in notices and any(fn == "notice" and "Вид в окне" in a[0] for fn, a in notices))
+res = tutor.Api.show_marks(api, vkeys[0])
+w2 = api._view_watch
+tutor.Api._hide_overlay(api)
+check("hiding the marks stops the watch", api._view_watch is None and not w2.running)
+fake_overlay.capture_safe = False
+tutor.Api.show_marks(api, vkeys[0])
+check("Windows without capture exclusion: the watch checks only the title", api._view_watch and not api._view_watch.pixels)
+tutor.Api._stop_watch(api)
+tutor.wincapture.grab = real_grab
+fake_overlay.hide = lambda wait=False: None
+del fake_overlay.capture_safe
+api._js = lambda *a: None
 del shown[1:], shown_kw[1:]
 check("unknown marks explained", "недоступны" in tutor.Api.show_marks(api, "nope")["error"])
 tutor.wincapture.IS_WINDOWS = True
@@ -391,6 +441,10 @@ class FakeU:
         self.killed = getattr(self, "killed", 0) + 1
         return 1
 
+    def SetWindowDisplayAffinity(self, hwnd, mode):
+        self.affinity = mode
+        return 1
+
     def PostMessageW(self, hwnd, msg, wp, lp):
         self.msgs.append(msg)
         return 1
@@ -493,6 +547,7 @@ check("win: click-through, topmost, no taskbar, no focus",
 check("win: painted at the marks place with per-pixel alpha",
       fu.painted and fu.painted[-1][:4] == (x0, y0, img.size[0], img.size[1]) and fu.painted[-1][4] == 1, str(fu.painted))
 check("win: shown", fu.visible and win.visible)
+check("win: marks window kept out of screen captures", win.capture_safe and fu.affinity == ov.WDA_EXCLUDEFROMCAPTURE)
 check("win: picture bytes copied", fg.buf is not None and any(fg.buf.raw[3::4]))
 fu.target = (1820, 100, 3740, 1180)          # окно Illustrator сдвинули
 fu.msgs.append(ov.WM_TIMER)

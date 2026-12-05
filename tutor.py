@@ -75,6 +75,7 @@ try:
     import overlay
     import speech_text
     import updates
+    import viewwatch
     import voice
     import webview
     import winframe
@@ -106,7 +107,8 @@ class Api:
         self._own_hwnd = None  # окно репетитора в Windows, узнаём перед показом
         self._chrome_theme = None  # тема, которую сейчас примеряют в настройках
         self._overlay = overlay.ScreenOverlay(rect_of=wincapture.window_rect)
-        self._overlay.on_hidden = lambda: self._js("marksShown", False)
+        self._overlay.on_hidden = self._marks_gone
+        self._view_watch = None     # следит, тот ли вид в окне под пометками
         # живые пометки и голос: фразы устной части этого ответа и сколько из них уже зазвучало
         self._sync_lock = threading.Lock()
         self._voice_plan: list[str] = []
@@ -261,7 +263,7 @@ class Api:
         self._save_chat()
         if self._voice:
             self._voice.stop_speaking()
-        self._overlay.hide()
+        self._hide_overlay()
         try:
             return {"ok": True, "chat": self._open_chat(str(chat_id))}
         except FileNotFoundError:
@@ -293,7 +295,7 @@ class Api:
             self._chat_id = None
         self._conv.clear()
         self._next_step = self._next_turn = None
-        self._overlay.hide()
+        self._hide_overlay()
         if self._voice:
             self._voice.stop_speaking()
 
@@ -464,13 +466,39 @@ class Api:
         prepare = getattr(self._overlay, "prepare", None)
         if prepare:  # окно запускаем до замка: голос, который ждёт замка перед фразой, его не ждёт
             prepare()
+        watch = self._make_watch(rec, snap, tuple(getattr(rec, "win", None) or snap))
+        if watch:  # пока она ждала ответ, вид в окне мог поменяться: тогда пометки встали бы мимо
+            try:
+                with wincapture.physical_pixels():
+                    verdict = watch.check_once()
+            except Exception:
+                log.exception("view check")
+                verdict = None
+            if verdict:
+                log.info("marks not shown, view changed: %s %s", verdict, watch.last)
+                return {"error": "Вид в окне поменялся после снимка (прокрутка, масштаб или другое окно), "
+                                 "пометки встали бы мимо. Они есть на картинке в чате. Верни вид как на снимке "
+                                 "и нажми «Показать на экране» или сделай новый снимок.", "view_changed": True}
         with self._sync_lock:  # под замком: фраза, зазвучавшая прямо сейчас, не проскочит мимо
             hold = self._voice_holds(live) if sync else set()
             if hold:
                 live.hold(hold)
                 log.info("marks wait for the voice: %s", sorted(hold))
+            self._stop_watch()
             self._overlay.show(img, x, y, rec.hwnd, follow, seconds, anim=kind, frames=frames, live=live)
             self._marks_sync = bool(hold)
+        if watch:
+            def changed(reason, w=watch):
+                if self._view_watch is not w:
+                    return
+                self._view_watch = None
+                self._overlay.hide()
+                self._js("marksShown", False)
+                self._js("notice", "Вид в окне поменялся (прокрутка, масштаб или другое окно), поэтому пометки "
+                                   "с экрана убраны, чтобы не стоять мимо. На картинке в чате они остались.")
+            watch.on_change = changed
+            self._view_watch = watch
+            watch.start()
         return {"ok": True, "seconds": seconds}
 
     def run_script(self, key: str) -> dict:
@@ -481,7 +509,7 @@ class Api:
         if not code:
             return {"ok": False, "message": "Этот скрипт уже недоступен: он из старого ответа."}
         if self._overlay.visible:
-            self._overlay.hide(wait=True)
+            self._hide_overlay(wait=True)
             self._js("marksShown", False)
         ok, msg = illustrator.run(code)
         log.info("run_script %s: %s %s", key, ok, msg[:200])
@@ -521,6 +549,7 @@ class Api:
                f'<text x="{w / 2}" y="35" font-size="17" text-anchor="middle" fill="#ffffff">{safe}</text>')
         res = overlay.render_marks(svg, w, h, rect)
         if res:
+            self._stop_watch()  # окно пометок занято показом мышкой
             self._overlay.show(res[0], res[1], res[2], None, None, 0)
 
     def _mouse_worker(self, key: str, task: str, hwnd: int, label: str) -> None:
@@ -562,7 +591,7 @@ class Api:
                 wincapture.focus_window(hwnd)
                 time.sleep(0.25)
                 rect = wincapture.window_rect(hwnd)
-                self._overlay.hide(wait=True)
+                self._hide_overlay(wait=True)
                 img = wincapture.grab(rect)
                 rec = self._store.add(img, label)
                 rec.screen, rec.hwnd = tuple(rect), hwnd
@@ -613,14 +642,68 @@ class Api:
             summary = f"Что-то пошло не так: {e}"
         finally:
             watching.set()
-            self._overlay.hide()
+            self._hide_overlay()
             self._window.show()
             self._mouse_running = False
             self._js("mouseDone", key, ok, summary, len(steps))
 
     def hide_marks(self) -> bool:
-        self._overlay.hide()
+        self._hide_overlay()
         return True
+
+    def _hide_overlay(self, wait: bool = False) -> None:
+        self._stop_watch()
+        self._overlay.hide(wait=wait)
+
+    def _stop_watch(self) -> None:
+        w, self._view_watch = self._view_watch, None
+        if w:
+            w.stop()
+
+    def _marks_gone(self) -> None:
+        """Пометки исчезли сами (время вышло, окно закрыли или поменяли размер)."""
+        self._stop_watch()
+        self._js("marksShown", False)
+
+    def _make_watch(self, rec, snap: tuple, base: tuple):
+        """Сторож вида в окне для пометок этого снимка (или None, если сравнивать не с чем)."""
+        try:
+            import base64 as b64
+            import io
+            from PIL import Image
+            ref = Image.open(io.BytesIO(b64.b64decode(rec.b64)))
+            ref.load()
+        except Exception:
+            log.exception("view watch: snapshot")
+            return None
+        hwnd = rec.hwnd if wincapture.IS_WINDOWS else None
+
+        def region():
+            if not hwnd:
+                return snap
+            if not wincapture.user32.IsWindow(hwnd) or wincapture.user32.IsIconic(hwnd):
+                return None
+            now = tuple(wincapture.window_rect(hwnd))
+            if (now[2] - now[0], now[3] - now[1]) != (base[2] - base[0], base[3] - base[1]):
+                return None  # размер поменялся: пометки и так уберутся
+            dx, dy = now[0] - base[0], now[1] - base[1]
+            return (snap[0] + dx, snap[1] + dy, snap[2] + dx, snap[3] + dy)
+
+        def title():
+            try:
+                if not hwnd or not wincapture.user32.IsWindow(hwnd):
+                    return None
+                return wincapture.window_title(hwnd)
+            except Exception:
+                return None
+
+        def own_rect():
+            own = self._own()
+            return tuple(wincapture.window_rect(own)) if own else None
+
+        return viewwatch.Watch(ref, region, title, getattr(rec, "title", "") or "", own_rect, wincapture.grab,
+                               None, pixels=bool(getattr(self._overlay, "capture_safe", False)),
+                               wrap=wincapture.physical_pixels)
 
     def stop(self) -> bool:
         self._cancel.set()
@@ -634,7 +717,7 @@ class Api:
             self._chat_id = None
         self._conv.clear()
         self._next_step = self._next_turn = None
-        self._overlay.hide()
+        self._hide_overlay()
         if self._voice:
             self._voice.stop_speaking()
         return True
@@ -1146,7 +1229,7 @@ class Api:
             log.info("capture mode=%s label=%s rect=%s target=%s popup=%s dpi=%s", mode, label, rect,
                      wincapture.window_info(target), wincapture.window_info(popup), wincapture.dpi_awareness())
             if self._overlay.visible:  # свои пометки на снимок не нужны
-                self._overlay.hide(wait=True)
+                self._hide_overlay(wait=True)
                 self._js("marksShown", False)
             own = self._own()
             hide = bool(own) and wincapture.rects_overlap(wincapture.window_rect(own), rect)
@@ -1161,6 +1244,7 @@ class Api:
             rec = self._store.add(img, label)
             rec.screen = tuple(rect)
             rec.hwnd = target if target and is_window else None
+            rec.title = wincapture.window_title(rec.hwnd) if rec.hwnd else ""
             if rec.hwnd:  # где было окно целиком: снимок мог обрезаться краем экрана
                 rec.win = tuple(wincapture.window_rect(rec.hwnd))
             log.info("capture saved: screen=%s win=%s hwnd=%s", rec.screen, rec.win, rec.hwnd)
