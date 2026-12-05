@@ -514,6 +514,82 @@ first, second = api.ready(), api.ready()
 check("window told about finished update once", first.get("updated", {}).get("to") == "1.0.1" and "updated" not in second)
 check("version in info", first.get("version") and first.get("update_check") is False)
 
+# ------------------------------------------------------------------ история разговоров
+api._busy = False
+api.new_chat()
+before = {i["id"] for i in api.history_list()["items"]}
+win.calls.clear()
+att2 = api.add_image(data_url, "окно «Adobe Illustrator»")
+api.send("Почему кончик круглый?", [att2["id"]])
+wait_idle(api)
+hl = api.history_list()
+cur = [i for i in hl["items"] if i["current"]]
+check("history: the answered question is saved as the current chat",
+      len(cur) == 1 and cur[0]["title"] == "Почему кончик круглый?" and cur[0]["count"] == 2 and cur[0]["images"] == 1
+      and (tutor.HISTORY_DIR / cur[0]["id"] / "chat.json").exists(), str(hl)[:300])
+first_id = cur[0]["id"]
+api.send("А теперь?", [])
+wait_idle(api)
+check("history: the next answer goes to the same chat", api.history_list()["items"][0]["count"] == 4
+      and api._chat_id == first_id)
+api.new_chat()
+check("new chat: the old one stays in history, nothing is open", api._chat_id is None
+      and first_id in {i["id"] for i in api.history_list()["items"]})
+api.send("Вопрос во втором разговоре", [])
+wait_idle(api)
+second_id = api._chat_id
+check("second chat saved separately", second_id and second_id != first_id
+      and len({i["id"] for i in api.history_list()["items"]} - before) == 2)
+r = api.history_open(first_id)
+msgs = r.get("chat", {}).get("messages", [])
+check("open an old chat: four messages, the picture, ready answers",
+      r.get("ok") and [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
+      and msgs[0]["atts"] and msgs[0]["atts"][0]["url"].startswith("tmp/") and 'class="annot"' in msgs[1]["html"]
+      and api._chat_id == first_id and len(api._conv.snapshot()) == 4, str(r)[:300])
+check("old snapshot: marks only in the chat (no screen binding)", "data-screen" not in msgs[1]["html"])
+check("picture of the old chat is back in the window folder and in the store",
+      (tutor.TMP_DIR / msgs[0]["atts"][0]["url"].split("/")[1]).exists() and api._store.get(msgs[0]["atts"][0]["id"]))
+LAST.clear()
+api.send("Продолжим старый разговор", [])
+wait_idle(api)
+body_msgs = LAST.get("body", {}).get("messages", [])
+check("continuing an old chat: the model gets its earlier turns", len([m for m in body_msgs if m["role"] != "system"]) == 5,
+      str(len(body_msgs)))
+check("same chat open again: no reload", api.history_open(first_id).get("same") is True)
+api._busy = True
+check("no switching while answering", "отвечаю" in api.history_open(second_id).get("error", ""))
+api._busy = False
+r = api.history_delete(second_id)
+check("delete another chat", r == {"ok": True, "current": False} and second_id not in {i["id"] for i in api.history_list()["items"]})
+r = api.history_delete(first_id)
+check("delete the open chat: the conversation is cleared too", r["current"] and api._chat_id is None
+      and api._conv.all_turns() == [])
+api.send("Перед перезапуском", [])
+wait_idle(api)
+resume_id = api._chat_id
+api2 = tutor.Api()
+api2._window = FakeWindow()
+api2._started.set()
+info2 = api2.ready()
+check("restart within three hours: the last chat continues", info2.get("chat", {}).get("id") == resume_id
+      and len(info2["chat"]["messages"]) == 2 and api2._chat_id == resume_id)
+check("resume happens once", "chat" not in api2.ready())
+api3 = tutor.Api()
+api3._window = FakeWindow()
+api3._started.set()
+api3._cfg["history_resume_hours"] = 0
+check("resume can be switched off in config", "chat" not in api3.ready() and api3._chat_id is None)
+api.new_chat()
+api.save_settings({"history": False})
+n_before = len(api.history_list()["items"])
+api.send("Без истории", [])
+wait_idle(api)
+check("history off in settings: nothing new is saved", len(api.history_list()["items"]) == n_before
+      and api.history_list()["enabled"] is False and api._info()["history"] is False)
+api.save_settings({"history": True})
+r = api.history_clear()
+check("clear all", r["ok"] and api.history_list()["items"] == [])
+
 api._on_closed()
 check("tmp cleaned on close", not tutor.TMP_DIR.exists())
 

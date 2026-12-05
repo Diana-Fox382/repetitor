@@ -142,8 +142,19 @@ textarea::placeholder{color:#7d767b}
 #lb .big{width:min(1700px,100%);max-height:100%;overflow:auto}
 #lb .big figure{margin:0;cursor:zoom-out}
 
-#set{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
-#set.open{display:flex}
+#set,#hist{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
+#set.open,#hist.open{display:flex}
+/* история разговоров */
+#hList{display:flex;flex-direction:column;gap:6px;margin:4px 0 2px}
+.hitem{display:flex;align-items:center;gap:8px;padding:9px 8px 9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);cursor:pointer}
+.hitem:hover{border-color:#5d4c54}
+.hitem.cur{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.hitem .hx{flex:1;min-width:0}
+.hitem .ht{font-size:13.5px;line-height:1.32;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.hitem .hm{font-size:11.5px;color:var(--muted);margin-top:3px}
+.hitem .act{flex:none}
+.hempty{color:var(--muted);font-size:12.5px;padding:8px 2px}
+.hday{font-size:11.5px;color:var(--muted);margin:8px 2px 0;text-transform:none}
 .card{width:100%;max-width:430px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px}
 .card h3{margin:0 0 4px;font-size:15px}
 .card .sub{margin:0 0 14px;color:var(--muted);font-size:12.5px}
@@ -272,6 +283,7 @@ body.voice .act[data-act=speak]{display:grid}
 <div class="top">
   <div class="brand"><b></b><span>Репетитор</span></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
+  <button class="ib" id="bHist" title="История разговоров"><svg class="i" viewBox="0 0 24 24"><path d="M3.8 12.5A8.3 8.3 0 1 0 6.3 6"/><path d="M3.6 4.4v4.3h4.3"/><path d="M12 7.6V12l3 1.9"/></svg></button>
   <button class="ib" id="bNew" title="Новый разговор"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <button class="ib" id="bPin" title="Поверх всех окон"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8"/></svg></button>
   <button class="ib" id="bSet" title="Подключение и настройки"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button>
@@ -324,6 +336,18 @@ body.voice .act[data-act=speak]{display:grid}
 <div class="rz" data-edge="n"></div><div class="rz" data-edge="s"></div><div class="rz" data-edge="w"></div><div class="rz" data-edge="e"></div>
 <div class="rz" data-edge="nw"></div><div class="rz" data-edge="ne"></div><div class="rz" data-edge="sw"></div><div class="rz" data-edge="se"></div>
 
+<div id="hist">
+  <div class="card">
+    <h3>История разговоров</h3>
+    <p class="sub" id="hSub">Разговоры со снимками хранятся у тебя на компьютере, в папке history рядом с программой.</p>
+    <div id="hList"></div>
+    <div class="btns">
+      <button class="btn" id="hClear" type="button">Удалить все</button>
+      <button class="btn primary" id="hClose" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
 <div id="set">
   <div class="card">
     <h3>Программа</h3>
@@ -351,6 +375,8 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="sAnim">Как появляются пометки</label>
       <select id="sAnim"><option value="live">Живо: по очереди, линии рисуются</option><option value="calm">Спокойно: плавно проявляются</option><option value="off">Сразу, без анимации</option></select>
       <small>Живые пометки идут по номерам: линии прорисовываются, номера выскакивают. На экране пункты ждут голоса: он говорит «первое», и появляется пункт 1. В пошаговом показе вокруг цели расходятся волны.</small></div>
+    <div class="f chk"><label><input type="checkbox" id="sHist"> Сохранять разговоры в историю</label>
+      <small>Разговоры со снимками лежат у тебя на компьютере, в папке history. Если открыть репетитор в течение трёх часов, разговор продолжится; старые открываются кнопкой с часами вверху.</small></div>
     <div class="f"><label for="sTheme">Оформление</label>
       <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option></select>
       <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
@@ -1147,6 +1173,7 @@ async function openSettings(){
   $('#vGender').value = ['male', 'female', 'none'].indexOf(s.voice_gender) >= 0 ? s.voice_gender : 'auto';
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
+  $('#sHist').checked = s.history !== false;
   syncEngine(); syncGender();
   if (s.voice) S.info.voice = s.voice;
   renderVoiceStatus();
@@ -1182,7 +1209,8 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
                           capture: $('#sCapture').value, window_frame: $('#sFrame').value,
-                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value}, voiceForm());
+                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value,
+                          history: $('#sHist').checked}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1238,8 +1266,97 @@ input.addEventListener('input', () => { autosize(); updateSend(); });
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();
+  clearChat(); toast('Начали новый разговор');
+};
+function clearChat(){
   S.editing = null; S.afterStop = null; S.last = null;
-  log.innerHTML = ''; log.appendChild(emptyTpl.cloneNode(true)); applyHint(); toast('Начали новый разговор');
+  log.innerHTML = ''; log.appendChild(emptyTpl.cloneNode(true)); applyHint();
+}
+function renderChat(chat){  // разговор из истории: вопросы с картинками и готовые ответы, без анимаций
+  const msgs = (chat && chat.messages) || [];
+  clearChat();
+  if (!msgs.length) return;
+  hideEmpty();
+  let review = null;
+  msgs.forEach(x => {
+    if (x.role === 'user'){
+      const m = addUser(x.text, x.atts || []);
+      m.dataset.turn = x.turn; setReviewBadge(m, x.review); review = x.review || null;
+    } else {
+      const m = document.createElement('div'); m.className = 'msg ai'; m.dataset.turn = x.turn;
+      m.innerHTML = whoHtml(review) + '<div class="body"><div class="md">' + x.html + '</div></div>';
+      log.appendChild(m); wire(m);
+      m.appendChild(actsEl(['copy', 'regen', 'speak', 'del'], false));
+    }
+  });
+  document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
+  markLast(); toBottom(true);
+}
+const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+function whenText(sec){
+  const d = new Date(sec * 1000), now = new Date();
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return 'сегодня, ' + hm;
+  if (diff === 1) return 'вчера, ' + hm;
+  return d.getDate() + ' ' + MONTHS[d.getMonth()] + (d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : '') + ', ' + hm;
+}
+function plural(n, one, few, many){
+  const a = Math.abs(n) % 100, b = a % 10;
+  return n + ' ' + (a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many);
+}
+function sizeText(bytes){ const mb = bytes / 1048576; return mb >= 10 ? Math.round(mb) + ' МБ' : (mb >= 0.1 ? mb.toFixed(1).replace('.', ',') + ' МБ' : 'меньше 0,1 МБ'); }
+async function openHistory(){
+  if (!api()) return;
+  const r = await api().history_list();
+  const list = $('#hList'); list.innerHTML = '';
+  if (r && r.error){ list.innerHTML = '<div class="hempty"></div>'; list.firstChild.textContent = r.error; }
+  const items = (r && r.items) || [];
+  if (!r.error && !items.length) list.innerHTML = '<div class="hempty">' + (r.enabled === false
+    ? 'История выключена в настройках, поэтому здесь пусто.' : 'Пока пусто. Разговоры появятся здесь после первого ответа.') + '</div>';
+  items.forEach(it => {
+    const row = document.createElement('div'); row.className = 'hitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
+    row.innerHTML = '<div class="hx"><div class="ht"></div><div class="hm"></div></div>';
+    row.querySelector('.ht').textContent = it.title || 'Разговор';
+    const prog = it.program === '1c' ? '1С' : 'Illustrator';
+    row.querySelector('.hm').textContent = whenText(it.updated) + ' · ' + plural(it.count, 'сообщение', 'сообщения', 'сообщений')
+      + (it.images ? ' · ' + plural(it.images, 'снимок', 'снимка', 'снимков') : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
+    const del = actsEl(['del'], false).firstChild; del.title = 'Удалить этот разговор'; row.appendChild(del);
+    del.onclick = async e => {
+      e.stopPropagation();
+      if (!confirmTap(del, 'Удалить?')) return;
+      const d = await api().history_delete(it.id);
+      if (d && d.error){ toast(d.error, 4000); return; }
+      row.remove();
+      if (d && d.current){ clearChat(); toast('Разговор удалён, начали новый'); } else toast('Разговор удалён');
+      if (!list.querySelector('.hitem')) openHistory();
+    };
+    row.onclick = async () => {
+      const o = await api().history_open(it.id);
+      if (o && o.error){ toast(o.error, 4500); return; }
+      if (!o.same) renderChat(o.chat);
+      closeHistory();
+    };
+    list.appendChild(row);
+  });
+  $('#hSub').textContent = 'Разговоры со снимками хранятся у тебя на компьютере, в папке history рядом с программой.'
+    + (items.length ? ' Сейчас там ' + sizeText(r.size || 0) + (r.max_mb ? ', предел ' + Math.round(r.max_mb) + ' МБ: самые старые удаляются сами.' : '.') : '');
+  $('#hClear').style.display = items.length ? '' : 'none';
+  $('#hist').classList.add('open');
+}
+const closeHistory = () => $('#hist').classList.remove('open');
+$('#bHist').onclick = () => { if ($('#hist').classList.contains('open')) closeHistory(); else openHistory(); };
+$('#hClose').onclick = closeHistory;
+$('#hist').addEventListener('click', e => { if (e.target.id === 'hist') closeHistory(); });
+$('#hClear').onclick = async () => {
+  const b = $('#hClear');
+  if (b.dataset.armed !== '1'){ b.dataset.armed = '1'; b.textContent = 'Точно удалить все?'; setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Удалить все'; }, 4000); return; }
+  b.dataset.armed = ''; b.textContent = 'Удалить все';
+  const r = await api().history_clear();
+  if (r && r.error){ toast(r.error, 4000); return; }
+  if (r && r.current) clearChat();
+  toast('История очищена'); openHistory();
 };
 $('#bPin').onclick = async () => {
   const v = !S.info.on_top; S.info.on_top = v; $('#bPin').classList.toggle('on', v);
@@ -1271,8 +1388,8 @@ $('#bVoice').onclick = async () => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#ratePop').hidden){ closeRate(); return; }
   if (e.key === 'Escape'){
-    const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open');
-    $('#lb').classList.remove('open'); closeSettings();
+    const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open') || $('#hist').classList.contains('open');
+    $('#lb').classList.remove('open'); closeSettings(); closeHistory();
     if (!open && S.speaking && api()) api().stop_speaking();
   }
 });
@@ -1481,6 +1598,7 @@ window.addEventListener('pywebviewready', async () => {
   try {
     const info = await api().ready();
     app.setInfo(info);
+    if (info.chat && info.chat.messages && info.chat.messages.length){ renderChat(info.chat); toast('Продолжаем прошлый разговор', 2600); }
     if (info.updated) updated(info.updated);
     if (info.needs_setup) openSettings();
   } catch (e) { toast('Не получилось связаться с программой: ' + e, 5000); }

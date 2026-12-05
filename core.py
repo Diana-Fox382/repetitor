@@ -228,6 +228,9 @@ DEFAULTS: dict = {
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
     "window_frame": "custom",        # custom: своя шапка окна в цветах темы; system: рамка Windows
     "friendly": False,               # тёплый режим: общаться нежно, как близкий друг
+    "history": True,                 # сохранять разговоры в папку history
+    "history_max_mb": 1000,          # больше этого старые разговоры удаляются сами
+    "history_resume_hours": 3,       # если открыть репетитор раньше, прошлый разговор продолжится
     "review_mode": "",               # кто сейчас отвечает: strict, soft, loving, fan или пусто
     "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
     "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
@@ -434,6 +437,11 @@ class ImageStore:
         with self._lock:
             return self._items.get(id_)
 
+    def put(self, rec: ImageRec) -> None:
+        """Картинка из истории: снова доступна по номеру."""
+        with self._lock:
+            self._items[rec.id] = rec
+
 
 # --------------------------------------------------------------------------
 # Разговор
@@ -447,6 +455,7 @@ class Turn:
     id: int = 0                    # номер реплики, его знает и окно: по нему правят и удаляют
     review: str | None = None      # вопрос с кнопки «Оценить работу»: какой режим выбран
     at: float = 0.0                # когда реплика появилась (для тёплого режима)
+    usage: dict | None = None      # сколько токенов ушло на этот ответ (и сколько это стоит)
 
 
 class Conversation:
@@ -456,8 +465,15 @@ class Conversation:
     def __init__(self, max_turns: int = 40):
         self.max_turns = max_turns
         self._turns: list[Turn] = []
+        self._archive: list[Turn] = []  # старые реплики: модель их уже не видит, а лента и история хранят
         self._lock = threading.Lock()
         self._next_id = 1
+
+    def _trim(self) -> None:
+        while len(self._turns) > self.max_turns:
+            self._archive.append(self._turns.pop(0))
+        while self._turns and self._turns[0].role != "user":
+            self._archive.append(self._turns.pop(0))
 
     def add(self, turn: Turn) -> int:
         with self._lock:
@@ -466,11 +482,21 @@ class Conversation:
             turn.id = self._next_id
             self._next_id += 1
             self._turns.append(turn)
-            while len(self._turns) > self.max_turns:
-                self._turns.pop(0)
-            while self._turns and self._turns[0].role != "user":
-                self._turns.pop(0)
+            self._trim()
             return turn.id
+
+    def load(self, turns: list[Turn]) -> None:
+        """Разговор из истории: реплики с их номерами, модель увидит последние max_turns."""
+        with self._lock:
+            ordered = sorted((t for t in turns if t.role in ("user", "assistant")), key=lambda t: t.id)
+            self._archive, self._turns = [], ordered
+            self._trim()
+            self._next_id = max((t.id for t in ordered), default=0) + 1
+
+    def all_turns(self) -> list[Turn]:
+        """Все реплики ленты, и старые тоже: так разговор сохраняется в историю."""
+        with self._lock:
+            return list(self._archive) + list(self._turns)
 
     def pop_last_user(self) -> None:
         with self._lock:
@@ -480,6 +506,7 @@ class Conversation:
     def clear(self) -> None:
         with self._lock:
             self._turns.clear()
+            self._archive.clear()
 
     def snapshot(self) -> list[Turn]:
         with self._lock:
@@ -498,6 +525,7 @@ class Conversation:
             keep = [t for t in self._turns if t.id < turn_id]
             gone = len(self._turns) - len(keep)
             self._turns = keep
+            self._archive = [t for t in self._archive if t.id < turn_id]
             return gone
 
     def remove(self, ids) -> int:
@@ -507,8 +535,11 @@ class Conversation:
             keep = [t for t in self._turns if t.id not in drop]
             gone = len(self._turns) - len(keep)
             self._turns = keep
+            old = len(self._archive)
+            self._archive = [t for t in self._archive if t.id not in drop]
+            gone += old - len(self._archive)
             while self._turns and self._turns[0].role != "user":
-                self._turns.pop(0)
+                self._archive.append(self._turns.pop(0))
             return gone
 
     def last_role(self) -> str | None:

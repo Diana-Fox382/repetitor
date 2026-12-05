@@ -26,10 +26,11 @@ CONFIG_PATH = APP_DIR / "config.json"
 PROMPT_PATH = APP_DIR / "prompt.txt"
 VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
 STATE_PATH = APP_DIR / "state.json"
+HISTORY_DIR = APP_DIR / "history"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check", "capture", "window_frame", "friendly", "marks_animation")
+                "update_check", "capture", "window_frame", "friendly", "marks_animation", "history")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -68,6 +69,7 @@ try:
     import wincapture
     wincapture.set_dpi_awareness()
     import core
+    import history
     import illustrator
     import mouse
     import overlay
@@ -124,6 +126,11 @@ class Api:
         self._store = core.ImageStore(TMP_DIR, int(self._cfg["max_image_side"]),
                                       int(self._cfg["max_image_pixels"]))
         self._conv = core.Conversation()
+        # история разговоров: каждый разговор в своей папке history/<номер>/
+        self._history = history.History(HISTORY_DIR, float(self._cfg.get("history_max_mb", 1000) or 0))
+        self._chat_id: str | None = None
+        self._chat_lock = threading.Lock()
+        self._resumed = False
         self._busy = False
         self._cancel = threading.Event()
         self._started = threading.Event()
@@ -157,7 +164,138 @@ class Api:
         info = self._info()
         if self._update_result:  # «Репетитор обновлён до версии …» показываем один раз
             info["updated"], self._update_result = self._update_result, None
+        chat = self._resume_chat()
+        if chat:
+            info["chat"] = chat
         return info
+
+    # ------------------------------------------------------------ история разговоров
+    def _default_questions(self) -> list:
+        return [prog["question"] for prog in core.PROGRAMS.values()] + [self._cfg.get("default_question") or ""]
+
+    def _save_chat(self) -> None:
+        """Записать разговор в историю (если она включена). Ошибка записи уходит только в журнал."""
+        if not self._cfg.get("history", True):
+            return
+        with self._chat_lock:
+            try:
+                turns = self._conv.all_turns()
+                if not turns:
+                    if self._chat_id:
+                        self._history.delete(self._chat_id)
+                        self._chat_id = None
+                    return
+                if not self._chat_id:
+                    self._chat_id = history.new_id(min((t.at for t in turns if t.at), default=None))
+                self._history.save(self._chat_id, turns, core.program_of(self._cfg), self._default_questions())
+            except Exception:
+                log.exception("history save")
+
+    def _resume_chat(self) -> dict | None:
+        """При запуске: недавний разговор (моложе history_resume_hours) продолжается."""
+        if self._resumed:
+            return None
+        self._resumed = True
+        if not self._cfg.get("history", True) or self._conv.all_turns():
+            return None
+        try:
+            last = self._history.latest()
+            hours = float(self._cfg.get("history_resume_hours", 3) or 0)
+            if not last or hours <= 0 or time.time() - last["updated"] > hours * 3600:
+                return None
+            return self._open_chat(last["id"])
+        except Exception:
+            log.exception("history resume")
+            return None
+
+    def _open_chat(self, chat_id: str) -> dict:
+        brief, turns = self._history.load(chat_id, TMP_DIR)
+        self._next_step = self._next_turn = None
+        self._conv.load(turns)
+        self._chat_id = chat_id
+        for t in turns:
+            for r in t.images:
+                self._store.put(r)
+        return self._chat_payload(brief)
+
+    def _chat_payload(self, brief: dict | None = None) -> dict:
+        """Разговор для окна: вопросы с картинками и уже готовые ответы."""
+        msgs = []
+        last_imgs, run_imgs, prev_role, review = [], [], None, None
+        for t in self._conv.all_turns():
+            if t.role == "user":
+                if prev_role != "user":
+                    run_imgs = []
+                run_imgs = run_imgs + list(t.images)
+                if run_imgs:
+                    last_imgs = list(run_imgs)
+                review = t.review
+                msgs.append({"role": "user", "turn": t.id, "text": t.text,
+                             "atts": [r.public() for r in t.images], "review": t.review})
+            else:
+                keys: list = []
+                html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(), next_out=[])
+                msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": review,
+                             "usage": t.usage})
+            prev_role = t.role
+        b = brief or {}
+        return {"id": self._chat_id, "title": b.get("title", ""), "updated": b.get("updated", 0),
+                "messages": msgs}
+
+    def history_list(self) -> dict:
+        try:
+            items = self._history.list()
+        except Exception as e:
+            log.exception("history list")
+            return {"error": f"Не получилось прочитать историю: {e}"}
+        for i in items:
+            i["current"] = i["id"] == self._chat_id
+        return {"items": items, "size": sum(i["size"] for i in items), "enabled": bool(self._cfg.get("history", True)),
+                "max_mb": float(self._cfg.get("history_max_mb", 1000) or 0)}
+
+    def history_open(self, chat_id) -> dict:
+        if self._busy:
+            return {"error": "Подожди, я ещё отвечаю. Разговор откроется, когда договорю."}
+        if str(chat_id) == self._chat_id:
+            return {"ok": True, "chat": self._chat_payload(), "same": True}
+        self._save_chat()
+        if self._voice:
+            self._voice.stop_speaking()
+        self._overlay.hide()
+        try:
+            return {"ok": True, "chat": self._open_chat(str(chat_id))}
+        except FileNotFoundError:
+            return {"error": "Этого разговора уже нет в истории."}
+        except Exception as e:
+            log.exception("history open")
+            return {"error": f"Не получилось открыть разговор: {e}"}
+
+    def history_delete(self, chat_id) -> dict:
+        if self._busy and str(chat_id) == self._chat_id:
+            return {"error": "Подожди, пока я договорю: этот разговор сейчас открыт."}
+        current = str(chat_id) == self._chat_id
+        ok = self._history.delete(str(chat_id))
+        if current:
+            self._forget_current()
+        return {"ok": ok, "current": current}
+
+    def history_clear(self) -> dict:
+        if self._busy:
+            return {"error": "Подожди, пока я договорю."}
+        n = self._history.clear()
+        had = bool(self._chat_id)
+        if had:
+            self._forget_current()
+        return {"ok": True, "removed": n, "current": had}
+
+    def _forget_current(self) -> None:
+        with self._chat_lock:
+            self._chat_id = None
+        self._conv.clear()
+        self._next_step = self._next_turn = None
+        self._overlay.hide()
+        if self._voice:
+            self._voice.stop_speaking()
 
     def send(self, text: str, ids: list, review=None) -> dict:
         """review: режим кнопки «Оценить работу» (strict, soft, loving, fan) или None."""
@@ -211,6 +349,7 @@ class Api:
             n = self._conv.remove(i for i in map(_turn_id, ids or []) if i)
             if self._next_turn and not self._conv.has(self._next_turn):
                 self._next_step = self._next_turn = None  # ответ с шагом удалили: F9 снова просто снимок
+            self._save_chat()
             return {"ok": True, "removed": n}
 
     def speak_turn(self, turn_id) -> dict:
@@ -490,6 +629,9 @@ class Api:
         return True
 
     def new_chat(self) -> bool:
+        self._save_chat()  # прошлый разговор остаётся в истории
+        with self._chat_lock:
+            self._chat_id = None
         self._conv.clear()
         self._next_step = self._next_turn = None
         self._overlay.hide()
@@ -647,7 +789,7 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly"):
+            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history"):
                 new[k] = bool(v)
             elif k == "marks_animation":
                 new[k] = core.marks_animation(v)
@@ -722,6 +864,7 @@ class Api:
             "gender": self._gender(),  # как репетитор сейчас говорит о себе (для «авто» уже решено)
             "voice_gender": self._cfg.get("voice_gender", "auto"),
             "marks_animation": core.marks_animation(self._cfg.get("marks_animation")),
+            "history": bool(self._cfg.get("history", True)),
             "frameless": self._frame_custom,
             "maxed": self._maxed,
         }
@@ -954,6 +1097,7 @@ class Api:
                     done("onStopped")
                 else:
                     done("onError", "Модель прислала пустой ответ. Попробуй ещё раз.", True)
+                self._save_chat()
                 return
             turn = self._conv.add(core.Turn("assistant", text))
             keys: list[str] = []
@@ -967,6 +1111,7 @@ class Api:
             elif truncated:
                 note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
             done("onDone", html, note, turn)
+            self._save_chat()
             if keys and self._cfg.get("screen_marks", True) and not stopped:
                 # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
                 # пометки просто плавно проявляются: номера не приходится ждать
@@ -978,10 +1123,12 @@ class Api:
         except core.ApiError as e:
             self._conv.pop_last_user()
             done("onError", str(e), True)
+            self._save_chat()
         except Exception as e:
             log.exception("answer")
             self._conv.pop_last_user()
             done("onError", f"Что-то пошло не так: {e}. Подробности в tutor.log.", True)
+            self._save_chat()
         finally:
             self._busy = False
 
@@ -1426,6 +1573,7 @@ class Api:
             self._started.set()
 
     def _on_closing(self) -> None:
+        self._save_chat()
         try:  # свёрнутое и развёрнутое окно не запоминаем, остаётся прошлое место
             rect = wincapture.window_normal_rect(self._own())
             if self._maxed:  # развёрнуто своей кнопкой: запоминаем, где окно было до этого
