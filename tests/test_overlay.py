@@ -2,6 +2,7 @@
 import shutil
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -139,22 +140,73 @@ html2 = core.render_reply("```overlay 1\n<circle cx='10' cy='10' r='5' stroke='r
 check("pasted pictures are not shown on the screen", not keys2 and "data-screen" not in html2)
 
 # ------------------------------------------------------------------ показ из репетитора
-shown, shown_kw = [], []
+import threading  # noqa: E402
+
+shown, shown_kw, released = [], [], []
 fake_overlay = types.SimpleNamespace(available=True, visible=False,
                                      show=lambda *a, **k: shown.append(a) or shown_kw.append(k),
-                                     hide=lambda wait=False: None)
-api = types.SimpleNamespace(_overlay=fake_overlay, _cfg={"screen_marks_seconds": 20})
+                                     hide=lambda wait=False: None,
+                                     release=lambda nums: released.append(sorted(nums)),
+                                     release_all=lambda: released.append("all"))
+api = types.SimpleNamespace(_overlay=fake_overlay, _cfg={"screen_marks_seconds": 20}, _sync_lock=threading.Lock(),
+                            _voice=None, _voice_plan=[], _voice_heard=0, _marks_sync=False, _js=lambda *a: None)
+api._voice_holds = lambda live: tutor.Api._voice_holds(api, live)
 tutor.wincapture.IS_WINDOWS = False      # окно не проверяем: под Linux его нет
 res = tutor.Api.show_marks(api, keys[0])
 check("show_marks draws and shows", res == {"ok": True, "seconds": 20.0} and shown
       and shown[-1][3] == 555 and shown[-1][4] == rect and shown[-1][5] == 20.0, str(res))
-check("marks fade in by default", shown_kw[-1] == {"anim": "fade", "frames": None}, str(shown_kw[-1]))
+live = shown_kw[-1].get("live")
+check("marks are live by default: the picture is the end of the animation",
+      shown_kw[-1]["anim"] == "live" and isinstance(live, ov.MarksAnimation) and shown_kw[-1]["frames"] is None
+      and shown[-1][0] is live.final[0] and shown[-1][1:3] == live.final[1:], str(shown_kw[-1]))
+check("plain answer: no ripple", live.ripple is None)
 tutor.Api.show_marks(api, keys[0], "draw")
-check("step answers get draw-on frames", shown_kw[-1]["anim"] == "draw" and len(shown_kw[-1]["frames"]) == ov.DRAW_FRAMES - 1)
-api._cfg["marks_animation"] = False
+check("step answer: live marks with a ripple at the target", shown_kw[-1]["anim"] == "live"
+      and shown_kw[-1]["live"].ripple is not None)
+api._cfg["marks_animation"] = "calm"
+tutor.Api.show_marks(api, keys[0])
+check("calm: marks fade in", shown_kw[-1] == {"anim": "fade", "frames": None, "live": None}, str(shown_kw[-1]))
 tutor.Api.show_marks(api, keys[0], "draw")
-check("animation off in settings: shown at once", shown_kw[-1] == {"anim": None, "frames": None}, str(shown_kw[-1]))
-api._cfg["marks_animation"] = True
+check("calm step answers get draw-on frames", shown_kw[-1]["anim"] == "draw"
+      and len(shown_kw[-1]["frames"]) == ov.DRAW_FRAMES - 1)
+api._cfg["marks_animation"] = "off"
+tutor.Api.show_marks(api, keys[0], "draw")
+check("animation off in settings: shown at once", shown_kw[-1] == {"anim": None, "frames": None, "live": None},
+      str(shown_kw[-1]))
+api._cfg["marks_animation"] = False      # старая галочка в config.json
+tutor.Api.show_marks(api, keys[0])
+check("old 'false' in the config: shown at once", shown_kw[-1]["anim"] is None)
+api._cfg["marks_animation"] = "live"
+real_plan = tutor.overlay.plan_marks
+tutor.overlay.plan_marks = lambda *a, **k: 1 / 0
+res = tutor.Api.show_marks(api, keys[0])
+tutor.overlay.plan_marks = real_plan
+check("live marks failed: shown calmly instead", res.get("ok") and shown_kw[-1]["anim"] == "fade", str(res))
+
+# голос: пункт, который голос назовёт позже, ждёт его
+grouped_marks = '''<g data-n="1"><circle cx="300" cy="200" r="30" fill="none" stroke="#ff3b6b" stroke-width="4"/></g>
+<g data-n="2"><rect x="700" y="400" width="200" height="40" fill="none" stroke="#ff3b6b" stroke-width="3"/></g>'''
+gkeys = []
+core.render_reply("```overlay 1\n" + grouped_marks + "\n```", [snap], gkeys)
+api._voice = types.SimpleNamespace(speaking=True)
+api._voice_plan = ["Первое, обведи кисть.", "Второе, переключи стык.", "И нажми эф девять."]
+api._voice_heard = 1                     # первая фраза уже звучит
+tutor.Api.show_marks(api, gkeys[0], sync=True)
+glive = shown_kw[-1]["live"]
+check("voice sync: point 2 waits for the voice, point 1 does not", glive.held == {2} and api._marks_sync, str(glive.held))
+tutor.Api.show_marks(api, gkeys[0])
+check("re-shown by the button: nothing waits", shown_kw[-1]["live"].held == set())
+tutor.Api.show_marks(api, gkeys[0], sync=True)
+tutor.Api._on_sentence(api, "Второе, переключи стык.")
+check("the phrase with «второе» releases point 2", released[-1] == [2] and api._voice_heard == 2, str(released))
+tutor.Api._on_sentence(api, "посторонняя фраза")
+check("unknown phrase is ignored", released[-1] == [2] and api._voice_heard == 2)
+tutor.Api._on_speaking(api, False)
+check("voice stopped: everything waiting appears", released[-1] == "all" and not api._marks_sync)
+api._voice = types.SimpleNamespace(speaking=False)
+tutor.Api.show_marks(api, gkeys[0], sync=True)
+check("voice silent: nothing waits", shown_kw[-1]["live"].held == set() and not api._marks_sync)
+api._voice_plan, api._voice_heard, api._voice = [], 0, None
 del shown[1:], shown_kw[1:]
 check("unknown marks explained", "недоступны" in tutor.Api.show_marks(api, "nope")["error"])
 tutor.wincapture.IS_WINDOWS = True
@@ -181,6 +233,110 @@ check("real resize still explained", "поменяло размер" in tutor.Ap
 snap.screen, snap.win = rect, None
 tutor.wincapture.user32 = types.SimpleNamespace(IsWindow=lambda h: True, IsIconic=lambda h: True)
 check("minimized window explained", "не видно" in tutor.Api.show_marks(api, keys[0]).get("error", ""))
+
+# ------------------------------------------------------------------ живые пометки: очередь и кадры
+LIVE_MARKS = '''<g data-n="2"><rect x="700" y="300" width="240" height="40" fill="#ff3b6b" fill-opacity="0.15" stroke="#ff3b6b" stroke-width="3"/>
+<path d="M 500 420 L 690 330" stroke="#ff3b6b" stroke-width="4" fill="none"/><path d="M 690 330 L 670 332 L 680 348 Z" fill="#ff3b6b"/>
+<circle cx="960" cy="300" r="16" fill="#ff3b6b"/><text x="960" y="306" font-size="18" fill="#fff" text-anchor="middle">2</text>
+<text x="360" y="450" font-size="24" fill="#ff3b6b" stroke="#ffffff" stroke-width="6" paint-order="stroke">стык обводки</text></g>
+<g data-n="1"><circle cx="160" cy="180" r="26" fill="none" stroke="#ff3b6b" stroke-width="4"/>
+<circle cx="200" cy="150" r="16" fill="#ff3b6b"/><text x="200" y="156" font-size="18" fill="#fff" text-anchor="middle">1</text></g>
+<line x1="100" y1="650" x2="600" y2="200" stroke="#3b82f6" stroke-width="3" stroke-dasharray="10 6"/>'''
+SCR = (0, 0, 1280, 720)
+la = ov.plan_marks(LIVE_MARKS, 1280, 720, SCR)
+kinds = [(u.kind, u.n, u.badge) for u in la.seq]
+check("live: badge circle and digit are one popping mark", ("pop", 1, 1) in kinds and ("pop", 2, 2) in kinds
+      and sum(1 for u in la.seq if u.badge) == 2, str(kinds))
+check("live: unnumbered first, then point 1, then point 2 (even if written in another order)",
+      [u.n for u in la.seq] == sorted([u.n for u in la.seq], key=lambda n: (n is not None, n or 0))
+      and la.seq[0].n is None and la.seq[-1].n == 2, str([u.n for u in la.seq]))
+rels = [u.rel for u in la.seq]
+check("live: each mark starts after the previous, the whole queue within the cap",
+      rels == sorted(rels) and rels[-1] <= ov.CASCADE_MAX_S + 1e-9, str(rels))
+line_u = next(u for u in la.seq if u.kind == "stroke" and u.n == 2 and u.ops[0].tag == "path")
+head_u = next(u for u in la.seq if u.kind == "pop" and u.badge is None)
+check("live: arrowhead pops when the line reaches it, even in a squeezed queue",
+      abs(head_u.rel - (line_u.rel + 0.9 * line_u.dur)) < 0.05, f"{head_u.rel} vs {line_u.rel} + {line_u.dur}")
+dashed_u = next(u for u in la.seq if u.period)
+check("live: dashed line keeps running for a while after it is drawn", dashed_u.period == 16
+      and 1.5 < dashed_u.ants_s < 3.5, str((dashed_u.period, dashed_u.ants_s)))
+T0 = 100.0
+la.start(T0)
+f0 = la.frame(T0)
+check("live: at the very start nothing is visible yet", f0 is not None and ink(f0) == 0 and f0.size == (la.w, la.h))
+inks = []
+for k in range(1, 9):
+    fr = la.frame(T0 + k * 0.25)
+    inks.append(ink(fr) if fr is not None else inks[-1])
+check("live: the drawing grows", inks[0] > 0 and inks[-1] > inks[0] and inks[3] > inks[0], str(inks))
+end = T0 + 10
+fr = la.frame(end)
+check("live: after everything appeared the frame is exactly the final picture",
+      la.finished(end) and fr is not None and fr.tobytes() == la.final[0].tobytes())
+check("live: nothing changes any more -> no new frame", la.frame(end + 0.1) is None)
+ants_t = T0 + dashed_u.rel + dashed_u.dur + 0.2
+lb = ov.plan_marks(LIVE_MARKS, 1280, 720, SCR)
+lb.start(T0)
+fa = lb.frame(ants_t)
+fb = lb.frame(ants_t + 0.12)
+check("live: dashes run (frames differ while the line is already drawn)", fa is not None and fb is not None
+      and fa.tobytes() != fb.tobytes())
+# все ждут голоса, второй пункт назван голосом, потом голос молчит
+lc = ov.plan_marks(LIVE_MARKS, 1280, 720, SCR)
+lc.hold({1, 2})
+lc.start(T0)
+lc.frame(T0 + 5)
+seen = {u.n for u in lc.seq if u.done}
+check("live hold: only unnumbered marks appear while the voice has not named the points", seen == {None}
+      and lc.held == {1, 2}, str(seen))
+lc.release({2}, T0 + 5)
+lc.frame(T0 + 9)
+check("live hold: point 2 still waits for point 1 (order is kept)", {u.n for u in lc.seq if u.done} == {None})
+lc.release({1}, T0 + 9)
+lc.frame(T0 + 9.05)
+fr = lc.frame(T0 + 14)
+check("live hold: after point 1 is named both come in turn", all(u.done for u in lc.seq) and lc.finished(T0 + 14))
+ld = ov.plan_marks(LIVE_MARKS, 1280, 720, SCR)
+ld.hold({2})
+ld.start(T0)
+ld.frame(T0 + ov.HOLD_MAX_S + 0.5)
+ld.frame(T0 + ov.HOLD_MAX_S + 6)
+check("live hold: the voice is not waited for forever", ld.held == set() and ld.finished(T0 + ov.HOLD_MAX_S + 6))
+le = ov.plan_marks(LIVE_MARKS, 1280, 720, SCR)
+le.hold({7})
+check("live hold: numbers that are not on the picture are ignored", le.held == set())
+# пошаговый показ: волна у цели
+STEP_MARK = '<rect x="410" y="96" width="180" height="30" rx="4" fill="none" stroke="#ff3b6b" stroke-width="3"/>'
+ls = ov.plan_marks(STEP_MARK, 1280, 720, SCR, step=True)
+plain = ov.plan_marks(STEP_MARK, 1280, 720, SCR)
+check("step: room for the ripple around the target", ls.ripple is not None and ls.w > plain.w and ls.h > plain.h)
+ls.start(T0)
+u0 = ls.seq[0]
+mid = ls.frame(T0 + u0.dur + 0.3)
+ring = [mid.getpixel((xx, int(111 - ls.y)))[3] for xx in range(0, int(410 - ls.x - 4))]
+check("step: a ring is visible outside the target while the ripple runs", max(ring) > 0, str(ring))
+check("step: not finished while the ripple runs", not ls.finished(T0 + u0.dur + 0.3))
+fr = ls.frame(T0 + 6)
+check("step: after the ripple only the target stays", ls.finished(T0 + 6) and fr is not None
+      and fr.tobytes() == ls.final[0].tobytes())
+# без data-n: пункт по ближайшему кружку с цифрой, подпись у рамки идёт с ней
+NO_N = '''<rect x="900" y="300" width="240" height="40" fill="none" stroke="#ff3b6b" stroke-width="3"/>
+<circle cx="1160" cy="300" r="16" fill="#ff3b6b"/><text x="1160" y="306" font-size="18" fill="#fff" text-anchor="middle">1</text>
+<text x="880" y="290" font-size="22" fill="#ff3b6b">Stroke</text>
+<circle cx="60" cy="180" r="26" fill="none" stroke="#ff3b6b" stroke-width="4"/>
+<circle cx="100" cy="150" r="16" fill="#ff3b6b"/><text x="100" y="156" font-size="18" fill="#fff" text-anchor="middle">2</text>'''
+ln = ov.plan_marks(NO_N, 1280, 720, SCR)
+by_kind = {(u.kind, u.ops[0].tag): u.n for u in ln.seq}
+check("no data-n: marks join the nearest numbered circle, the label follows its frame",
+      by_kind.get(("stroke", "rect")) == 1 and by_kind.get(("text", "text")) == 1
+      and by_kind.get(("stroke", "circle")) == 2 and [u.n for u in ln.seq] == sorted(u.n for u in ln.seq), str(by_kind))
+one = ov.plan_marks(marks, 1280, 720, rect)
+check("plain marks without numbers: one queue in the order of the answer",
+      all(u.n is None for u in one.seq) and [u.order for u in one.seq] == sorted(u.order for u in one.seq))
+check("nothing to draw -> no animation", ov.plan_marks("", 100, 100, (0, 0, 100, 100)) is None)
+t_build = time.perf_counter()
+ov.plan_marks(LIVE_MARKS, 1280, 720, (0, 0, 1920, 1080))
+check("building live marks is quick", time.perf_counter() - t_build < 2.0)
 
 # ------------------------------------------------------------------ окно Windows на подделке
 # Настоящего Windows здесь нет: user32 и gdi32 подменены, а сообщения окна
@@ -384,6 +540,68 @@ win.show(img3, x3, y3, 555, tgt, 0, anim="fade")
 time.sleep(0.2)
 win.hide(wait=True)
 check("hide stops the animation", win._anim is None and not fu.visible)
+
+# живые пометки: кадры просит окно, шаги таймера вызываем вручную, время идёт настоящее
+lw = ov.plan_marks(LIVE_MARKS, 1280, 720, tgt)
+limg, lx, ly = lw.final
+fu.painted.clear()
+fu.timers = []
+win.show(limg, lx, ly, 555, tgt, 0, anim="live", live=lw)
+time.sleep(0.2)
+check("live: first frame painted where the animation lives, live timer started",
+      fu.painted and fu.painted[0][:4] == (lw.x, lw.y, lw.w, lw.h) and (ov.ANIM_TIMER, ov.LIVE_MS) in fu.timers
+      and win._anim and win._anim["kind"] == "live", str(fu.painted[:1]))
+deadline = time.monotonic() + 8
+while win._anim is not None and time.monotonic() < deadline:
+    win._call(win._anim_step)
+    time.sleep(0.04)
+check("live: plays to the end, then the final picture, timer stopped", win._anim is None
+      and len(fu.painted) > 10 and fu.painted[-1][:4] == (lx, ly, limg.size[0], limg.size[1]), str(len(fu.painted)))
+# голос: пункт 2 ждёт; release из потока репетитора доходит до анимации
+lw2 = ov.plan_marks(LIVE_MARKS, 1280, 720, tgt)
+lw2.hold({2})
+win.show(lw2.final[0], lw2.final[1], lw2.final[2], 555, tgt, 0, anim="live", live=lw2)
+time.sleep(0.15)
+win.release([2])
+time.sleep(0.15)
+check("live: release from another thread reaches the animation", lw2.held == set())
+lw3 = ov.plan_marks(LIVE_MARKS, 1280, 720, tgt)
+lw3.hold({1, 2})
+win.show(lw3.final[0], lw3.final[1], lw3.final[2], 555, tgt, 0, anim="live", live=lw3)
+time.sleep(0.15)
+win.release_all()
+time.sleep(0.15)
+check("live: release_all lets everything come", lw3.held == set())
+# время показа считается с момента, когда всё появилось
+lw4 = ov.plan_marks(STEP_MARK, 1280, 720, tgt)
+win.show(lw4.final[0], lw4.final[1], lw4.final[2], 555, tgt, 30, anim="live", live=lw4)
+time.sleep(0.15)
+while win._anim is not None and time.monotonic() < deadline + 8:
+    win._call(win._anim_step)
+    time.sleep(0.04)
+check("live: the 'hide after' time starts when everything has appeared",
+      win._shown and win._shown[5] >= time.monotonic() + 29, str(win._shown and win._shown[5] - time.monotonic()))
+# что-то сломалось в кадре: пометки остаются целиком, анимация останавливается
+lw5 = ov.plan_marks(LIVE_MARKS, 1280, 720, tgt)
+win.show(lw5.final[0], lw5.final[1], lw5.final[2], 555, tgt, 0, anim="live", live=lw5)
+time.sleep(0.15)
+lw5.frame = lambda now: 1 / 0
+fu.painted.clear()
+win._call(win._anim_step)
+time.sleep(0.15)
+check("live: a broken frame falls back to the whole picture", win._anim is None and fu.painted
+      and fu.painted[-1][:2] == (lw5.final[1], lw5.final[2]))
+# окно программы сдвинули посреди анимации: сразу всё целиком на новом месте
+lw6 = ov.plan_marks(LIVE_MARKS, 1280, 720, tgt)
+win.show(lw6.final[0], lw6.final[1], lw6.final[2], 555, tgt, 0, anim="live", live=lw6)
+time.sleep(0.15)
+fu.target = (tgt[0] + 40, tgt[1] + 30, tgt[2] + 40, tgt[3] + 30)
+fu.msgs.append(ov.WM_TIMER)
+time.sleep(0.2)
+check("live: window moved mid-animation -> whole picture at the new place", win._anim is None
+      and fu.painted[-1][:2] == (lw6.final[1] + 40, lw6.final[2] + 30), str(fu.painted[-1]))
+fu.target = tgt
+win.hide(wait=True)
 fu.alive = False
 
 print(f"\nfails: {fails}")

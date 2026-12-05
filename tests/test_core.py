@@ -322,7 +322,8 @@ for key, prog in core.PROGRAMS.items():
 p1c = (ROOT / "prompt_1c.txt").read_text("utf-8")
 check("1c prompt: marks and diagrams, no script or mouse blocks",
       "```overlay" in p1c and "```svg" in p1c and "```illustrator" not in p1c and "```mouse" not in p1c)
-check("1c prompt: no personal data in answers, careful with past months", "личные данные" in p1c.lower() and "главным бухгалтером" in p1c)
+check("1c prompt: employee data may be named, careful with past months", "скрывать их не нужно" in p1c.lower()
+      and "не повторяй" not in p1c.lower() and "главным бухгалтером" in p1c)
 check("1c actions off", core.PROGRAMS["1c"]["actions"] == () and set(core.PROGRAMS["illustrator"]["actions"]) == {"script", "mouse"})
 reply = "Так:\n```illustrator\n// круг\nREP.circle(1,1,1);\n```\n```mouse\nпоказать\n```"
 html_1c = core.render_reply(reply, [], [], actions=())
@@ -437,6 +438,15 @@ vb = core.voice_block(read("voice_prompt.txt"), "loving")
 check("voice block: one length line, the role's", "{speak_length}" not in vb and vb.count("В блоке speak") == 1
       and "от трёх до пяти" in vb and "от одной до четырёх" not in vb)
 check("voice block of 1C too", "{speak_length}" not in core.voice_block(read("voice_prompt_1c.txt")))
+for fname in ("prompt.txt", "prompt_1c.txt"):
+    check(f"{fname}: marks of one point go into <g data-n>", '<g data-n="1">' in read(fname))
+check("evaluation marks are grouped by their number too", "data-n" in read(core.REVIEW_COMMON))
+for fname in ("voice_prompt.txt", "voice_prompt_1c.txt"):
+    check(f"{fname}: numbered marks are named «первое…», «второе…»", "«первое…», «второе…»" in read(fname))
+check("1C voice may name employees now", "Не называй вслух" not in read("voice_prompt_1c.txt"))
+check("marks animation setting: live, calm, off", core.DEFAULTS["marks_animation"] == "live"
+      and core.marks_animation("calm") == "calm" and core.marks_animation("x") == "live"
+      and core.marks_animation(False) == "off")
 check("voice block without the mark adds the role line", core.voice_block("Голос", "fan").startswith("Голос\n- В блоке speak при полной оценке")
       and core.voice_block("Голос") == "Голос" and core.voice_block("") == "")
 recs = {i: core.ImageRec(i, f"tmp/{i}.png", "QUJD", "image/png", 10, 10, "окно") for i in "xyz"}

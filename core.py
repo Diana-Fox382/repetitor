@@ -69,6 +69,19 @@ GENDER_PROMPT = "gender_prompt.txt"
 GENDERS = ("auto", "male", "female", "none")
 SILERO_GENDER = {"aidar": "male", "eugene": "male", "baya": "female", "kseniya": "female", "xenia": "female"}
 
+# Как появляются пометки: live (по очереди, вместе с голосом), calm (плавно проявляются), off
+MARKS_ANIMATIONS = ("live", "calm", "off")   # живые, спокойные, без анимации
+
+
+def marks_animation(value) -> str:
+    """Как появляются пометки. Старая галочка: true (или пусто) -> живые, false -> без анимации."""
+    if value is None or value is True:
+        return "live"
+    if value is False:
+        return "off"
+    v = str(value).strip().lower()
+    return v if v in MARKS_ANIMATIONS else "live"
+
 
 def review_mode(value) -> str | None:
     v = str(value or "").strip().lower()
@@ -221,7 +234,7 @@ DEFAULTS: dict = {
     "update_repo": "Diana-Fox382/repetitor",  # откуда брать обновления
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
     "screen_marks_seconds": 30,      # через сколько секунд они исчезают сами (0: пока не уберёшь)
-    "marks_animation": True,         # пометки на экране проявляются плавно, в пошаговом показе прорисовываются
+    "marks_animation": "live",       # live: пометки появляются по очереди и рисуются; calm: проявляются; off
     "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
     "max_image_side": 1568,
     "max_image_pixels": 1150000,

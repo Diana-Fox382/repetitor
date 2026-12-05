@@ -43,6 +43,8 @@ class H(BaseHTTPRequestHandler):
             answer += "\n\n```illustrator\n// круг\nREP.say('ok');\n```"
         if "экспорт" in said:
             answer += "\n\n```next\nОткрой меню File\n```"
+        if "вслух" in said:
+            answer = "```speak\nПервое, кисть толще. Второе, ручки короче.\n```\n\n" + answer
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
@@ -318,6 +320,18 @@ fv.state = "ready"
 api._busy = True
 check("speak refused while a new answer is coming", "договорю" in api.speak_turn(t.id).get("error", ""))
 api._busy = False
+# фразы устной части запоминаются: по ним живые пометки ждут голоса
+api._cfg["voice_muted"], api._cfg["voice_reply"] = False, "short"
+fv.said.clear()
+api.send("Скажи вслух, что поправить", [])
+wait_idle(api)
+check("answer: spoken phrases remembered in order for the marks", api._voice_plan == fv.said
+      and len(fv.said) == 2 and fv.said[0].startswith("Первое") and api._voice_heard == 0, str((api._voice_plan, fv.said)))
+api._on_sentence(fv.said[1])
+check("a phrase that started playing moves the count (a skipped one counts too)", api._voice_heard == 2)
+api.speak_turn(t.id)
+check("reading an old answer aloud forgets the plan", api._voice_plan == [] and api._voice_heard == 0)
+api._cfg["voice_muted"] = True
 api._voice = real_voice
 
 # ------------------------------------------------------------------ «Оценить работу» и тёплый режим
@@ -407,11 +421,19 @@ check("gender saved and used", r.get("gender") == "female" and r.get("voice_gend
       and json.loads((WORK / "config.json").read_text("utf-8"))["voice_gender"] == "female")
 r = api.save_settings({"voice_gender": "robot"})
 check("unknown gender is auto", r.get("voice_gender") == "auto")
-check("marks animation on by default", api._info()["marks_animation"] is True)
-r = api.save_settings({"marks_animation": False})
-check("marks animation can be turned off", r.get("marks_animation") is False
-      and json.loads((WORK / "config.json").read_text("utf-8"))["marks_animation"] is False)
-api.save_settings({"marks_animation": True})
+check("marks are live by default", api._info()["marks_animation"] == "live")
+r = api.save_settings({"marks_animation": "calm"})
+check("calm marks saved", r.get("marks_animation") == "calm"
+      and json.loads((WORK / "config.json").read_text("utf-8"))["marks_animation"] == "calm")
+r = api.save_settings({"marks_animation": "off"})
+check("marks animation can be turned off", r.get("marks_animation") == "off")
+r = api.save_settings({"marks_animation": "vivid"})
+check("unknown animation is live", r.get("marks_animation") == "live")
+check("old checkbox values: true is live, false is off", tutor.core.marks_animation(True) == "live"
+      and tutor.core.marks_animation(False) == "off" and tutor.core.marks_animation(None) == "live")
+api.save_settings({"marks_animation": False})
+check("old false from the config means no animation", api._info()["marks_animation"] == "off")
+api.save_settings({"marks_animation": "live"})
 
 
 def images_in_first_question():

@@ -233,6 +233,28 @@ sp2.say("плохо")
 sp2.say("хорошо")
 check("synth error skips one phrase", sp2.wait_idle(3) and len(played) == 1 and not sp2.speaking, str(played))
 
+# фраза вот-вот зазвучит: по этому сигналу живые пометки показывают названный пункт
+played.clear()
+heard = []
+sp3 = voice.Speaker(broken_synth, play=lambda a, sr, stop: played.append(("play", len(heard))),
+                    gap_s=0, on_sentence=heard.append)
+for t in ("Первое, кисть.", "плохо", "Второе, ручки."):
+    sp3.say(t)
+check("sentence callback before each played phrase, in order, skipped one not reported",
+      sp3.wait_idle(3) and heard == ["Первое, кисть.", "Второе, ручки."] and played == [("play", 1), ("play", 2)],
+      str((heard, played)))
+sp4 = voice.Speaker(broken_synth, play=fake_play, gap_s=0, on_sentence=lambda t: 1 / 0)
+sp4.say("хорошо")
+check("broken sentence callback does not stop the voice", sp4.wait_idle(3) and not sp4.speaking)
+
+print("--- какие пункты называет голос")
+check("ordinals in order", st.ordinals("Первое: выдели обводку. Второе, переключи стык.") == [1, 2])
+check("во-первых, во-вторых", st.ordinals("Во-первых, кисть, во-вторых, ручки.") == [1, 2])
+check("пункт два, кружок три", st.ordinals("Посмотри на пункт два и на кружок три.") == [2, 3])
+check("no false hits: пятно, первоначально, перво-наперво",
+      st.ordinals("Пятно на фоне, первоначально верно, перво-наперво сохрани.") == [])
+check("each number once", st.ordinals("Второе, и ещё раз второе.") == [2])
+
 # =====================================================================
 print("--- VoiceEngine с заглушками моделей")
 MODEL_DIR = WORK / "voices"

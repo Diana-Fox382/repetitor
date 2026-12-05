@@ -64,6 +64,21 @@ figure{margin:12px 0}
 .annot svg{display:block;width:100%;height:auto}
 .annot .marks *{vector-effect:non-scaling-stroke}
 .annot .marks{filter:drop-shadow(0 0 1px rgba(255,255,255,.95))}  /* тонкий белый кант, как поверх экрана */
+/* живые пометки: появляются по очереди, как поверх экрана (время и порядок ставит liveMarks) */
+.annot .marks .lm-draw{animation:lm-draw var(--d,.4s) ease-in-out var(--t,0s) both}
+@keyframes lm-draw{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}
+.annot .marks .lm-draw.lm-filled{animation:lm-draw var(--d,.4s) ease-in-out var(--t,0s) both,lm-fill calc(var(--d,.4s) * .5) ease-out calc(var(--t,0s) + var(--d,.4s) * .35) both}
+@keyframes lm-fill{from{fill-opacity:0}}
+.annot .marks .lm-pop{transform-box:fill-box;transform-origin:var(--o,center);animation:lm-pop .34s cubic-bezier(.34,1.56,.64,1) var(--t,0s) both}
+@keyframes lm-pop{from{transform:scale(0);opacity:0}35%{opacity:1}to{transform:scale(1);opacity:1}}
+.annot .marks .lm-fade{animation:lm-fade .26s ease-out var(--t,0s) both}
+@keyframes lm-fade{from{opacity:0}to{opacity:1}}
+.annot .marks .lm-rise{animation:lm-rise .26s ease-out var(--t,0s) both}
+@keyframes lm-rise{from{opacity:0;transform:translateY(var(--rise,6px))}to{opacity:1;transform:none}}
+.annot .marks .lm-ants{animation:lm-fade .26s ease-out var(--t,0s) both,lm-ants var(--ad,.5s) linear var(--at,0s) var(--an,4)}
+@keyframes lm-ants{from{stroke-dashoffset:var(--o0,0)}to{stroke-dashoffset:calc(var(--o0,0) - var(--p,16))}}
+.annot .marks.lm-calm{animation:lm-fade .3s ease-out both}
+@media (prefers-reduced-motion:reduce){.annot .marks,.annot .marks *{animation:none!important}}
 .onscreen{display:inline-flex;align-items:center;gap:6px;margin:-4px 0 10px;padding:5px 11px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-size:12.5px;cursor:pointer}
 .onscreen:hover{border-color:var(--accent)}
 .mchip{display:none;align-items:center;gap:8px;margin:0 0 6px;padding:6px 8px 6px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--accent);font-size:12.5px}
@@ -333,7 +348,9 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="sCapture"><option value="window">Окно программы</option><option value="screen">Весь экран, на котором программа</option></select>
       <small>Если на снимок попадает не тот кусочек (бывает с экранами-планшетами и плавающими панелями), выбери весь экран.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sMarks"> Показывать пометки прямо на экране, поверх окна программы</label></div>
-    <div class="f chk"><label><input type="checkbox" id="sAnim"> Плавно проявлять пометки, а в пошаговом показе прорисовывать линию</label></div>
+    <div class="f"><label for="sAnim">Как появляются пометки</label>
+      <select id="sAnim"><option value="live">Живо: по очереди, линии рисуются</option><option value="calm">Спокойно: плавно проявляются</option><option value="off">Сразу, без анимации</option></select>
+      <small>Живые пометки идут по номерам: линии прорисовываются, номера выскакивают. На экране пункты ждут голоса: он говорит «первое», и появляется пункт 1. В пошаговом показе вокруг цели расходятся волны.</small></div>
     <div class="f"><label for="sTheme">Оформление</label>
       <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option></select>
       <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
@@ -713,6 +730,140 @@ async function nextStep(step, att){
   S.atts.push(att); renderAtts();
   send('Сделала шаг «' + step + '». Что дальше?');
 }
+// ---------- живые пометки в чате: тот же порядок, что поверх экрана (по номерам пунктов),
+// линии прорисовываются, кружки с цифрами выскакивают, подписи проявляются, пунктир бежит
+const LM = {draw: [.28, .62, 1800], pop: .34, fade: .26, gap: .14, max: 1.6, step: {draw: .7, pop: .45, rise: .5, fade: .5, ants: .5}};
+function liveMarks(root){
+  const mode = S.info.marks_animation === false ? 'off' : (S.info.marks_animation || 'live');
+  if (mode === 'off' || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  root.querySelectorAll('figure.annot svg .marks').forEach(g => {
+    if (mode === 'calm'){ g.classList.add('lm-calm'); return; }
+    try { animateMarks(g); } catch (e) { console.log('live marks', e); }
+  });
+}
+function lmBox(el){
+  try { const b = el.getBBox(); return {x: b.x, y: b.y, w: b.width, h: b.height, cx: b.x + b.width / 2, cy: b.y + b.height / 2}; }
+  catch (e) { return null; }
+}
+function animateMarks(g){
+  const svg = g.ownerSVGElement, vb = svg.viewBox.baseVal, rect = svg.getBoundingClientRect();
+  const scale = (rect.width && vb && vb.width) ? rect.width / vb.width : 1;  // пиксели чата на единицу снимка
+  const els = [...g.querySelectorAll('circle,ellipse,rect,line,polyline,polygon,path,text')];
+  const items = els.map((el, i) => {
+    const cs = getComputedStyle(el), tag = el.tagName.toLowerCase(), box = lmBox(el);
+    const stroked = cs.stroke && cs.stroke !== 'none' && parseFloat(cs.strokeWidth) > 0;
+    const dash = cs.strokeDasharray && cs.strokeDasharray !== 'none' ? cs.strokeDasharray.split(/[\s,]+/).map(parseFloat).filter(v => v >= 0) : null;
+    const nAttr = el.closest('[data-n]');
+    return {el, i, tag, box, cs, stroked, dash: dash && dash.reduce((a, b) => a + b, 0) > 0 ? dash : null,
+            n: nAttr && g.contains(nAttr) ? parseInt(nAttr.getAttribute('data-n'), 10) : null, kind: null, badge: null};
+  }).filter(it => it.box);
+  // кружок с цифрой: круглая фигура, внутри которой короткий номер
+  items.forEach(t => {
+    if (t.tag !== 'text' || !/^\s*\d{1,2}\s*$/.test(t.el.textContent)) return;
+    const round = items.filter(s => !s.kind && s.tag !== 'text' && s.box.w > 0 && s.box.h > 0
+      && s.box.w / s.box.h > .75 && s.box.w / s.box.h < 1.34 && Math.hypot(s.box.cx - t.box.cx, s.box.cy - t.box.cy) <= Math.max(s.box.w, s.box.h) / 2
+      && Math.max(s.box.w, s.box.h) / 2 <= 2.4 * Math.max(parseFloat(t.cs.fontSize) || 16, 6));
+    if (!round.length) return;
+    round.sort((a, b) => a.box.w - b.box.w);
+    const c = round[0];
+    round.filter(s => Math.hypot(s.box.cx - c.box.cx, s.box.cy - c.box.cy) <= .35 * c.box.w / 2 && s.box.w <= 1.7 * c.box.w)
+      .concat([t]).forEach(s => { s.kind = 'pop'; s.badge = parseInt(t.el.textContent, 10); s.center = [c.box.cx, c.box.cy]; s.unit = t.i; });
+  });
+  items.forEach(it => {
+    if (it.kind) return;
+    if (it.tag === 'text') it.kind = 'rise';
+    else if (it.stroked) it.kind = it.dash ? 'ants' : 'draw';
+    else it.kind = Math.max(it.box.w, it.box.h) <= 44 ? 'pop' : 'fade';
+    it.unit = it.i;
+  });
+  // без data-n: номер пункта по ближайшему кружку с цифрой
+  if (!items.some(it => it.n !== null)){
+    const badges = items.filter(it => it.badge !== null && it.tag === 'text');
+    if (new Set(badges.map(b => b.badge)).size >= 2){
+      items.forEach(it => {
+        if (it.badge !== null){ it.n = it.badge; return; }
+        let best = null;
+        badges.forEach(b => {
+          const dx = Math.max(it.box.x - b.box.cx, 0, b.box.cx - it.box.x - it.box.w), dy = Math.max(it.box.y - b.box.cy, 0, b.box.cy - it.box.y - it.box.h);
+          const d = Math.hypot(dx, dy);
+          if (!best || d < best[0]) best = [d, b.badge];
+        });
+        if (best) it.n = best[1];
+      });
+    }
+  }
+  // очередь: пометки без номера первыми, потом пункты по номерам, внутри пункта по порядку в ответе
+  const units = [];
+  const byUnit = {};
+  items.forEach(it => { (byUnit[it.unit] = byUnit[it.unit] || []).push(it); });
+  Object.keys(byUnit).forEach(k => { const m = byUnit[k]; units.push({items: m, kind: m[0].kind, n: m.find(x => x.n !== null)?.n ?? null, i: Math.min(...m.map(x => x.i)), m}); });
+  units.sort((a, b) => ((a.n !== null) - (b.n !== null)) || ((a.n ?? 0) - (b.n ?? 0)) || (a.i - b.i));
+  let t = 0, prev = null;
+  units.forEach(u => {
+    const it = u.items[0];
+    if (u.kind === 'draw'){
+      let len = 0;
+      try { len = it.el.getTotalLength(); } catch (e) { len = 0; }
+      u.len = len;
+      u.dur = Math.max(LM.draw[0], Math.min(LM.draw[1], LM.draw[0] + len * scale * 2 / LM.draw[2]));
+    } else u.dur = u.kind === 'pop' ? LM.pop : LM.fade;
+    if (prev && u.n !== prev.n) t += LM.gap;
+    let start = t;
+    if (prev && prev.kind === 'draw' && u.kind === 'pop' && u.items[0].badge === null){
+      try {  // наконечник стрелки выскакивает, когда до него дошла линия
+        const pe = prev.items[0].el, end = pe.getPointAtLength(prev.len), b = u.items[0].box;
+        if (Math.hypot(end.x - b.cx, end.y - b.cy) <= Math.max(30, 4 * (parseFloat(prev.items[0].cs.strokeWidth) || 1))){
+          start = Math.max(start, prev.start + .9 * prev.dur); u.tied = prev;
+        }
+      } catch (e) {}
+    }
+    u.start = start;
+    t = Math.max(t, start + u.dur * LM.step[u.kind]);
+    prev = u;
+  });
+  const last = Math.max(0, ...units.map(u => u.start));
+  const k = last > LM.max ? LM.max / last : 1;
+  units.forEach(u => { u.delay = u.start * k; });
+  units.forEach(u => { if (u.tied) u.delay = Math.max(u.delay, u.tied.delay + .9 * u.tied.dur); });  // наконечник ждёт линию
+  units.forEach(u => {
+    const delay = u.delay;
+    u.items.forEach(it => {
+      const el = it.el, st = el.style;
+      let kind = u.kind;
+      if (kind === 'draw' && !(u.len > 0)) kind = 'fade';
+      if ((kind === 'pop' || kind === 'rise') && el.hasAttribute('transform')) kind = 'fade';  // свой поворот не трогаем
+      st.setProperty('--t', delay.toFixed(3) + 's');
+      if (kind === 'draw'){
+        // с vector-effect: non-scaling-stroke штрихи меряются в пикселях экрана
+        const L = (u.len * scale + 2).toFixed(1);
+        st.strokeDasharray = L + ' ' + L; st.setProperty('--len', L); st.setProperty('--d', u.dur.toFixed(3) + 's');
+        el.classList.add('lm-draw');
+        if (it.cs.fill && it.cs.fill !== 'none' && it.tag !== 'line') el.classList.add('lm-filled');
+      } else if (kind === 'pop'){
+        if (it.center){ st.setProperty('--o', it.center[0] + 'px ' + it.center[1] + 'px'); st.transformBox = 'view-box'; }
+        el.classList.add('lm-pop');
+      } else if (kind === 'ants'){
+        const p = it.dash.reduce((a, b) => a + b, 0), cycle = p / 32;
+        st.setProperty('--p', p); st.setProperty('--o0', parseFloat(it.cs.strokeDashoffset) || 0);
+        st.setProperty('--ad', cycle.toFixed(3) + 's'); st.setProperty('--an', Math.max(1, Math.round(2.4 / cycle)));
+        st.setProperty('--at', (delay + LM.fade).toFixed(3) + 's');
+        el.classList.add('lm-ants');
+      } else if (kind === 'rise'){
+        st.setProperty('--rise', (6 / scale).toFixed(1) + 'px');
+        el.classList.add('lm-rise');
+      } else el.classList.add('lm-fade');
+      const last = 'lm-' + kind;  // эта анимация кончается последней: после неё всё как было
+      el.addEventListener('animationend', function done(e){
+        if (e.target !== el || e.animationName !== last) return;
+        el.removeEventListener('animationend', done);
+        el.classList.remove('lm-draw', 'lm-filled', 'lm-pop', 'lm-ants', 'lm-rise', 'lm-fade');
+        ['--t', '--len', '--d', '--o', '--p', '--o0', '--ad', '--an', '--at', '--rise'].forEach(v => st.removeProperty(v));
+        if (kind === 'draw') st.strokeDasharray = '';
+        if (kind === 'pop') st.transformBox = '';
+      });
+    });
+  });
+}
 function wire(root){
   root.querySelectorAll('.ainext').forEach(card => {
     nextHint(card);
@@ -804,7 +955,7 @@ const app = {
   onDone(html, note, turn){
     if (!S.cur) return;
     S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '');
-    wire(S.cur);
+    wire(S.cur); liveMarks(S.cur);
     const m = S.cur.closest('.msg');
     if (m && turn){
       m.dataset.turn = turn;
@@ -994,7 +1145,8 @@ async function openSettings(){
   $('#vEngine').value = s.tts_engine === 'fish' ? 'fish' : 'silero';
   $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || '';
   $('#vGender').value = ['male', 'female', 'none'].indexOf(s.voice_gender) >= 0 ? s.voice_gender : 'auto';
-  $('#sAnim').checked = s.marks_animation !== false;
+  $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
+                      : (s.marks_animation === false ? 'off' : 'live');
   syncEngine(); syncGender();
   if (s.voice) S.info.voice = s.voice;
   renderVoiceStatus();
@@ -1030,7 +1182,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
                           capture: $('#sCapture').value, window_frame: $('#sFrame').value,
-                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').checked}, voiceForm());
+                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';

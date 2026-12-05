@@ -10,7 +10,7 @@
   "auto_send": false,
   "screen_marks": true,
   "screen_marks_seconds": 30,
-  "marks_animation": true,
+  "marks_animation": "live",
   "theme": "classic",
   "window_frame": "custom",
   "friendly": false,

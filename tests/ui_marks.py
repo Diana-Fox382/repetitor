@@ -58,6 +58,52 @@ with sync_playwright() as p:
     pg.wait_for_timeout(100)
     r["setting checkbox reflects config"] = pg.evaluate("document.querySelector('#sMarks').checked") is False
     r["setting goes into the form"] = pg.evaluate("(()=>{document.querySelector('#sMarks').checked=true; return formData().screen_marks})()") is True
+
+    # живые пометки в чате: по номерам пунктов, линии прорисовываются, номера выскакивают
+    LIVE = ('<figure class="annot" data-screen="k1"><svg viewBox="0 0 1280 720"><rect width="1280" height="720" fill="#333"/>'
+            '<g class="marks"><g data-n="2"><rect id="r2" x="700" y="300" width="240" height="40" fill="#ff3b6b" '
+            'fill-opacity="0.15" stroke="#ff3b6b" stroke-width="3"/><path id="arrow" d="M 500 420 L 690 330" '
+            'stroke="#ff3b6b" stroke-width="4" fill="none"/><path id="head" d="M 690 330 L 670 332 L 680 348 Z" '
+            'fill="#ff3b6b"/><circle id="b2" cx="960" cy="300" r="16" fill="#ff3b6b"/><text id="t2" x="960" y="306" '
+            'font-size="18" fill="#fff" text-anchor="middle">2</text></g><g data-n="1"><circle id="c1" cx="160" '
+            'cy="180" r="26" fill="none" stroke="#ff3b6b" stroke-width="4"/><text id="lbl" x="200" y="240" '
+            'font-size="24" fill="#ff3b6b" transform="rotate(-10 200 240)">кисть</text></g>'
+            '<line id="dash" x1="100" y1="650" x2="600" y2="200" stroke="#3b82f6" stroke-width="3" '
+            'stroke-dasharray="10 6"/></g></svg></figure>')
+    pg.evaluate("S.info.marks_animation = 'live'")
+    pg.evaluate("app.addUser('а так?', []); app.startAi();")
+    pg.evaluate("h => app.onDone(h, '')", LIVE)
+    q = "id => { const e = document.querySelector('.msg:last-child #' + id) || [...document.querySelectorAll('#' + id)].pop();" \
+        " return {cls: e.getAttribute('class') || '', t: parseFloat(e.style.getPropertyValue('--t')) || 0, dash: e.style.strokeDasharray}; }"
+    st = {i: pg.evaluate(q, i) for i in ("c1", "r2", "arrow", "head", "b2", "t2", "lbl", "dash")}
+    r["live chat: outlines are drawn, the badge pops, the dashed line runs"] = (
+        "lm-draw" in st["c1"]["cls"] and "lm-draw" in st["r2"]["cls"] and "lm-pop" in st["b2"]["cls"]
+        and "lm-pop" in st["t2"]["cls"] and "lm-ants" in st["dash"]["cls"] and st["c1"]["dash"])
+    r["live chat: the frame's fill waits for its outline"] = "lm-filled" in st["r2"]["cls"]
+    r["live chat: rotated label just fades (its own turn is kept)"] = "lm-fade" in st["lbl"]["cls"]
+    r["live chat: unnumbered first, point 1 before point 2, badge circle and digit together"] = (
+        st["dash"]["t"] <= st["c1"]["t"] < st["r2"]["t"] <= st["arrow"]["t"] and st["b2"]["t"] == st["t2"]["t"])
+    r["live chat: arrowhead waits for its line"] = st["head"]["t"] >= st["arrow"]["t"] + 0.2
+    pg.wait_for_timeout(4200)
+    left = pg.evaluate("document.querySelectorAll('.marks [class*=lm-]').length")
+    dashes = pg.evaluate("[...document.querySelectorAll('.marks *')].filter(e => e.style.strokeDasharray).length")
+    r["live chat: afterwards everything is as drawn by the model"] = left == 0 and dashes == 0
+    pg.evaluate("S.info.marks_animation = 'calm'")
+    pg.evaluate("app.addUser('ещё', []); app.startAi();")
+    pg.evaluate("h => app.onDone(h, '')", LIVE)
+    r["calm chat: the whole layer fades in"] = pg.evaluate("[...document.querySelectorAll('.marks')].pop().classList.contains('lm-calm')")
+    pg.evaluate("S.info.marks_animation = 'off'")
+    pg.evaluate("app.addUser('и ещё', []); app.startAi();")
+    pg.evaluate("h => app.onDone(h, '')", LIVE)
+    last = "(() => { const g = [...document.querySelectorAll('.marks')].pop(); return g.className.baseVal + [...g.querySelectorAll('*')].map(e => e.getAttribute('class') || '').join(''); })()"
+    r["off: no animation in the chat"] = "lm-" not in pg.evaluate(last)
+    pg.emulate_media(reduced_motion="reduce")
+    pg.evaluate("S.info.marks_animation = 'live'")
+    pg.evaluate("app.addUser('без движения', []); app.startAi();")
+    pg.evaluate("h => app.onDone(h, '')", LIVE)
+    r["system 'reduce motion': no animation"] = "lm-" not in pg.evaluate(last)
+    pg.emulate_media(reduced_motion="no-preference")
+    r["animation setting shown as a choice"] = pg.evaluate("document.querySelector('#sAnim').value") == "live"
     b.close()
 
 bad = [k for k, v in r.items() if not v]

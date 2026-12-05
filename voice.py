@@ -874,11 +874,13 @@ class SoundOut:
 class Speaker:
     """Фразы озвучиваются по очереди: пока звучит одна, следующая уже синтезируется."""
 
-    def __init__(self, synth, play=None, on_state=None, gap_s: float = 0.09, idle_close_s: float = 3.0):
+    def __init__(self, synth, play=None, on_state=None, gap_s: float = 0.09, idle_close_s: float = 3.0,
+                 on_sentence=None):
         self._synth = synth                    # text -> (audio float32, sr)
         self._out = SoundOut() if play is None else None
         self._play = play or self._out.play    # (audio, sr, should_stop) -> None
         self._on_state = on_state or (lambda speaking: None)
+        self._on_sentence = on_sentence        # text -> None: фраза вот-вот зазвучит
         self._gap_s = gap_s
         self._idle_close_s = idle_close_s
         self._gen = 0
@@ -955,18 +957,23 @@ class Speaker:
             if audio is None or len(audio) == 0:
                 self._finish_one(gen)
                 continue
-            self._audio.put((gen, audio, sr))
+            self._audio.put((gen, audio, sr, text))
 
     def _play_loop(self) -> None:
         while True:
             try:
-                gen, audio, sr = self._audio.get(timeout=self._idle_close_s)
+                gen, audio, sr, text = self._audio.get(timeout=self._idle_close_s)
             except queue.Empty:
                 if self._out is not None and not self._pending:
                     self._out.close()  # не держим звуковую карту без дела
                 continue
             if gen != self._gen:
                 continue
+            if self._on_sentence is not None:  # пометки на экране ждут, пока голос дойдёт до своего пункта
+                try:
+                    self._on_sentence(text)
+                except Exception:
+                    log.exception("sentence callback")
             if self._gap_s:
                 audio = np.concatenate([fade(audio, sr), np.zeros(int(sr * self._gap_s), np.float32)])
             try:
@@ -1011,11 +1018,12 @@ def _num(value, default, cast=float):
 class VoiceEngine:
     """Голосовая часть целиком. Загружается в фоне; методы можно звать из любых потоков."""
 
-    def __init__(self, cfg: dict, on_status=None, on_speaking=None):
+    def __init__(self, cfg: dict, on_status=None, on_speaking=None, on_sentence=None):
         self.cfg = voice_settings(cfg)
         self.program = str(cfg.get("program") or "illustrator")
         self.on_status = on_status or (lambda status: None)
         self.on_speaking = on_speaking or (lambda speaking: None)
+        self.on_sentence = on_sentence or (lambda text: None)
         self.state = "off"        # off, missing, loading, ready, error
         self.note = ""
         self.warning = ""
@@ -1164,7 +1172,7 @@ class VoiceEngine:
 
     def _ensure_speaker(self) -> None:
         if self.speaker is None:
-            self.speaker = Speaker(self._synth, on_state=self._speaking_changed)
+            self.speaker = Speaker(self._synth, on_state=self._speaking_changed, on_sentence=self._sentence_started)
 
     def _load_fish(self) -> None:
         self.fish_error = ""
@@ -1253,6 +1261,12 @@ class VoiceEngine:
             self.on_speaking(value)
         except Exception:
             log.exception("speaking callback")
+
+    def _sentence_started(self, text: str) -> None:
+        try:
+            self.on_sentence(text)
+        except Exception:
+            log.exception("sentence callback")
 
     def _synth(self, text: str):
         audio, sr = None, 0

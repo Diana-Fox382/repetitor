@@ -105,6 +105,11 @@ class Api:
         self._chrome_theme = None  # тема, которую сейчас примеряют в настройках
         self._overlay = overlay.ScreenOverlay(rect_of=wincapture.window_rect)
         self._overlay.on_hidden = lambda: self._js("marksShown", False)
+        # живые пометки и голос: фразы устной части этого ответа и сколько из них уже зазвучало
+        self._sync_lock = threading.Lock()
+        self._voice_plan: list[str] = []
+        self._voice_heard = 0
+        self._marks_sync = False    # на экране пометки, которые ждут голоса
         self._mouse_stop = threading.Event()
         self._mouse_running = False
         self._cfg = core.load_config(CONFIG_PATH)
@@ -230,6 +235,7 @@ class Api:
         if not sentences:
             return {"error": "В этом ответе нечего прочитать вслух."}
         v.stop_speaking()
+        self._reset_voice_plan()
         for s in sentences:
             v.say(s)
         return {"ok": True}
@@ -264,9 +270,11 @@ class Api:
         self._cancel.clear()
         threading.Thread(target=self._answer, daemon=True).start()
 
-    def show_marks(self, key: str, anim: str = "fade") -> dict:
-        """Показать пометки из ответа поверх настоящего окна. anim: fade (плавно проявляются)
-        или draw (линии прорисовываются, для пошагового показа); выключается в настройках."""
+    def show_marks(self, key: str, anim: str = "fade", sync: bool = False) -> dict:
+        """Показать пометки из ответа поверх настоящего окна. anim: fade (обычный ответ) или draw
+        (пошаговый показ). Как именно они появляются, решает настройка: живые (по очереди, с волной
+        у цели в пошаговом показе), спокойные (проявляются, в пошаговом показе прорисовываются) или
+        сразу. sync: пункты, которые голос назовёт позже, ждут его (только у свежего ответа)."""
         item = core.SCREEN_MARKS.get(str(key))
         if not item:
             return {"error": "Эти пометки уже недоступны: они от старого снимка."}
@@ -291,21 +299,39 @@ class Api:
             dx, dy = now[0] - base[0], now[1] - base[1]
             where = (snap[0] + dx, snap[1] + dy, snap[2] + dx, snap[3] + dy)
             follow = now  # окно пометок едет за окном программы: сравнивает его с этим
-        if not self._cfg.get("marks_animation", True):
-            anim = None
-        frames = None
+        mode = core.marks_animation(self._cfg.get("marks_animation"))
+        frames = live = None
+        res = None
         try:
-            res = overlay.render_marks(marks, rec.w, rec.h, where)
-            if res and anim == "draw":
-                frames = overlay.render_marks_frames(marks, rec.w, rec.h, where)
+            if mode == "live":
+                try:
+                    live = overlay.plan_marks(marks, rec.w, rec.h, where, step=anim == "draw")
+                    res = live.final if live else None
+                except Exception:  # живые не вышли: покажем спокойно, как раньше
+                    log.exception("plan marks")
+                    live, mode = None, "calm"
+            if live is None:
+                res = overlay.render_marks(marks, rec.w, rec.h, where)
+                if res and mode == "calm" and anim == "draw":
+                    frames = overlay.render_marks_frames(marks, rec.w, rec.h, where)
         except Exception as e:
             log.exception("render marks")
             return {"error": f"Не получилось нарисовать пометки: {e}"}
         if not res:
             return {"error": "В этих пометках нечего показать."}
         img, x, y = res
+        kind = "live" if live else (anim if mode == "calm" else None)
         seconds = float(self._cfg.get("screen_marks_seconds", 30) or 0)
-        self._overlay.show(img, x, y, rec.hwnd, follow, seconds, anim=anim, frames=frames)
+        prepare = getattr(self._overlay, "prepare", None)
+        if prepare:  # окно запускаем до замка: голос, который ждёт замка перед фразой, его не ждёт
+            prepare()
+        with self._sync_lock:  # под замком: фраза, зазвучавшая прямо сейчас, не проскочит мимо
+            hold = self._voice_holds(live) if sync else set()
+            if hold:
+                live.hold(hold)
+                log.info("marks wait for the voice: %s", sorted(hold))
+            self._overlay.show(img, x, y, rec.hwnd, follow, seconds, anim=kind, frames=frames, live=live)
+            self._marks_sync = bool(hold)
         return {"ok": True, "seconds": seconds}
 
     def run_script(self, key: str) -> dict:
@@ -621,8 +647,10 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "marks_animation"):
+            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly"):
                 new[k] = bool(v)
+            elif k == "marks_animation":
+                new[k] = core.marks_animation(v)
             elif k == "rvc_pitch":
                 new[k] = _clamp(v, -24, 24, 0, int)
             elif k == "rvc_index_rate":
@@ -693,7 +721,7 @@ class Api:
             "review_mode": core.review_mode(self._cfg.get("review_mode")),
             "gender": self._gender(),  # как репетитор сейчас говорит о себе (для «авто» уже решено)
             "voice_gender": self._cfg.get("voice_gender", "auto"),
-            "marks_animation": bool(self._cfg.get("marks_animation", True)),
+            "marks_animation": core.marks_animation(self._cfg.get("marks_animation")),
             "frameless": self._frame_custom,
             "maxed": self._maxed,
         }
@@ -877,11 +905,15 @@ class Api:
         mode = self._speech_mode()
         feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
         v = self._voice
+        self._reset_voice_plan()
 
         def speak(sentences: list[str]) -> None:
             for s in sentences:
                 if not self._cancel.is_set():
                     v.say(s)
+                    if s.strip() and v.can_speak():
+                        with self._sync_lock:
+                            self._voice_plan.append(s.strip())
 
         def on_delta(d: str) -> None:
             buf.append(d)
@@ -938,7 +970,7 @@ class Api:
             if keys and self._cfg.get("screen_marks", True) and not stopped:
                 # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
                 # пометки просто плавно проявляются: номера не приходится ждать
-                res = self.show_marks(keys[0], "draw" if steps else "fade")
+                res = self.show_marks(keys[0], "draw" if steps else "fade", sync=True)
                 if res.get("ok"):
                     self._js("marksShown", keys[0], res["seconds"])
                 elif res.get("error"):
@@ -1100,8 +1132,47 @@ class Api:
     def _on_voice_status(self, status: dict) -> None:
         self._js("setVoice", status)
 
+    def _reset_voice_plan(self) -> None:
+        """Новый ответ или повтор вслух: прошлые фразы больше не ждём."""
+        with self._sync_lock:
+            self._voice_plan, self._voice_heard = [], 0
+            if self._marks_sync:
+                self._marks_sync = False
+                self._overlay.release_all()
+
     def _on_speaking(self, value: bool) -> None:
         self._js("speaking", bool(value))
+        if not value:  # голос замолчал: пометки, которые его ждали, появляются по очереди
+            with self._sync_lock:
+                if self._marks_sync:
+                    self._marks_sync = False
+                    self._overlay.release_all()
+
+    def _on_sentence(self, text: str) -> None:
+        """Фраза устной части вот-вот зазвучит: пункты, которые она называет, появляются на экране."""
+        text = (text or "").strip()
+        with self._sync_lock:
+            plan = self._voice_plan
+            try:
+                j = plan.index(text, self._voice_heard)
+            except ValueError:
+                return
+            said = plan[self._voice_heard:j + 1]  # фразы, которые не смогли прозвучать, тоже считаем
+            self._voice_heard = j + 1
+            if self._marks_sync:
+                nums = sorted({n for s in said for n in speech_text.ordinals(s)})
+                if nums:
+                    self._overlay.release(nums)
+
+    def _voice_holds(self, live) -> set:
+        """Номера пунктов, которые голос назовёт позже: живые пометки этих пунктов его подождут.
+        Зовётся под self._sync_lock."""
+        v = self._voice
+        if live is None or v is None or not getattr(v, "speaking", False):
+            return set()
+        said = {n for s in self._voice_plan[:self._voice_heard] for n in speech_text.ordinals(s)}
+        later = {n for s in self._voice_plan[self._voice_heard:] for n in speech_text.ordinals(s)}
+        return (later - said) & live.numbers
 
     def _auto_pick_voice(self) -> None:
         """Если в папке voices одна модель (и один индекс), выбираем их сами."""
@@ -1344,7 +1415,7 @@ class Api:
                 self._watcher.start()
             self._auto_pick_voice()
             self._voice = voice.VoiceEngine(self._cfg, on_status=self._on_voice_status,
-                                            on_speaking=self._on_speaking)
+                                            on_speaking=self._on_speaking, on_sentence=self._on_sentence)
             self._start_voice_hotkey()
             self._voice.start()
             if self._cfg.get("update_check", True):

@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -358,6 +358,9 @@ class Op:
     dash: tuple | None = None       # штрих и пробел в пикселях экрана, как stroke-dasharray
     dash_offset: float = 0.0
     linecap: str = ""
+    group: int | None = None        # номер пункта из <g data-n="…">: пометки пункта появляются вместе
+    order: int = 0                  # место в SVG
+    tag: str = ""                   # из какого элемента: circle, rect, path…
 
 
 def _rgba(color, opacity: float):
@@ -451,6 +454,11 @@ def cut_polys(polys: list, frac: float) -> list:
     return out
 
 
+def _group_n(value, inherited):
+    m = re.match(r"\s*(\d{1,3})\b", str(value or ""))
+    return int(m.group(1)) if m else inherited
+
+
 def build_ops(marks_svg: str, to_screen: Matrix) -> list[Op]:
     """SVG-пометки -> список операций в пикселях экрана."""
     src = re.sub(r"<\?xml[^>]*>", "", marks_svg or "")
@@ -473,10 +481,12 @@ def build_ops(marks_svg: str, to_screen: Matrix) -> list[Op]:
         stroke = _rgba(parse_color(st.get("stroke")), opacity * _num(st.get("stroke-opacity"), 1.0))
         width = _num(st.get("stroke-width"), 1.0) * _scale_of(m)
         a = el.attrib
+        n = _group_n(a.get("data-n"), parent.get("_n"))
         sub = None
         if tag in ("svg", "g"):
             child_parent = dict(st)
             child_parent["_group_opacity"] = str(opacity)
+            child_parent["_n"] = n
             for ch in el:
                 walk(ch, child_parent, m)
             return
@@ -519,7 +529,7 @@ def build_ops(marks_svg: str, to_screen: Matrix) -> list[Op]:
                 bold = str(st.get("font-weight", "")).lower() in ("bold", "bolder", "600", "700", "800", "900")
                 ops.append(Op("text", fill=fill, stroke=stroke, width=width, text=text,
                               pos=apply(m, _num(a.get("x")), _num(a.get("y"))), size=size,
-                              bold=bold, anchor=anchor))
+                              bold=bold, anchor=anchor, group=n, order=len(ops), tag=tag))
             return
         if sub:
             screen = [([apply(m, px, py) for px, py in pts], closed) for pts, closed in sub]
@@ -527,7 +537,8 @@ def build_ops(marks_svg: str, to_screen: Matrix) -> list[Op]:
                           stroke=stroke, width=width,
                           dash=parse_dash(st.get("stroke-dasharray"), _scale_of(m)),
                           dash_offset=_num(st.get("stroke-dashoffset"), 0.0) * _scale_of(m),
-                          linecap=str(st.get("stroke-linecap", "")).strip().lower()))
+                          linecap=str(st.get("stroke-linecap", "")).strip().lower(),
+                          group=n, order=len(ops), tag=tag))
 
     walk(root, defaults, to_screen)
     return ops
@@ -713,6 +724,539 @@ def render_marks_frames(marks_svg: str, img_w: int, img_h: int, screen_rect: tup
     return render_frames(ops, clip=screen_rect)
 
 
+# ----------------------------------------------------------------- живые пометки
+# Пометки появляются по очереди, будто их рисуют при тебе: сначала всё, что относится к
+# первому пункту (<g data-n="1"> или то, что ближе всего к кружку с цифрой 1), потом ко
+# второму. Линии прорисовываются, кружки с номерами выскакивают с лёгким отскоком, подписи
+# и заливки проявляются, пунктир первые секунды бежит. В пошаговом показе вокруг цели
+# расходятся волны. Пункты, которые голос назовёт позже, ждут его.
+
+LIVE_MS = 33                     # кадр живых пометок, около 30 в секунду
+DRAW_S = (0.28, 0.62)            # прорисовка линии: от и до; длинная рисуется дольше
+DRAW_PX_S = 1800.0               # ... на каждые 1800 пикселей длины ещё секунда
+POP_S = 0.34                     # кружок с номером выскакивает
+FADE_S = 0.26                    # подпись или заливка проявляется
+RISE_PX = 6                      # подпись при этом чуть поднимается на место
+STEP_K = {"stroke": 0.7, "pop": 0.45, "text": 0.5, "fade": 0.5}  # когда начинать следующую
+GROUP_GAP_S = 0.14               # пауза перед следующим пунктом
+CASCADE_MAX_S = 1.6              # если пометок много, очередь сжимается в это время
+POP_MAX_PX = 44                  # залитая фигурка не больше этого (наконечник стрелки) выскакивает
+RIPPLE_S, RIPPLE_GAP_S, RIPPLE_PX = 0.7, 0.22, 26   # волна у цели: кольцо, второе следом
+RIPPLE_PULSES, RIPPLE_EVERY_S = 2, 1.1              # два раза с паузой
+ANTS_S, ANTS_PX_S, ANTS_FRAMES = 2.4, 32.0, 8       # пунктир бежит, потом замирает
+HOLD_MAX_S = 20.0                # дольше голос не ждём
+BIG_PX = 600_000                 # кадры больших пометок рисуем без запаса чёткости
+_DIGITS = re.compile(r"\s*(\d{1,2})\s*$")
+
+
+def _ease_in_out(p: float) -> float:
+    return 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, p)))
+
+
+def _ease_out(p: float) -> float:
+    return 1 - (1 - max(0.0, min(1.0, p))) ** 3
+
+
+def _ease_back(p: float, s: float = 1.70158) -> float:
+    """С перелётом: доходит примерно до 1,1 и возвращается к 1."""
+    q = max(0.0, min(1.0, p)) - 1
+    return 1 + (s + 1) * q ** 3 + s * q ** 2
+
+
+def _put(canvas: Image.Image, layer: Image.Image, x: int, y: int) -> None:
+    """Наложить layer на canvas в точке (x, y), даже если он вылезает за край."""
+    cw, ch = canvas.size
+    lw, lh = layer.size
+    l, t, r, b = max(0, x), max(0, y), min(cw, x + lw), min(ch, y + lh)
+    if r <= l or b <= t:
+        return
+    if (l, t, r, b) != (x, y, x + lw, y + lh):
+        layer = layer.crop((l - x, t - y, r - x, b - y))
+    canvas.alpha_composite(layer, (l, t))
+
+
+def _with_alpha(img: Image.Image, k: float) -> Image.Image:
+    if k >= 1:
+        return img
+    out = img.copy()
+    out.putalpha(img.getchannel("A").point([int(v * max(0.0, k) + 0.5) for v in range(256)]))
+    return out
+
+
+def _shrink_fast(big: Image.Image, ss: int) -> Image.Image:
+    return big.convert("RGBa").reduce(ss).convert("RGBA") if ss > 1 else big
+
+
+def _pts_bbox(op: Op):
+    xs = [p[0] for pts, _ in op.subpaths for p in pts]
+    ys = [p[1] for pts, _ in op.subpaths for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def _round_shape(op: Op):
+    """Кружок (или почти квадратная замкнутая фигура) -> (cx, cy, r), иначе None."""
+    if op.kind != "shape" or len(op.subpaths) != 1 or not op.subpaths[0][1] or len(op.subpaths[0][0]) < 3:
+        return None
+    l, t, r, b = _pts_bbox(op)
+    w, h = r - l, b - t
+    if w <= 0 or h <= 0 or not 0.75 <= w / h <= 1.34:
+        return None
+    return (l + r) / 2, (t + b) / 2, max(w, h) / 2
+
+
+def _seg_dist(px, py, ax, ay, bx, by) -> float:
+    dx, dy = bx - ax, by - ay
+    n = dx * dx + dy * dy
+    k = 0.0 if n == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / n))
+    return math.hypot(px - ax - k * dx, py - ay - k * dy)
+
+
+@dataclass
+class Unit:
+    """Одна пометка для живого показа: линия, кружок с номером, подпись или заливка."""
+    ops: list
+    kind: str                       # stroke, pop, text, fade
+    order: int                      # место в SVG
+    n: int | None = None            # номер пункта: по нему очередь и ожидание голоса
+    badge: int | None = None        # цифра, если это кружок с номером
+    center: tuple = (0.0, 0.0)
+    ends: tuple = ()                # начало и конец линии
+    width: float = 0.0
+    img: Image.Image | None = None  # как пометка выглядит целиком
+    x: int = 0
+    y: int = 0
+    rel: float = 0.0                # когда начинается: секунды от начала, без ожидания голоса
+    dur: float = FADE_S
+    seg: int = 0                    # кусок очереди, который ждёт голоса вместе
+    period: float = 0.0             # шаг пунктира: после прорисовки он ещё бежит
+    ants_s: float = 0.0
+    ants: dict = field(default_factory=dict)
+    done: bool = False              # уже лежит на общей картинке
+
+    def dist(self, x: float, y: float) -> float:
+        d = math.inf
+        for op in self.ops:
+            if op.kind == "text":
+                b = _op_bbox(op)
+                if b:
+                    d = min(d, math.hypot(max(b[0] - x, 0, x - b[2]), max(b[1] - y, 0, y - b[3])))
+                continue
+            for pts, closed in op.subpaths:
+                ring = list(pts) + [pts[0]] if closed and pts else list(pts)
+                if len(ring) == 1:
+                    d = min(d, math.hypot(ring[0][0] - x, ring[0][1] - y))
+                for a, b in zip(ring, ring[1:]):
+                    d = min(d, _seg_dist(x, y, a[0], a[1], b[0], b[1]))
+        return d
+
+
+def _from_top_left(op: Op) -> Op:
+    """Замкнутый контур начинаем рисовать с верхнего левого края, как рукой. Пунктир не трогаем:
+    иначе штрихи легли бы не так, как на снимке в чате."""
+    if op.dash:
+        return op
+    subs = []
+    for pts, closed in op.subpaths:
+        pts = list(pts)
+        if closed and len(pts) > 2:
+            if pts[0] == pts[-1]:
+                pts = pts[:-1]
+            k = min(range(len(pts)), key=lambda i: pts[i][0] + pts[i][1])
+            pts = pts[k:] + pts[:k]
+        subs.append((pts, closed))
+    return replace(op, subpaths=subs)
+
+
+def _units(ops: list[Op]) -> list[Unit]:
+    """Операции -> пометки: кружок с цифрой (с подложками) становится одной пометкой."""
+    rounds = {i: _round_shape(op) for i, op in enumerate(ops)}
+    used: set[int] = set()
+    units: list[Unit] = []
+    for i, op in enumerate(ops):
+        m = _DIGITS.match(op.text) if op.kind == "text" else None
+        b = _op_bbox(op) if m else None
+        if not b:
+            continue
+        tx, ty = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        best = None
+        for j, rnd in rounds.items():
+            if rnd is None or j in used or rnd[2] > 2.4 * max(op.size, 6):
+                continue
+            if math.hypot(tx - rnd[0], ty - rnd[1]) <= rnd[2] and (best is None or rnd[2] < best[2]):
+                best = rnd
+        if best is None:
+            continue
+        cx, cy, r0 = best
+        group = [j for j, rnd in rounds.items() if rnd and j not in used
+                 and math.hypot(rnd[0] - cx, rnd[1] - cy) <= 0.35 * r0 and rnd[2] <= 1.7 * r0]
+        used.update(group + [i])
+        members = sorted(group + [i])
+        units.append(Unit([ops[k] for k in members], "pop", ops[members[0]].order,
+                          badge=int(m.group(1)), center=(cx, cy)))
+    for i, op in enumerate(ops):
+        if i in used:
+            continue
+        b = _op_bbox(op)
+        if not b:
+            continue
+        center = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        if op.kind == "text":
+            units.append(Unit([op], "text", op.order, center=center))
+        elif op.stroke and op.width > 0:
+            polys = [list(pts) + [pts[0]] if closed and pts else list(pts) for pts, closed in op.subpaths]
+            length = sum(poly_length(p) for p in polys)
+            u = Unit([_from_top_left(op)], "stroke", op.order, center=center, width=op.width,
+                     ends=(op.subpaths[0][0][0], op.subpaths[-1][0][-1]),
+                     dur=max(DRAW_S[0], min(DRAW_S[1], DRAW_S[0] + length / DRAW_PX_S)))
+            if op.dash:
+                u.period = sum(op.dash)
+                cycle = u.period / ANTS_PX_S
+                u.ants_s = max(1, round(ANTS_S / cycle)) * cycle
+            units.append(u)
+        else:
+            pb = _pts_bbox(op)
+            small = pb is not None and max(pb[2] - pb[0], pb[3] - pb[1]) <= POP_MAX_PX
+            units.append(Unit([op], "pop" if small else "fade", op.order, center=center))
+    for u in units:
+        if u.kind == "pop":
+            u.dur = POP_S
+    return units
+
+
+def _group_units(units: list[Unit], ops: list[Op]) -> None:
+    """Номер пункта у каждой пометки: из data-n, а если его нет, по кружкам с цифрами: сначала
+    пометки рядом с кружком, потом те, что рядом с уже разобранными (подпись у рамки и т. п.)."""
+    if any(op.group is not None for op in ops):
+        for u in units:
+            u.n = next((op.group for op in u.ops if op.group is not None), None)
+        return
+    badges = [u for u in units if u.badge is not None]
+    if len({u.badge for u in badges}) < 2:
+        return
+    boxes = [b for b in (_op_bbox(o) for o in ops) if b]
+    diag = math.hypot(max(b[2] for b in boxes) - min(b[0] for b in boxes),
+                      max(b[3] for b in boxes) - min(b[1] for b in boxes))
+    limit = max(120.0, 0.15 * diag)
+    ubox = []
+    for u in units:
+        bs = [b for b in (_op_bbox(o) for o in u.ops) if b]
+        ubox.append((min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)))
+    probes = [_probe(u) for u in units]
+    cache: dict = {}
+
+    def dist(i: int, j: int) -> float:
+        key = (i, j) if i < j else (j, i)
+        if key not in cache:
+            a, b = ubox[i], ubox[j]  # сначала грубо, по рамкам: далёкие пары точно не считаем
+            if math.hypot(max(a[0] - b[2], 0, b[0] - a[2]), max(a[1] - b[3], 0, b[1] - a[3])) > limit:
+                cache[key] = math.inf
+            else:
+                cache[key] = min(min((units[i].dist(*q) for q in probes[j]), default=math.inf),
+                                 min((units[j].dist(*q) for q in probes[i]), default=math.inf))
+        return cache[key]
+
+    for u in badges:
+        u.n = u.badge
+    left = [i for i, u in enumerate(units) if u.n is None]
+    while left:
+        best = None
+        for i in left:
+            for j, g in enumerate(units):
+                if g.n is not None:
+                    d = dist(i, j)
+                    if d <= limit and (best is None or d < best[0]):
+                        best = (d, i, g.n)
+        if best is None:
+            return
+        units[best[1]].n = best[2]
+        left.remove(best[1])
+
+
+def _probe(u: Unit) -> list:
+    """Несколько точек пометки, чтобы мерить расстояние между пометками."""
+    pts = []
+    for op in u.ops:
+        if op.kind == "text":
+            b = _op_bbox(op)
+            if b:
+                pts += [(b[0], b[1]), (b[2], b[1]), (b[0], b[3]), (b[2], b[3]), ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)]
+        else:
+            for sp, _ in op.subpaths:
+                pts += list(sp[::max(1, len(sp) // 16)]) + [sp[-1]]
+    return pts
+
+
+def _schedule(units: list[Unit]) -> list[Unit]:
+    """Очередь появления: пункты по номерам (пометки без номера первыми), внутри пункта
+    в порядке SVG. Наконечник стрелки выскакивает, когда до него дошла линия."""
+    seq = sorted(units, key=lambda u: (u.n is not None, u.n if u.n is not None else 0, u.order))
+    t, prev = 0.0, None
+    tied = []                                    # (наконечник, линия, у конца ли)
+    for u in seq:
+        if prev is not None and u.n != prev.n:
+            t += GROUP_GAP_S
+        start = t
+        if prev is not None and prev.kind == "stroke" and u.kind == "pop" and u.badge is None and prev.ends:
+            near = max(30.0, 4 * prev.width)
+            if math.dist(u.center, prev.ends[1]) <= near:
+                tied.append((u, prev, True))
+                start = max(start, prev.rel + 0.9 * prev.dur)
+            elif math.dist(u.center, prev.ends[0]) <= near:
+                tied.append((u, prev, False))
+                start = prev.rel + 0.05
+        u.rel = start
+        t = max(t, start + u.dur * STEP_K[u.kind])
+        prev = u
+    last = max((u.rel for u in seq), default=0.0)
+    if last > CASCADE_MAX_S:
+        k = CASCADE_MAX_S / last
+        for u in seq:
+            u.rel *= k
+        for u, line, at_end in tied:             # линия рисуется столько же: наконечник ждёт её
+            u.rel = max(u.rel, line.rel + 0.9 * line.dur) if at_end else line.rel + 0.05
+    return seq
+
+
+def _ripple_of(seq: list[Unit]):
+    """Цель для волны в пошаговом показе: первая обводка (кружок, рамка), иначе первая пометка."""
+    pick = next((u for u in seq if u.kind == "stroke" and u.ops[0].subpaths[0][1]), None)
+    pick = pick or next((u for u in seq if u.kind == "stroke"), None) or (seq[0] if seq else None)
+    if pick is None:
+        return None
+    op = pick.ops[0]
+    box = _pts_bbox(op) if op.kind == "shape" else _op_bbox(op)
+    color = (op.stroke or op.fill or (255, 59, 107, 255))[:3]
+    return pick, box, op.tag in ("circle", "ellipse") or _round_shape(op) is not None, color
+
+
+def _ring(box, rnd: bool, color, p: float):
+    """Одно кольцо волны на долю p своего пути: (картинка, x, y)."""
+    l, t, r, b = box
+    e = _ease_out(p)
+    d = 4 + RIPPLE_PX * e
+    width = 3.2 - 1.8 * p
+    alpha = int(220 * (1 - p) ** 1.3)
+    if alpha <= 0:
+        return None
+    ss, m = 2, d + width + 2
+    L, T, R, B = math.floor(l - m), math.floor(t - m), math.ceil(r + m), math.ceil(b + m)
+    big = Image.new("RGBA", ((R - L) * ss, (B - T) * ss), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(big)
+    shape = ((l - d - L) * ss, (t - d - T) * ss, (r + d - L) * ss, (b + d - T) * ss)
+    wpx = max(1, int(round(width * ss)))
+    col = (*color, alpha)
+    if rnd:
+        dr.ellipse(shape, outline=col, width=wpx)
+    else:
+        rad = min((6 + d) * ss, (shape[2] - shape[0]) / 2, (shape[3] - shape[1]) / 2)
+        dr.rounded_rectangle(shape, radius=int(rad), outline=col, width=wpx)
+    return _shrink_fast(big, ss), L, T
+
+
+class MarksAnimation:
+    """Живые пометки: всё разложено по времени заранее, кадр собирается на лету.
+    Рисовать заранее можно в любом потоке; кадры просит окно пометок."""
+
+    def __init__(self, seq: list[Unit], box: tuple[int, int, int, int], ripple=None):
+        self.seq = seq                               # в порядке появления
+        self.x, self.y, self.w, self.h = box
+        self.ripple = ripple                         # (пометка, рамка, круглая ли, цвет)
+        self.final = (self._compose(seq), self.x, self.y)
+        self.numbers = {u.n for u in seq if u.n is not None}
+        self.t0 = None
+        self._settled = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
+        self._fresh = True                           # первый кадр показать в любом случае
+        self._rippled = False
+        self._ripple_left = ripple is not None
+        self.hold(())
+
+    @classmethod
+    def build(cls, ops: list[Op], clip=None, step: bool = False) -> "MarksAnimation | None":
+        units = _units(ops)
+        _group_units(units, ops)
+        seq = []
+        for u in _schedule(units):
+            box = _bounds(u.ops, clip)  # большие пометки (линия через всё окно) хватит рисовать вдвое крупнее
+            res = render(u.ops, clip, SUPERSAMPLE if box and box[2] * box[3] <= 1_000_000 else 2)
+            if res:
+                u.img, u.x, u.y = res
+                seq.append(u)
+        if not seq:
+            return None
+        ripple = _ripple_of(seq) if step else None
+        boxes = [(u.x, u.y, u.x + u.img.size[0], u.y + u.img.size[1]) for u in seq]
+        if ripple:
+            l, t, r, b = ripple[1]
+            m = RIPPLE_PX + 10
+            boxes.append((math.floor(l - m), math.floor(t - m), math.ceil(r + m), math.ceil(b + m)))
+        L, T = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        R, B = max(b[2] for b in boxes), max(b[3] for b in boxes)
+        if clip:
+            L, T, R, B = max(L, clip[0]), max(T, clip[1]), min(R, clip[2]), min(B, clip[3])
+        if R <= L or B <= T:
+            return None
+        return cls(seq, (L, T, R - L, B - T), ripple)
+
+    # ---------- очередь и голос
+    def hold(self, numbers) -> None:
+        """Пункты с этими номерами ждут голоса (release); всё, что после них, ждёт вместе с ними."""
+        held = {int(n) for n in (numbers or ())} & self.numbers
+        firsts, nums, seg, seen = [0.0], [None], 0, set()
+        for u in self.seq:
+            if u.n in held and u.n not in seen:
+                seen.add(u.n)
+                seg += 1
+                firsts.append(u.rel)
+                nums.append(u.n)
+            u.seg = seg
+        self._firsts, self._nums = firsts, nums
+        self._gates = [self.t0] + [None] * seg
+
+    @property
+    def held(self) -> set:
+        return {n for n, g in zip(self._nums, self._gates) if n is not None and g is None}
+
+    def start(self, now: float) -> None:
+        self.t0 = now
+        self._gates[0] = now
+
+    def release(self, numbers, now: float) -> None:
+        want = {int(n) for n in numbers or ()}
+        for k, n in enumerate(self._nums):
+            if k and self._gates[k] is None and n in want:
+                self._gates[k] = now
+
+    def release_all(self, now: float) -> None:
+        self._gates = [now if g is None else g for g in self._gates]
+
+    def _shifts(self) -> list:
+        """Сдвиг каждого куска очереди: кусок начинается не раньше своего голоса и не раньше,
+        чем подошла его очередь после предыдущих кусков. None: кусок ещё ждёт."""
+        out, best = [], None
+        for k, g in enumerate(self._gates):
+            if g is None or (k and out[-1] is None):
+                out.append(None)
+                continue
+            v = g - self._firsts[k]
+            best = v if best is None else max(best, v)
+            out.append(best)
+        return out
+
+    # ---------- кадры
+    def frame(self, now: float):
+        """Картинка на это мгновение (размер w x h, место x, y) или None, если с прошлого
+        кадра ничего не поменялось."""
+        if self.t0 is None:
+            self.start(now)
+        if now - self.t0 > HOLD_MAX_S:
+            self.release_all(now)
+        shifts = self._shifts()
+        active, settled = [], False
+        for u in self.seq:
+            if u.done:
+                continue
+            s = shifts[u.seg]
+            if s is None or now < s + u.rel:
+                continue
+            age = now - s - u.rel
+            if age >= u.dur + u.ants_s:
+                u.done = settled = True
+                u.ants.clear()
+                continue
+            active.append((u, age))
+        rings = self._rings(now, shifts)
+        if settled:
+            self._settled = self._compose([u for u in self.seq if u.done])
+        if not (active or rings or settled or self._fresh or self._rippled):
+            return None
+        self._fresh = False
+        self._rippled = bool(rings)
+        if not active and not rings:
+            return self._settled
+        canvas = self._settled.copy()
+        for u, age in active:
+            layer = self._layer(u, age)
+            if layer:
+                _put(canvas, layer[0], layer[1] - self.x, layer[2] - self.y)
+        for im, rx, ry in rings:
+            _put(canvas, im, rx - self.x, ry - self.y)
+        return canvas
+
+    def finished(self, now: float) -> bool:
+        return all(u.done for u in self.seq) and not self._ripple_left
+
+    def _compose(self, units) -> Image.Image:
+        canvas = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
+        for u in sorted(units, key=lambda u: u.order):
+            _put(canvas, u.img, u.x - self.x, u.y - self.y)
+        return canvas
+
+    def _layer(self, u: Unit, age: float):
+        p = age / u.dur
+        if p >= 1:                                   # линия нарисована, пунктир ещё бежит
+            return self._ants(u, age - u.dur)
+        w, h = u.img.size
+        if u.kind == "stroke":
+            ss = 2 if w * h <= BIG_PX else 1
+            return _shrink_fast(_draw(u.ops, u.x, u.y, w, h, ss, _ease_in_out(p)), ss), u.x, u.y
+        if u.kind == "pop":
+            s = _ease_back(p)
+            if s <= 0.04:
+                return None
+            im = u.img.convert("RGBa").resize((max(1, round(w * s)), max(1, round(h * s))),
+                                              Image.BICUBIC).convert("RGBA")
+            cx, cy = u.center
+            return _with_alpha(im, min(1.0, p / 0.35)), round(cx + (u.x - cx) * s), round(cy + (u.y - cy) * s)
+        k = _ease_out(p)
+        rise = round((1 - k) * RISE_PX) if u.kind == "text" else 0
+        return _with_alpha(u.img, k), u.x, u.y + rise
+
+    def _ants(self, u: Unit, t: float):
+        """Бегущий пунктир: рисунок штрихов сдвигается вперёд по линии, по кругу."""
+        cycle = u.period / ANTS_PX_S
+        k = int((t % cycle) / cycle * ANTS_FRAMES) % ANTS_FRAMES
+        if k == 0:
+            return u.img, u.x, u.y
+        im = u.ants.get(k)
+        if im is None:
+            shift = u.period * k / ANTS_FRAMES
+            ops = [replace(op, dash_offset=op.dash_offset - shift) for op in u.ops]
+            w, h = u.img.size
+            ss = 2 if w * h <= BIG_PX else 1
+            im = u.ants[k] = _shrink_fast(_draw(ops, u.x, u.y, w, h, ss), ss)
+        return im, u.x, u.y
+
+    def _rings(self, now: float, shifts) -> list:
+        """Волна у цели: [(картинка, x, y)] для этого мгновения."""
+        self._ripple_left = False
+        if not self.ripple:
+            return []
+        u, box, rnd, color = self.ripple
+        s = shifts[u.seg]
+        if s is None:
+            self._ripple_left = True
+            return []
+        start = s + u.rel + u.dur
+        end = start + (RIPPLE_PULSES - 1) * RIPPLE_EVERY_S + RIPPLE_GAP_S + RIPPLE_S
+        self._ripple_left = now < end
+        out = []
+        for k in range(RIPPLE_PULSES):
+            for j in range(2):
+                p = (now - start - k * RIPPLE_EVERY_S - j * RIPPLE_GAP_S) / RIPPLE_S
+                if 0 <= p < 1:
+                    ring = _ring(box, rnd, color, p)
+                    if ring:
+                        out.append(ring)
+        return out
+
+
+def plan_marks(marks_svg: str, img_w: int, img_h: int, screen_rect: tuple[int, int, int, int],
+               step: bool = False) -> MarksAnimation | None:
+    """Живые пометки к картинке. Итоговый вид в .final: (RGBA, x, y), как у render_marks."""
+    ops = build_ops(marks_svg, screen_transform(img_w, img_h, screen_rect))
+    return MarksAnimation.build(ops, clip=screen_rect, step=step)
+
+
 # ----------------------------------------------------------------- окно поверх экрана
 
 if IS_WINDOWS:
@@ -822,7 +1366,8 @@ class ScreenOverlay:
         self._shown = None      # (картинка, x, y, привязка, rect при снимке, когда скрыть)
         self.on_hidden = None   # вызывается, когда пометки исчезли сами
         self._proc = None
-        self._anim = None       # идущая анимация: {"kind": "fade"|"draw", "step": n, "frames": [...]}
+        self._anim = None       # идущая анимация: {"kind": "fade"|"draw"|"live", "step": n, ...}
+        self._seconds = 0.0
 
     # ---------- снаружи
     @property
@@ -831,14 +1376,31 @@ class ScreenOverlay:
 
     def show(self, img: Image.Image, x: int, y: int, hwnd: int | None = None,
              snap_rect: tuple | None = None, seconds: float = 30,
-             anim: str | None = None, frames: list | None = None) -> None:
-        """anim: None (сразу целиком), "fade" (плавно проявляются, около 0,2 с) или "draw"
-        (кадры прорисовки frames, потом сама картинка)."""
+             anim: str | None = None, frames: list | None = None,
+             live: MarksAnimation | None = None) -> None:
+        """anim: None (сразу целиком), "fade" (плавно проявляются, около 0,2 с), "draw"
+        (кадры прорисовки frames, потом сама картинка) или "live" (живые пометки live,
+        кадры собираются на лету; seconds тогда считаются от момента, когда всё появилось)."""
         if not IS_WINDOWS:
             return
         self._start()
         until = time.monotonic() + seconds if seconds and seconds > 0 else None
-        self._call(self._do_show, img, x, y, hwnd, snap_rect, until, anim, frames)
+        self._call(self._do_show, img, x, y, hwnd, snap_rect, until, anim, frames, live, seconds)
+
+    def prepare(self) -> None:
+        """Запустить поток окна заранее: первый запуск может занять долю секунды."""
+        if IS_WINDOWS:
+            self._start()
+
+    def release(self, numbers) -> None:
+        """Голос назвал эти пункты: живые пометки с такими номерами больше не ждут."""
+        if IS_WINDOWS and self._thread:
+            self._call(self._do_release, {int(n) for n in numbers or ()})
+
+    def release_all(self) -> None:
+        """Голос замолчал: всё, что ещё ждало, появляется по очереди."""
+        if IS_WINDOWS and self._thread:
+            self._call(self._do_release, None)
 
     def hide(self, wait: bool = False) -> None:
         if not IS_WINDOWS or not self._thread:
@@ -951,24 +1513,50 @@ class ScreenOverlay:
             log.error("overlay: UpdateLayeredWindow не сработал, код %s", ctypes.get_last_error())
         return ok
 
-    def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None):
+    def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None, live=None, seconds=0):
         self._stop_anim()
-        if anim == "draw" and frames:
+        self._seconds = float(seconds or 0)
+        px, py = x, y
+        first = None
+        if anim == "live" and live is not None:
+            try:
+                live.start(time.monotonic())
+                first = live.frame(time.monotonic())
+                px, py = live.x, live.y
+                self._anim = {"kind": "live", "step": 0, "live": live}
+            except Exception:
+                log.exception("live marks")
+                first = None
+        if first is not None:
+            alpha = 255
+        elif anim == "draw" and frames:
             self._anim = {"kind": "draw", "step": 0, "frames": list(frames)}
             first, alpha = frames[0], 255
         elif anim == "fade":
             self._anim = {"kind": "fade", "step": 0}
             first, alpha = img, 255 // FADE_STEPS
         else:
-            first, alpha = img, 255
-        if self._paint(first, x, y, alpha):
+            self._anim = None
+            first, alpha, px, py = img, 255, x, y
+        if self._paint(first, px, py, alpha):
             user32.ShowWindow(self._hwnd, SW_SHOWNOACTIVATE)
             user32.SetWindowPos(self._hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
             self._shown = [img, x, y, hwnd, snap_rect, until]
             if self._anim:
-                user32.SetTimer(self._hwnd, ANIM_TIMER, DRAW_MS if self._anim["kind"] == "draw" else FADE_MS, None)
+                kind = self._anim["kind"]
+                ms = LIVE_MS if kind == "live" else DRAW_MS if kind == "draw" else FADE_MS
+                user32.SetTimer(self._hwnd, ANIM_TIMER, ms, None)
         else:
             self._anim = None
+
+    def _do_release(self, numbers):
+        a = self._anim
+        if not a or a.get("kind") != "live":
+            return
+        if numbers is None:
+            a["live"].release_all(time.monotonic())
+        else:
+            a["live"].release(numbers, time.monotonic())
 
     def _anim_step(self):
         """Следующий кадр анимации: тот же рисунок прозрачнее или следующий кадр прорисовки."""
@@ -978,7 +1566,22 @@ class ScreenOverlay:
             return
         img, x, y = self._shown[0], self._shown[1], self._shown[2]
         a["step"] += 1
-        if a["kind"] == "fade":
+        if a["kind"] == "live":
+            live, now = a["live"], time.monotonic()
+            try:
+                fr = live.frame(now)
+                if live.finished(now):
+                    self._paint(img, x, y)
+                    self._stop_anim()
+                    if self._shown[5] is not None and self._seconds > 0:  # время показа от момента,
+                        self._shown[5] = max(self._shown[5], now + self._seconds)  # когда всё появилось
+                elif fr is not None:
+                    self._paint(fr, live.x, live.y)
+            except Exception:
+                log.exception("live marks")      # что бы ни случилось, пометки остаются целиком
+                self._paint(img, x, y)
+                self._stop_anim()
+        elif a["kind"] == "fade":
             alpha = min(255, 255 * (a["step"] + 1) // FADE_STEPS)
             self._paint(img, x, y, alpha)
             if alpha >= 255:
