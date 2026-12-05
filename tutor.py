@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import re
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -2087,6 +2089,38 @@ def load_window_state() -> tuple | None:
     return None
 
 
+# Порты, которые Chromium (а с ним окно WebView2) не открывает никогда, страница тогда
+# показывает ERR_UNSAFE_PORT. Сам pywebview берёт случайный порт от 1023 до 65535 и может
+# попасть на такой (6697, порт IRC, однажды так и попался). Список из net/base/port_util.cc.
+UNSAFE_PORTS = frozenset({
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103,
+    104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513,
+    514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720,
+    1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+})
+SAFE_PORTS = range(49152, 65536)  # верхний диапазон: опасных портов в нём нет вовсе
+
+
+def safe_port(bind=None) -> int | None:
+    """Свободный порт для страницы окна, который браузер точно откроет. Сначала просим порт
+    у системы (она даёт из верхнего диапазона), потом пробуем случайные оттуда же; занятые
+    и запрещённые (в том числе зарезервированные Hyper-V) пропускаем. None: пусть выбирает
+    pywebview, как раньше."""
+    def try_bind(port: int) -> int | None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+            except OSError:
+                return None
+            return sock.getsockname()[1]
+    bind = bind or try_bind
+    for port in [0] + random.sample(SAFE_PORTS, 40):
+        got = bind(port)
+        if got and got > 1024 and got not in UNSAFE_PORTS:
+            return got
+    return None
+
+
 def initial_geometry(cfg: dict) -> tuple:
     """Что сказать pywebview при создании окна. Настоящее место окно получает перед
     показом (Api._before_show), а это запасной вариант: угол основного монитора
@@ -2115,7 +2149,10 @@ def main() -> None:
     window.events.closed += api._on_closed
     log.info("start, config: %s", CONFIG_PATH)
     icon = icon_path(theme)
-    webview.start(api._on_start, debug=bool(api._cfg.get("debug", False)), icon=str(icon) if icon else None)
+    port = safe_port()
+    log.info("page port: %s", port or "pywebview chooses")
+    webview.start(api._on_start, debug=bool(api._cfg.get("debug", False)), icon=str(icon) if icon else None,
+                  http_port=port)
     logging.shutdown()
     os._exit(0)  # фоновые потоки голоса не должны держать процесс после закрытия окна
 

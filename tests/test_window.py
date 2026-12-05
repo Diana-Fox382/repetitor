@@ -199,6 +199,22 @@ check("no state file -> nothing", tutor.load_window_state() is None)
 check("pywebview gets a safe corner of the main monitor",
       tutor.initial_geometry({"width": 480, "height": 800}) == (100, 100, 480, 800))
 
+# порт страницы окна: никогда не из тех, что браузер не открывает (ERR_UNSAFE_PORT)
+import socket  # noqa: E402
+ports = [tutor.safe_port() for _ in range(40)]
+check("page port: free, from the upper range, never one the browser refuses",
+      all(p and p > 1024 and p not in tutor.UNSAFE_PORTS for p in ports), str(ports[:8]))
+with socket.socket() as busy:  # порт и правда свободен: его можно занять
+    busy.bind(("127.0.0.1", ports[0]))
+    check("the port is really free", busy.getsockname()[1] == ports[0])
+check("6697 (IRC, the one that broke the page) and 6667 are in the refused list",
+      {6697, 6667, 5060, 10080} <= tutor.UNSAFE_PORTS)
+check("the upper range has no refused ports at all", not any(p in tutor.UNSAFE_PORTS for p in tutor.SAFE_PORTS))
+offered = iter([6697, None, 6667, 51234])  # система «дала» запрещённый порт, потом занятые, потом нормальный
+check("a refused or busy port is skipped", tutor.safe_port(bind=lambda port: next(offered)) == 51234)
+check("nothing free at all: pywebview chooses as before", tutor.safe_port(bind=lambda port: None) is None)
+
+
 # ------------------------------------------------------------------ подключение к окну
 calls = []
 wc.IS_WINDOWS = True
@@ -530,6 +546,33 @@ try:
     fu.inmove, fu.moves = True, None
 finally:
     wf.IS_WINDOWS, wf.user32, wf.wintypes, wf.MONITORINFO, wf.dwmapi, wf.GUITHREADINFO = saved_wf
+
+# ------------------------------------------------------------------ запуск окна: порт страницы задаёт сама программа
+seen = {}
+
+
+class FakeEvents:
+    def __init__(self):
+        self.before_show = self.closing = self.closed = self
+
+    def __iadd__(self, handler):
+        return self
+
+
+saved_start = (tutor.webview, tutor.os._exit, tutor.logging.shutdown)
+tutor.webview = types.SimpleNamespace(
+    create_window=lambda *a, **k: (seen.update(window=k), types.SimpleNamespace(events=FakeEvents()))[1],
+    start=lambda *a, **k: seen.update(start=k))
+tutor.os._exit = lambda code: seen.update(exit=code)
+tutor.logging.shutdown = lambda: None
+try:
+    tutor.main()
+finally:
+    tutor.webview, tutor.os._exit, tutor.logging.shutdown = saved_start
+port = seen.get("start", {}).get("http_port")
+check("start: the page port is chosen by the program and is safe", bool(port) and port > 1024
+      and port not in tutor.UNSAFE_PORTS, str(seen.get("start")))
+check("start: the window still opens ui/index.html", seen.get("window", {}).get("url") == "ui/index.html")
 
 print(f"\nfails: {fails}")
 sys.exit(1 if fails else 0)
