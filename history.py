@@ -72,6 +72,36 @@ def make_title(turns: list, default_questions=()) -> str:
     return _cut(q) or "Разговор"
 
 
+_FILE = re.compile(r"([^\\/:*?\"<>|\[\]@«»]+?\.(?:ai|ait|eps|pdf|svg|psd|png|jpe?g|webp))(?=\*?\s*(?:@|\]|»|$|\s-\s|\s\(|\s\[))",
+                   re.I)
+_APP_PREFIX = re.compile(r"^\s*Adobe Illustrator(?:\s+CC)?(?:\s+\d{2,4})?\s+-\s+", re.I)  # «Adobe Illustrator 2025 - Кот.ai»
+_TAG = re.compile(r"\s*\[[^\].]*\]")  # «[Восстановлен]», «[Recovered]»: в имя работы не входит
+_VERSION = re.compile(r"[\s_\-.]*(?:(?:v|ver|вер|версия)\s*)?\d{1,3}$|[\s_\-.]*(?:copy|копия|final|финал|new|новый)$", re.I)
+
+
+def work_of(title) -> tuple[str, str]:
+    """(ключ, название) работы по заголовку окна или пути файла: имя файла без расширения и номера
+    версии, «Кот_002.ai» и «Кот_003.ai» дают одну работу. ("", ""), если имени файла не видно."""
+    t = _TAG.sub("", _APP_PREFIX.sub("", str(title or "")))
+    m = _FILE.search(t)  # путь до файла в имя не попадает: слэши в имя не входят
+    if m is None:
+        return "", ""
+    stem = re.sub(r"\.[A-Za-z0-9]+$", "", m.group(1).strip(" -")).strip()
+    base = stem
+    while True:
+        b2 = _VERSION.sub("", base).strip(" _-.")
+        if b2 == base or not b2:
+            break
+        base = b2
+    key = re.sub(r"[\s_\-.]+", " ", base.lower()).strip()
+    return key, re.sub(r"\s+", " ", base.replace("_", " ")).strip()
+
+
+def is_rating(t: dict) -> bool:
+    """Реплика из chat.json: вопрос с кнопки «Оценить работу»."""
+    return t.get("role") == "user" and bool(t.get("review")) and str(t.get("text", "")).lstrip().startswith(core.RATE_PHRASE)
+
+
 def _ext(media_type: str) -> str:
     return "jpg" if media_type == "image/jpeg" else "png"
 
@@ -84,6 +114,8 @@ def turn_to_dict(t) -> dict:
         d["review"] = t.review
     if getattr(t, "usage", None):
         d["usage"] = t.usage
+    if getattr(t, "kind", ""):
+        d["kind"] = t.kind
     return d
 
 
@@ -94,9 +126,10 @@ class History:
 
     # ---------- запись
     def save(self, chat_id: str, turns: list, program: str = "illustrator",
-             default_questions=()) -> dict | None:
-        """Сохранить разговор целиком. Пустой разговор удаляется из истории. Возвращает
-        краткие сведения о нём (как в list) или None."""
+             default_questions=(), meta: dict | None = None) -> dict | None:
+        """Сохранить разговор целиком. Пустой разговор удаляется из истории. meta: для журналов
+        оценок kind, work (название работы) и keys (по каким именам файлов её узнавать).
+        Возвращает краткие сведения о нём (как в list) или None."""
         if not _ID.match(str(chat_id or "")):
             raise ValueError("непонятный номер разговора")
         d = self.folder / chat_id
@@ -124,11 +157,27 @@ class History:
                 "created": old.get("created") or min((t.at for t in turns if t.at), default=now),
                 "updated": now, "program": old.get("program") or program,
                 "turns": [turn_to_dict(t) for t in turns]}
+        for k in ("kind", "work", "keys"):  # сведения журнала: новые важнее, иначе прежние
+            v = (meta or {}).get(k, old.get(k))
+            if v not in (None, "", []):
+                data[k] = v
         tmp = d / (CHAT_FILE + ".part")
         tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
         os.replace(tmp, d / CHAT_FILE)
         self.prune(keep=chat_id)
         return self._brief(data, d)
+
+    def set_meta(self, chat_id: str, **meta) -> bool:
+        """Поменять сведения разговора (например, название журнала), реплики не трогая."""
+        data = self._read(chat_id) if _ID.match(str(chat_id or "")) else None
+        if data is None:
+            return False
+        data.update({k: v for k, v in meta.items() if v is not None})
+        d = self.folder / chat_id
+        tmp = d / (CHAT_FILE + ".part")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+        os.replace(tmp, d / CHAT_FILE)
+        return True
 
     def delete(self, chat_id: str) -> bool:
         if not _ID.match(str(chat_id or "")):
@@ -181,11 +230,16 @@ class History:
 
     def _brief(self, data: dict, d: Path) -> dict:
         turns = data.get("turns") or []
-        return {"id": data["id"], "title": data.get("title") or "Разговор",
-                "created": float(data.get("created") or 0), "updated": float(data.get("updated") or 0),
-                "program": data.get("program") or "illustrator",
-                "count": sum(1 for t in turns if t.get("role") in ("user", "assistant")),
-                "images": sum(len(t.get("images") or []) for t in turns), "size": self._size(d)}
+        out = {"id": data["id"], "title": data.get("title") or "Разговор",
+               "created": float(data.get("created") or 0), "updated": float(data.get("updated") or 0),
+               "program": data.get("program") or "illustrator",
+               "count": sum(1 for t in turns if t.get("role") in ("user", "assistant")),
+               "images": sum(len(t.get("images") or []) for t in turns), "size": self._size(d),
+               "evals": sum(1 for t in turns if is_rating(t))}
+        for k in ("kind", "work", "keys"):
+            if data.get(k):
+                out[k] = data[k]
+        return out
 
     def list(self) -> list[dict]:
         """Разговоры, свежие первыми."""
@@ -239,5 +293,29 @@ class History:
                              review=core.review_mode(t.get("review")), at=float(t.get("at") or 0))
             if t.get("usage"):
                 turn.usage = t["usage"]
+            if t.get("kind"):
+                turn.kind = str(t["kind"])
             turns.append(turn)
         return self._brief(data, self.folder / chat_id), turns
+
+    def thumb(self, chat_id: str, size: tuple[int, int] = (120, 76)) -> str:
+        """Маленькая картинка последнего снимка разговора (data:image/jpeg) или ""."""
+        data = self._read(chat_id) if _ID.match(str(chat_id or "")) else None
+        if not data:
+            return ""
+        for t in reversed(data["turns"]):
+            for r in reversed(t.get("images") or []):
+                p = self.folder / chat_id / "img" / str(r.get("file") or "")
+                if p.exists() and re.match(r"^[0-9a-f]{6,32}\.(png|jpg)$", p.name):
+                    try:
+                        from PIL import Image
+                        import io
+                        with Image.open(p) as im:
+                            im = im.convert("RGB")
+                            im.thumbnail((size[0] * 2, size[1] * 2))
+                            buf = io.BytesIO()
+                            im.save(buf, "JPEG", quality=72)
+                        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+                    except Exception:
+                        return ""
+        return ""

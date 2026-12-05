@@ -147,6 +147,49 @@ check("loaded chat: model sees its tail, new turns get the next number", [t.text
 cl.clear()
 check("clear empties the archive too", cl.all_turns() == [])
 
+# журналы оценок: работа по имени файла, сведения журнала, картинка для списка
+cases = {
+    "Кот-принц_001.ai @ 66,67 % (RGB/Preview)": ("кот принц", "Кот-принц"),
+    "Adobe Illustrator 2025 - Кот_002.ai* @ 50 % (CMYK/Preview)": ("кот", "Кот"),
+    r"C:\Users\Диана\Desktop\Лиса в снегу v3.ai": ("лиса в снегу", "Лиса в снегу"),
+    "окно «Кот final.ai @ 100 %»": ("кот", "Кот"),
+    "Персонаж_копия.ai [Восстановлен] @ 25 %": ("персонаж", "Персонаж"),
+    "Персонаж [Recovered].ai @ 25 %": ("персонаж", "Персонаж"),
+    "Adobe Illustrator CC 2019 - [Лиса_v2.ai @ 33,33 % (RGB/Preview)]": ("лиса", "Лиса"),
+    "Кот - финал.ai @ 100 %": ("кот", "Кот"),
+    "Adobe Illustrator 2025 - Кот - эскиз.ai @ 100 %": ("кот эскиз", "Кот - эскиз"),
+    "Adobe Illustrator 2025": ("", ""),
+    "": ("", ""),
+}
+got = {k: history.work_of(k) for k in cases}
+check("work by the file name: versions, copies, paths and the zoom part are dropped", got == cases,
+      str({k: v for k, v in got.items() if v != cases[k]}))
+check("two versions of one file are one work", history.work_of("Кот_001.ai")[0] == history.work_of("Кот-003.ai @ 12 %")[0])
+
+jh = history.History(WORK / "journals", max_mb=0)
+jc = core.Conversation()
+ji = pic("orange")
+jc.add(core.Turn("user", core.RATE_PHRASE + " Особенно уши.", [ji], review="strict"))
+jc.add(core.Turn("assistant", "1. Уши разной высоты."))
+jc.add(core.Turn("user", "📈 Мой прогресс в этой работе", [ji], review="strict", kind="progress"))
+jc.add(core.Turn("assistant", "Пока одна оценка."))
+jid = history.new_id()
+jb = jh.save(jid, jc.all_turns(), "illustrator", meta={"kind": "journal", "work": "Кот-принц", "keys": ["кот принц"]})
+check("journal saved with its work, keys and evaluation count", jb["work"] == "Кот-принц" and jb["keys"] == ["кот принц"]
+      and jb["kind"] == "journal" and jb["evals"] == 1, str(jb))
+jb2 = jh.save(jid, jc.all_turns(), "illustrator")
+check("a later save without meta keeps it", jb2["work"] == "Кот-принц" and jb2["keys"] == ["кот принц"])
+check("rename without touching the turns", jh.set_meta(jid, work="Котик") and jh.list()[0]["work"] == "Котик"
+      and jh.list()[0]["count"] == 4 and not jh.set_meta("2000-01-01_000000_zzzz", work="x"))
+lb, lt = jh.load(jid, WORK / "tmp_j")
+check("the progress question keeps its kind after loading", [t.kind for t in lt] == ["", "", "progress", ""] and lb["work"] == "Котик")
+th = jh.thumb(jid)
+check("a small picture of the last snapshot for the list", th.startswith("data:image/jpeg;base64,") and len(th) < 20000, str(len(th)))
+check("no snapshot: no picture", jh.thumb("2000-01-01_000000_zzzz") == "")
+check("a journal is never cut by size", jh.prune() == [])
+check("a typed question is not an evaluation without a role", not history.is_rating({"role": "user", "text": core.RATE_PHRASE})
+      and history.is_rating({"role": "user", "text": core.RATE_PHRASE, "review": "fan"}))
+
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"\nfails: {fails}")
 sys.exit(1 if fails else 0)

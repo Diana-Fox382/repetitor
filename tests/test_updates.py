@@ -115,7 +115,8 @@ def make_zip(path, files, top="repetitor-1.0.1/"):
 good = {"tutor.py": "print('new')", "core.py": "# core", "updater.py": "# upd", "ui/index.html": "<html>",
         "version.json": json.dumps({"version": "1.0.1"}), "requirements.txt": "requests\nnewpkg\n",
         "tests/test_x.py": "x", ".gitignore": "x", "config.json": "{}", "voices/README.txt": "voices",
-        "voices/someone.pth": "nope", "new_module.py": "# new"}
+        "voices/someone.pth": "nope", "new_module.py": "# new", "history/x1/chat.json": "{}",
+        "journals/x1/chat.json": "{}"}
 zip_bytes = make_zip(WORK / "src.zip", good).read_bytes()
 progress = []
 get = fake_get([("https://codeload.github.com/", Resp(200, zip_bytes, {"content-length": str(len(zip_bytes))},
@@ -178,6 +179,7 @@ plan = [p.as_posix() for p in updater.plan(root)]
 check("plan skips tests, git files, settings and other voices",
       "tests/test_x.py" not in plan and ".gitignore" not in plan and "config.json" not in plan
       and "voices/someone.pth" not in plan and "voices/README.txt" in plan and "tutor.py" in plan, str(plan))
+check("plan never touches the history and the evaluation journals", not any(x.startswith(("history/", "journals/")) for x in plan))
 
 dst = WORK / "installed"
 (dst / "ui").mkdir(parents=True)

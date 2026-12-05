@@ -5,8 +5,8 @@
 1. ждёт, пока окно репетитора закроется;
 2. копирует новые файлы поверх старых, а старые складывает в .update_backup,
    чтобы при любой ошибке вернуть всё как было. Настройки и ключи (config.json,
-   state.json), историю разговоров, счётчик расходов, библиотеки (.venv), модели
-   и голоса не трогает;
+   state.json), историю разговоров, журналы оценок, счётчик расходов, библиотеки
+   (.venv), модели и голоса не трогает;
 3. если поменялся список библиотек requirements.txt, доустанавливает их;
 4. снова запускает репетитор и пишет update_result.json, чтобы окно
    показало, что обновление прошло.
@@ -26,7 +26,8 @@ import traceback
 from pathlib import Path
 
 KEEP = {"config.json", "state.json", "usage.json", "tutor.log", "console.log", "update.log", "update_result.json"}
-SKIP_DIRS = {".git", ".github", ".venv", "tests", "tools", "models", "history", "__pycache__", ".update_backup"}
+SKIP_DIRS = {".git", ".github", ".venv", "tests", "tools", "models", "history", "journals", "__pycache__",
+             ".update_backup"}
 SKIP_FILES = {".gitignore", ".gitattributes"}
 IS_WINDOWS = sys.platform == "win32"
 LOG: Path | None = None

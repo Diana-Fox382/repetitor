@@ -235,3 +235,38 @@ def run(code: str, timeout: float = TIMEOUT) -> tuple[bool, str]:
         return parse_result(out.split("RESULT:", 1)[1], first_line)
     err = p.stderr.decode("utf-8", "replace").strip()
     return False, (err or out or "Illustrator ничего не ответил.")[:500]
+
+
+PS_DOC_NAME = r"""
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+    $app = [System.Runtime.InteropServices.Marshal]::GetActiveObject('Illustrator.Application')
+} catch { exit 3 }
+try { Write-Output ('NAME:' + $app.ActiveDocument.FullName) } catch {
+    try { Write-Output ('NAME:' + $app.ActiveDocument.Name) } catch { exit 4 }
+}
+"""
+
+
+def document_name(timeout: float = 8.0) -> str:
+    """Имя файла, открытого в Illustrator сейчас (путь или просто имя), или "". Нужно журналу
+    оценок, когда в заголовке окна имени файла не видно. Ничего в документе не меняет."""
+    if not IS_WINDOWS:
+        return ""
+    tmp = Path(tempfile.gettempdir()) / "repetitor_scripts"
+    tmp.mkdir(exist_ok=True)
+    ps1 = tmp / f"docname_{uuid.uuid4().hex[:8]}.ps1"
+    ps1.write_text(PS_DOC_NAME, encoding="utf-8-sig")
+    try:
+        p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
+                           capture_output=True, timeout=timeout, creationflags=0x08000000)
+        out = p.stdout.decode("utf-8", "replace").strip()
+    except (subprocess.TimeoutExpired, OSError) as e:
+        log.info("illustrator document name: %s", e)
+        return ""
+    finally:
+        try:
+            ps1.unlink()
+        except OSError:
+            pass
+    return out.split("NAME:", 1)[1].strip() if "NAME:" in out else ""

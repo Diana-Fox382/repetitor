@@ -146,6 +146,26 @@ def slow(*a, **k):
 
 il.subprocess = types.SimpleNamespace(run=slow, TimeoutExpired=subprocess.TimeoutExpired)
 check("hang explained (open dialog)", "диалог" in il.run("var a;")[1])
+check("document name: a hang gives no name, not an error", il.document_name() == "")
+
+# ------------------------------------------------------------------ имя открытого файла (для журналов оценок)
+doc = {}
+
+
+def doc_run(args, capture_output, timeout, creationflags):
+    doc["ps"] = Path(args[-1]).read_text("utf-8-sig")
+    return types.SimpleNamespace(returncode=0, stdout=doc["reply"].encode("utf-8"), stderr=b"")
+
+
+il.subprocess = types.SimpleNamespace(run=doc_run, TimeoutExpired=subprocess.TimeoutExpired)
+doc["reply"] = "NAME:C:\\Users\\Диана\\Desktop\\Кот-принц_002.ai\n"
+check("document name read from the running Illustrator, path and all",
+      il.document_name() == "C:\\Users\\Диана\\Desktop\\Кот-принц_002.ai" and "ActiveDocument.FullName" in doc["ps"]
+      and "GetActiveObject('Illustrator.Application')" in doc["ps"])
+check("the path gives the work", tutor.history.work_of(il.document_name()) == ("кот принц", "Кот-принц"))
+doc["reply"] = ""
+check("no Illustrator or no document: no name", il.document_name() == "")
+check("temp files removed after the name too", not list((Path(tempfile.gettempdir()) / "repetitor_scripts").glob("docname_*")))
 
 # ------------------------------------------------------------------ из окна репетитора
 api = types.SimpleNamespace(_overlay=types.SimpleNamespace(visible=False), _js=lambda *a: None,

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -27,6 +28,7 @@ PROMPT_PATH = APP_DIR / "prompt.txt"
 VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
 STATE_PATH = APP_DIR / "state.json"
 HISTORY_DIR = APP_DIR / "history"
+JOURNALS_DIR = APP_DIR / "journals"
 USAGE_PATH = APP_DIR / "usage.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
@@ -130,10 +132,14 @@ class Api:
         self._load_prompts()
         self._store = core.ImageStore(TMP_DIR, int(self._cfg["max_image_side"]),
                                       int(self._cfg["max_image_pixels"]))
-        self._conv = core.Conversation()
         # история разговоров: каждый разговор в своей папке history/<номер>/
         self._history = history.History(HISTORY_DIR, float(self._cfg.get("history_max_mb", 1000) or 0))
-        self._chat_id: str | None = None
+        # журналы оценок (Illustrator): у каждой работы свой, сами не удаляются
+        self._journals = history.History(JOURNALS_DIR, 0)
+        # два разговора: обычные вопросы и открытый журнал; работаем с тем, что открыт (_conv)
+        self._spaces = {"chat": {"store": self._history, "conv": core.Conversation(), "id": None, "meta": {}},
+                        "journal": {"store": self._journals, "conv": core.Conversation(), "id": None, "meta": {}}}
+        self._space = "chat"
         self._chat_lock = threading.Lock()
         self._resumed = False
         self._ledger = spend.Ledger(USAGE_PATH)  # сколько токенов и денег ушло, по дням
@@ -162,6 +168,19 @@ class Api:
         self._maxed = False         # такое окно развёрнуто на весь экран своей кнопкой
         self._normal_rect = None    # где оно было до этого
 
+    # ------------------------------------------------------------ открытый разговор
+    @property
+    def _conv(self) -> core.Conversation:
+        return self._spaces[self._space]["conv"]
+
+    @property
+    def _chat_id(self):
+        return self._spaces[self._space]["id"]
+
+    @_chat_id.setter
+    def _chat_id(self, value) -> None:
+        self._spaces[self._space]["id"] = value
+
     # ------------------------------------------------------------ для интерфейса
 
     def ready(self) -> dict:
@@ -179,23 +198,39 @@ class Api:
     def _default_questions(self) -> list:
         return [prog["question"] for prog in core.PROGRAMS.values()] + [self._cfg.get("default_question") or ""]
 
-    def _save_chat(self) -> None:
-        """Записать разговор в историю (если она включена). Ошибка записи уходит только в журнал."""
-        if not self._cfg.get("history", True):
+    def _save_chat(self, space: str | None = None) -> None:
+        """Записать разговор (по умолчанию открытый): обычный в историю (если она включена),
+        журнал оценок в папку journals. Ошибка записи уходит только в журнал программы."""
+        space = space or self._space
+        sp = self._spaces[space]
+        if space == "chat" and not self._cfg.get("history", True):
             return
         with self._chat_lock:
             try:
-                turns = self._conv.all_turns()
+                turns = sp["conv"].all_turns()
                 if not turns:
-                    if self._chat_id:
-                        self._history.delete(self._chat_id)
-                        self._chat_id = None
+                    if sp["id"]:
+                        sp["store"].delete(sp["id"])
+                        sp["id"] = None
                     return
-                if not self._chat_id:
-                    self._chat_id = history.new_id(min((t.at for t in turns if t.at), default=None))
-                self._history.save(self._chat_id, turns, core.program_of(self._cfg), self._default_questions())
+                if not sp["id"]:
+                    sp["id"] = history.new_id(min((t.at for t in turns if t.at), default=None))
+                sp["store"].save(sp["id"], turns, core.program_of(self._cfg), self._default_questions(),
+                                 meta=sp["meta"] or None)
             except Exception:
                 log.exception("history save")
+
+    def _switch_space(self, name: str) -> None:
+        """Перейти к обычным вопросам или к журналу: открытый разговор сохраняется."""
+        if self._space == name:
+            return
+        self._save_chat()
+        self._next_step = self._next_turn = None
+        self._hide_overlay()
+        if self._voice:
+            self._voice.stop_speaking()
+        self._reset_voice_plan()
+        self._space = name
 
     def _resume_chat(self) -> dict | None:
         """При запуске: недавний разговор (моложе history_resume_hours) продолжается."""
@@ -217,8 +252,10 @@ class Api:
     def _open_chat(self, chat_id: str) -> dict:
         brief, turns = self._history.load(chat_id, TMP_DIR)
         self._next_step = self._next_turn = None
-        self._conv.load(turns)
-        self._chat_id = chat_id
+        sp = self._spaces["chat"]
+        sp["conv"].load(turns)
+        sp["id"] = chat_id
+        self._space = "chat"
         for t in turns:
             for r in t.images:
                 self._store.put(r)
@@ -238,6 +275,8 @@ class Api:
                 review = t.review
                 msgs.append({"role": "user", "turn": t.id, "text": t.text,
                              "atts": [r.public() for r in t.images], "review": t.review})
+                if t.kind:
+                    msgs[-1]["kind"] = t.kind
             else:
                 keys: list = []
                 html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(), next_out=[])
@@ -262,8 +301,9 @@ class Api:
     def history_open(self, chat_id) -> dict:
         if self._busy:
             return {"error": "Подожди, я ещё отвечаю. Разговор откроется, когда договорю."}
-        if str(chat_id) == self._chat_id:
+        if self._space == "chat" and str(chat_id) == self._chat_id:
             return {"ok": True, "chat": self._chat_payload(), "same": True}
+        self._switch_space("chat")
         self._save_chat()
         if self._voice:
             self._voice.stop_speaking()
@@ -277,31 +317,318 @@ class Api:
             return {"error": f"Не получилось открыть разговор: {e}"}
 
     def history_delete(self, chat_id) -> dict:
-        if self._busy and str(chat_id) == self._chat_id:
+        chat = self._spaces["chat"]
+        if self._busy and str(chat_id) == chat["id"]:
             return {"error": "Подожди, пока я договорю: этот разговор сейчас открыт."}
-        current = str(chat_id) == self._chat_id
+        current = str(chat_id) == chat["id"]
         ok = self._history.delete(str(chat_id))
         if current:
             self._forget_current()
-        return {"ok": ok, "current": current}
+        return {"ok": ok, "current": current and self._space == "chat"}
 
     def history_clear(self) -> dict:
         if self._busy:
             return {"error": "Подожди, пока я договорю."}
         n = self._history.clear()
-        had = bool(self._chat_id)
+        had = bool(self._spaces["chat"]["id"])
         if had:
             self._forget_current()
-        return {"ok": True, "removed": n, "current": had}
+        return {"ok": True, "removed": n, "current": had and self._space == "chat"}
 
     def _forget_current(self) -> None:
+        """Обычный разговор удалён из истории: он же пропадает и с экрана."""
+        chat = self._spaces["chat"]
         with self._chat_lock:
-            self._chat_id = None
-        self._conv.clear()
+            chat["id"] = None
+        chat["conv"].clear()
+        if self._space == "chat":
+            self._next_step = self._next_turn = None
+            self._hide_overlay()
+            if self._voice:
+                self._voice.stop_speaking()
+
+    # ------------------------------------------------------------ журналы оценок
+    def _journals_on(self) -> bool:
+        return core.program_of(self._cfg) == "illustrator" and bool(self._cfg.get("journals", True))
+
+    def _journal_brief(self) -> dict:
+        sp = self._spaces["journal"]
+        return {"id": sp["id"], "work": sp["meta"].get("work") or "Работа",
+                "kind": sp["meta"].get("kind") or "journal",
+                "evals": sum(1 for t in sp["conv"].all_turns() if core.is_rate_request(t))}
+
+    def _journal_payload(self, brief: dict | None = None) -> dict:
+        p = self._chat_payload(brief)
+        p["space"] = "journal"
+        p["journal"] = self._journal_brief()
+        return p
+
+    def _load_journal(self, jid: str) -> dict:
+        brief, turns = self._journals.load(jid, TMP_DIR)
+        sp = self._spaces["journal"]
+        sp["conv"].load(turns)
+        sp["id"] = jid
+        sp["meta"] = {k: brief[k] for k in ("kind", "work", "keys") if brief.get(k)}
+        for t in turns:
+            for r in t.images:
+                self._store.put(r)
+        return brief
+
+    def _enter_journal(self) -> None:
+        if self._space == "journal":  # из журнала в другой журнал: прошлый сохраняем, его пометки и голос убираем
+            self._save_chat()
+            self._hide_overlay()
+            if self._voice:
+                self._voice.stop_speaking()
+            self._reset_voice_plan()
+        else:
+            self._switch_space("journal")
         self._next_step = self._next_turn = None
-        self._hide_overlay()
-        if self._voice:
-            self._voice.stop_speaking()
+
+    def journal_list(self) -> dict:
+        try:
+            items = self._journals.list()
+        except Exception as e:
+            log.exception("journal list")
+            return {"error": f"Не получилось прочитать журналы: {e}"}
+        open_id = self._spaces["journal"]["id"] if self._space == "journal" else None
+        works, every = [], None
+        for i in items:
+            i["current"] = i["id"] == open_id
+            if i.get("kind") == "progress_all":
+                every = i
+            else:
+                i["thumb"] = self._journals.thumb(i["id"])
+                works.append(i)
+        return {"items": works, "all": every, "enabled": self._journals_on()}
+
+    def journal_open(self, jid) -> dict:
+        if self._busy:
+            return {"error": "Подожди, я ещё отвечаю. Журнал откроется, когда договорю."}
+        sp = self._spaces["journal"]
+        if self._space == "journal" and str(jid) == sp["id"]:
+            return {"ok": True, "chat": self._journal_payload(), "same": True}
+        self._enter_journal()
+        try:
+            brief = self._load_journal(str(jid))
+        except FileNotFoundError:
+            return {"error": "Этого журнала уже нет."}
+        except Exception as e:
+            log.exception("journal open")
+            return {"error": f"Не получилось открыть журнал: {e}"}
+        return {"ok": True, "chat": self._journal_payload(brief)}
+
+    def journal_open_all(self) -> dict:
+        """Журнал «Все работы»: сюда складываются ответы «Мой прогресс по всем работам»."""
+        if self._busy:
+            return {"error": "Подожди, я ещё отвечаю."}
+        every = next((i for i in self._journals.list() if i.get("kind") == "progress_all"), None)
+        if every:
+            return self.journal_open(every["id"])
+        self._enter_journal()
+        sp = self._spaces["journal"]
+        sp["conv"], sp["id"], sp["meta"] = core.Conversation(), None, {"kind": "progress_all", "work": "Все работы"}
+        return {"ok": True, "chat": self._journal_payload()}
+
+    def space_chat(self) -> dict:
+        """«К вопросам»: снова обычный разговор, каким он был."""
+        if self._busy:
+            return {"error": "Подожди, я ещё отвечаю."}
+        self._switch_space("chat")
+        return {"ok": True, "chat": self._chat_payload()}
+
+    def _untitled_work(self) -> str:
+        t = time.localtime()
+        months = ("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
+        name = f"Работа от {t.tm_mday} {months[t.tm_mon - 1]}"
+        taken = {i.get("work") for i in self._journals.list()}
+        return name if name not in taken else name + time.strftime(", %H:%M", t)
+
+    def journal_for_rate(self, ids) -> dict:
+        """Перед «Оценить работу»: в какой журнал пойдёт оценка. Работу узнаём по имени файла в
+        заголовке окна, а если его там нет, спрашиваем у Illustrator. Открыт журнал этой же работы
+        (или имя файла не узнать): оценка идёт в него; другая работа: в её журнал или новый."""
+        if self._busy:
+            return {"error": self._busy_text()}
+        if not self._journals_on():
+            return {"ok": True, "skip": True}  # в 1С оценки остаются в обычном разговоре
+        recs = [r for r in (self._store.get(i) for i in (ids or [])) if r]
+        key, name = "", ""
+        for r in recs:
+            key, name = history.work_of(getattr(r, "title", "") or r.label)
+            if key:
+                break
+        if not key and any(getattr(r, "hwnd", None) for r in recs):
+            key, name = history.work_of(illustrator.document_name())
+        sp = self._spaces["journal"]
+        in_work = self._space == "journal" and (sp["meta"].get("kind") or "journal") == "journal" and sp["meta"].get("work")
+        if in_work and (not key or key in (sp["meta"].get("keys") or [])):
+            return {"ok": True, "switched": False, "chat": self._journal_payload()}
+        target = None
+        if key:
+            target = next((i["id"] for i in self._journals.list()
+                           if (i.get("kind") or "journal") == "journal" and key in (i.get("keys") or [])), None)
+        other = sp["meta"].get("work") if in_work else None
+        self._enter_journal()
+        if target:
+            brief = self._load_journal(target)
+            return {"ok": True, "switched": True, "created": False, "other": other, "chat": self._journal_payload(brief)}
+        sp["conv"], sp["id"] = core.Conversation(), None
+        sp["meta"] = {"kind": "journal", "work": name or self._untitled_work(), "keys": [key] if key else []}
+        return {"ok": True, "switched": True, "created": True, "other": other, "chat": self._journal_payload()}
+
+    def journal_rename(self, jid, name) -> dict:
+        name = re.sub(r"\s+", " ", str(name or "")).strip()[:80]
+        if not name:
+            return {"error": "Название не может быть пустым."}
+        sp = self._spaces["journal"]
+        if str(jid) == str(sp["id"]) or (jid in (None, "") and sp["meta"]):
+            sp["meta"]["work"] = name
+            if sp["id"]:
+                self._journals.set_meta(sp["id"], work=name)
+            return {"ok": True, "work": name}
+        if not self._journals.set_meta(str(jid), work=name):
+            return {"error": "Этого журнала уже нет."}
+        return {"ok": True, "work": name}
+
+    def journal_merge(self, src, dst) -> dict:
+        """Перенести оценки журнала src в журнал dst (по времени), src удаляется."""
+        if self._busy:
+            return {"error": self._busy_text()}
+        src, dst = str(src), str(dst)
+        if src == dst:
+            return {"error": "Выбери другой журнал."}
+        try:
+            b_src, t_src = self._journals.load(src, TMP_DIR)
+            b_dst, t_dst = self._journals.load(dst, TMP_DIR)
+        except (FileNotFoundError, ValueError):
+            return {"error": "Одного из журналов уже нет."}
+        turns = sorted(t_dst + t_src, key=lambda t: (t.at, t.id))
+        for n, t in enumerate(turns, 1):
+            t.id = n
+        keys = list(dict.fromkeys((b_dst.get("keys") or []) + (b_src.get("keys") or [])))
+        self._journals.save(dst, turns, b_dst.get("program") or "illustrator", self._default_questions(),
+                            meta={"kind": "journal", "work": b_dst.get("work") or "Работа", "keys": keys})
+        self._journals.delete(src)
+        sp = self._spaces["journal"]
+        if self._space == "journal" and sp["id"] in (src, dst):
+            brief = self._load_journal(dst)
+            return {"ok": True, "chat": self._journal_payload(brief)}
+        if sp["id"] in (src, dst):
+            sp["conv"], sp["id"], sp["meta"] = core.Conversation(), None, {}
+        return {"ok": True}
+
+    def journal_delete(self, jid) -> dict:
+        sp = self._spaces["journal"]
+        current = str(jid) == str(sp["id"])
+        if self._busy and current:
+            return {"error": "Подожди, пока я договорю: этот журнал сейчас открыт."}
+        ok = self._journals.delete(str(jid))
+        was_open = current and self._space == "journal"
+        if current:
+            sp["conv"], sp["id"], sp["meta"] = core.Conversation(), None, {}
+            if was_open:
+                self._space = "chat"
+                self._hide_overlay()
+        return {"ok": ok, "current": was_open, "chat": self._chat_payload() if was_open else None}
+
+    def progress(self) -> dict:
+        """«Мой прогресс»: в журнале работы (первый и последний снимок плюс все оценки) или в журнале
+        «Все работы» (тексты первых и последних оценок всех работ, без снимков)."""
+        with self._ask_lock:
+            problem = self._busy_text() or self._setup_text()
+            if problem:
+                return {"error": problem}
+            if self._space != "journal":
+                return {"error": "Открой журнал работы: прогресс считается по её оценкам."}
+            sp = self._spaces["journal"]
+            if (sp["meta"].get("kind") or "journal") == "progress_all":
+                if not any(i.get("evals") for i in self._journals.list() if i.get("kind") != "progress_all"):
+                    return {"error": "Пока нет оценённых работ: нажми «Оценить работу» в Illustrator."}
+                text, images, kind = "📈 Мой прогресс по всем работам", [], "progress_all"
+            else:
+                rated = [t for t in sp["conv"].all_turns() if core.is_rate_request(t) and t.images]
+                if not rated:
+                    return {"error": "В этом журнале пока нет оценок: нажми «Оценить работу»."}
+                images = [rated[0].images[0]]
+                if len(rated) > 1 and rated[-1].images[0].id != rated[0].images[0].id:
+                    images.append(rated[-1].images[0])
+                text, kind = "📈 Мой прогресс в этой работе", "progress"
+            review = core.review_mode(self._cfg.get("review_mode"))  # стоящая роль отвечает своим тоном
+            turn = self._conv.add(core.Turn("user", text, images, review=review, kind=kind))
+            self._start_answer()
+            return {"ok": True, "turn": turn, "text": text, "atts": [r.public() for r in images], "review": review}
+
+    @staticmethod
+    def _plain_answer(text: str, limit: int) -> str:
+        t = speech_text.strip_speak(text or "")
+        t = re.sub(r"```.*?(```|$)", " ", t, flags=re.S)
+        t = re.sub(r"[*_`#>|]+", "", t)
+        t = re.sub(r"\s+", " ", t).strip()
+        if len(t) > limit:
+            t = t[:limit].rsplit(" ", 1)[0] + "…"
+        return t
+
+    @staticmethod
+    def _when(at: float) -> str:
+        t = time.localtime(at or time.time())
+        months = ("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
+        return f"{t.tm_mday} {months[t.tm_mon - 1]}, {t.tm_hour:02d}:{t.tm_min:02d}"
+
+    ROLE_NAMES = {"strict": "строгий учитель", "soft": "мягкий учитель", "loving": "любящий учитель", "fan": "фанат"}
+
+    def _digest_work(self, turns: list) -> str:
+        evals = []
+        for i, t in enumerate(turns):
+            if core.is_rate_request(t):
+                ans = next((u for u in turns[i + 1:] if u.role == "assistant"), None)
+                if ans is not None:
+                    evals.append((t.at, t.review, ans.text))
+        if len(evals) > 12:
+            evals = evals[:2] + evals[-10:]
+        return "\n".join(f"{n}) {self._when(at)}, {self.ROLE_NAMES.get(role, 'репетитор')}: {self._plain_answer(text, 700)}"
+                         for n, (at, role, text) in enumerate(evals, 1)) or "(оценок пока нет)"
+
+    def _digest_all(self) -> str:
+        lines = []
+        works = [i for i in self._journals.list() if i.get("kind") != "progress_all" and i.get("evals")][:15]
+        for item in works:
+            data = self._journals._read(item["id"]) or {}
+            turns = data.get("turns") or []
+            evals = []
+            for i, t in enumerate(turns):
+                if history.is_rating(t):
+                    ans = next((u for u in turns[i + 1:] if u.get("role") == "assistant"), None)
+                    if ans:
+                        evals.append((float(t.get("at") or 0), t.get("review"), str(ans.get("text") or "")))
+            if not evals:
+                continue
+            first, last = evals[0], evals[-1]
+            line = (f"• «{item.get('work') or item['title']}», оценок: {len(evals)}. "
+                    f"Первая ({self._when(first[0])}, {self.ROLE_NAMES.get(first[1], 'репетитор')}): "
+                    f"{self._plain_answer(first[2], 400)}")
+            if len(evals) > 1:
+                line += (f" Последняя ({self._when(last[0])}, {self.ROLE_NAMES.get(last[1], 'репетитор')}): "
+                         f"{self._plain_answer(last[2], 600)}")
+            lines.append(line)
+        return "\n".join(lines) or "(оценённых работ пока нет)"
+
+    def _space_blocks(self, last_user) -> list:
+        """Добавки к инструкции в журнале: о журнале работы и о «Моём прогрессе»."""
+        if self._space != "journal":
+            return []
+        sp = self._spaces["journal"]
+        meta, jp = sp["meta"], self._journal_prompts
+        work = meta.get("work") or "работа"
+        blocks = []
+        if (meta.get("kind") or "journal") == "journal" and jp.get("journal"):
+            blocks.append(jp["journal"].replace("{work}", work))
+        kind = getattr(last_user, "kind", "") if last_user else ""
+        if kind == "progress" and jp.get("progress"):
+            blocks.append(jp["progress"].replace("{work}", work).replace("{digest}", self._digest_work(sp["conv"].all_turns())))
+        elif kind == "progress_all" and jp.get("progress_all"):
+            blocks.append(jp["progress_all"].replace("{digest}", self._digest_all()))
+        return blocks
 
     def send(self, text: str, ids: list, review=None) -> dict:
         """review: режим кнопки «Оценить работу» (strict, soft, loving, fan) или None."""
@@ -718,6 +1045,7 @@ class Api:
         return True
 
     def new_chat(self) -> bool:
+        self._switch_space("chat")  # из журнала: к обычным вопросам
         self._save_chat()  # прошлый разговор остаётся в истории
         with self._chat_lock:
             self._chat_id = None
@@ -763,6 +1091,9 @@ class Api:
         new, err = self._merge_settings(data)
         if err:
             return {"error": err}
+        leave_journal = self._space == "journal" and core.program_of(new) != "illustrator"
+        if leave_journal and self._busy:  # журналы есть только в Illustrator, а ответ ещё пишется в журнал
+            return {"error": "Подожди, пока я договорю: сейчас открыт журнал оценок, а в 1С журналов нет."}
         hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
         voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
                                 or new["voice_enabled"] != self._cfg.get("voice_enabled"))
@@ -777,7 +1108,11 @@ class Api:
             self._voice.apply(self._cfg)
         self._chrome_theme = None
         self._apply_chrome()
+        if leave_journal:  # в 1С оценки живут в обычном разговоре: возвращаемся к нему
+            self._switch_space("chat")
         info = self._info()
+        if leave_journal:
+            info["chat"] = self._chat_payload()
         if (new["window_frame"] == "custom") != self._frame_custom:
             info["restart_note"] = "Рамка окна поменяется, когда репетитор запустится заново."
         return info
@@ -960,6 +1295,8 @@ class Api:
             "voice_gender": self._cfg.get("voice_gender", "auto"),
             "marks_animation": core.marks_animation(self._cfg.get("marks_animation")),
             "history": bool(self._cfg.get("history", True)),
+            "journals": self._journals_on(),
+            "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
             "maxed": self._maxed,
@@ -1091,6 +1428,7 @@ class Api:
         self._review_common = read(core.REVIEW_COMMON)
         self._review_subject = read(prog["review_subject"])
         self._review_roles = {mode: read(name) for mode, name in core.REVIEW_ROLE_FILES.items()}
+        self._journal_prompts = core.split_sections(read("journal_prompt.txt"))[1]
 
     def _actions(self) -> tuple:
         return core.PROGRAMS[core.program_of(self._cfg)]["actions"]
@@ -1102,7 +1440,7 @@ class Api:
             q = core.PROGRAMS[core.program_of(self._cfg)]["question"]
         return q
 
-    def _system_prompt(self, mode: str, review: str | None = None) -> str:
+    def _system_prompt(self, mode: str, review: str | None = None, extra: list | None = None) -> str:
         prompt = self._prompt
         try:  # в инструкции про пошаговый показ называем ту клавишу, что стоит в настройках
             key = core.parse_hotkey(self._cfg.get("hotkey", "F9"))[2]
@@ -1126,6 +1464,7 @@ class Api:
             block = core.review_block(self._review_common, self._review_subject, self._review_roles.get(review, ""))
             if block:
                 parts.append(block)
+        parts += [b for b in (extra or []) if b]  # журнал оценок и «Мой прогресс»
         return "\n\n".join(parts)
 
     def _warm(self, review=None) -> bool:
@@ -1145,6 +1484,9 @@ class Api:
         feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
         v = self._voice
         self._reset_voice_plan()
+        # ответ ложится в тот разговор, где задан вопрос (обычный или журнал оценок)
+        space = self._space
+        conv = self._spaces[space]["conv"]
 
         def speak(sentences: list[str]) -> None:
             for s in sentences:
@@ -1172,13 +1514,15 @@ class Api:
             def on_retry(i: int, n: int) -> None:
                 self._js("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…")
 
-            turns = self._conv.snapshot()
+            turns = conv.snapshot()
             last_user = next((t for t in reversed(turns) if t.role == "user"), None)
             review = core.review_mode(last_user.review) if last_user else None
-            system = self._system_prompt(mode, review)
+            system = self._system_prompt(mode, review, self._space_blocks(last_user))
             # снимок последней оценки виден и после других снимков: «было и стало», «почему второе?»
-            # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем)
-            pin = core.pinned_images(turns) if review and core.program_of(self._cfg) == "illustrator" else None
+            # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем;
+            # к «Моему прогрессу» нужные снимки уже приложены)
+            pin = (core.pinned_images(turns) if review and core.program_of(self._cfg) == "illustrator"
+                   and not getattr(last_user, "kind", "") else None)
             if self._warm(review):  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
             usage: dict = {}
@@ -1192,17 +1536,17 @@ class Api:
             if feeder and not stopped:
                 speak(feeder.finish())
             if not text.strip():
-                self._conv.pop_last_user()
+                conv.pop_last_user()
                 if stopped:
                     done("onStopped")
                 else:
                     done("onError", "Модель прислала пустой ответ. Попробуй ещё раз.", True)
-                self._save_chat()
+                self._save_chat(space)
                 return
-            turn = self._conv.add(core.Turn("assistant", text, usage=spent))
+            turn = conv.add(core.Turn("assistant", text, usage=spent))
             keys: list[str] = []
             steps: list[str] = []
-            html = core.render_reply(text, self._conv.last_images(), keys, actions=self._actions(), next_out=steps)
+            html = core.render_reply(text, conv.last_images(), keys, actions=self._actions(), next_out=steps)
             self._next_step = steps[-1] if steps and not stopped else None
             self._next_turn = turn if self._next_step else None
             note = ""
@@ -1210,8 +1554,10 @@ class Api:
                 note = "Ответ остановлен."
             elif truncated:
                 note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
-            done("onDone", html, note, turn, spent)
-            self._save_chat()
+            # в журнале полоска над лентой узнаёт, сколько теперь оценок
+            extra = ({"journal": self._journal_brief()},) if space == "journal" else ()
+            done("onDone", html, note, turn, spent, *extra)
+            self._save_chat(space)
             if keys and self._cfg.get("screen_marks", True) and not stopped:
                 # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
                 # пометки просто плавно проявляются: номера не приходится ждать
@@ -1221,14 +1567,14 @@ class Api:
                 elif res.get("error"):
                     self._js("notice", res["error"])
         except core.ApiError as e:
-            self._conv.pop_last_user()
+            conv.pop_last_user()
             done("onError", str(e), True)
-            self._save_chat()
+            self._save_chat(space)
         except Exception as e:
             log.exception("answer")
-            self._conv.pop_last_user()
+            conv.pop_last_user()
             done("onError", f"Что-то пошло не так: {e}. Подробности в tutor.log.", True)
-            self._save_chat()
+            self._save_chat(space)
         finally:
             self._busy = False
 

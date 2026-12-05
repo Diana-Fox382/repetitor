@@ -134,7 +134,7 @@ textarea::placeholder{color:#7d767b}
 .hint.warn{color:#f3c27f}
 .dropping #log{outline:2px dashed var(--accent);outline-offset:-8px}
 
-#toast{position:fixed;left:50%;bottom:118px;transform:translateX(-50%);background:var(--panel3);border:1px solid var(--line);padding:7px 12px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:88%;text-align:center;z-index:40}
+#toast{position:fixed;left:50%;bottom:118px;transform:translateX(-50%);background:var(--panel3);border:1px solid var(--line);padding:7px 12px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;width:max-content;max-width:88%;text-align:center;z-index:40}
 #toast.show{opacity:1}
 #lb{position:fixed;inset:0;background:rgba(12,11,12,.93);display:none;align-items:center;justify-content:center;padding:16px;z-index:20;cursor:zoom-out}
 #lb.open{display:flex}
@@ -142,8 +142,8 @@ textarea::placeholder{color:#7d767b}
 #lb .big{width:min(1700px,100%);max-height:100%;overflow:auto}
 #lb .big figure{margin:0;cursor:zoom-out}
 
-#set,#hist{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
-#set.open,#hist.open{display:flex}
+#set,#hist,#jour{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
+#set.open,#hist.open,#jour.open{display:flex}
 /* история разговоров */
 #hList{display:flex;flex-direction:column;gap:6px;margin:4px 0 2px}
 .hitem{display:flex;align-items:center;gap:8px;padding:9px 8px 9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);cursor:pointer}
@@ -155,6 +155,35 @@ textarea::placeholder{color:#7d767b}
 .hitem .act{flex:none}
 .hempty{color:var(--muted);font-size:12.5px;padding:8px 2px}
 .hday{font-size:11.5px;color:var(--muted);margin:8px 2px 0;text-transform:none}
+/* журналы оценок: полоска над лентой, список работ, «Мой прогресс» */
+#bJour[hidden]{display:none!important}
+.jbar{display:flex;align-items:center;gap:8px;padding:6px 10px 6px 12px;background:var(--panel2);border-bottom:1px solid var(--line);user-select:none}
+.jbar[hidden]{display:none}
+#jbar .btn{flex:none;padding:4px 11px;font-size:12.5px;line-height:1.5;white-space:nowrap}
+.jtitle{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;padding:2px 4px;border:0;border-radius:7px;background:none;color:var(--text);text-align:left}
+.jtitle b{min-width:0;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jtitle span{flex:none;font-size:12px;color:var(--muted);white-space:nowrap}
+.jtitle:hover b{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--accent)}
+@media (max-width:400px){ .jtitle span{display:none} }
+.jall{display:flex;align-items:center;gap:11px;width:100%;margin:2px 0 10px;padding:10px 12px;border-radius:11px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--text);text-align:left}
+.jall:hover{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.jall[hidden]{display:none}
+.jall i{font-style:normal;font-size:20px;line-height:1}
+.jall b{display:block;font-size:13.5px;font-weight:600}
+.jall small{display:block;font-size:11.5px;color:var(--muted);margin-top:1px;line-height:1.35}
+#jList{display:flex;flex-direction:column;gap:6px;margin:4px 0 2px}
+.jitem{gap:10px;padding-left:8px}
+.jthumb,.jicon{flex:none;width:58px;height:40px;border-radius:7px;border:1px solid var(--line);background:var(--panel3)}
+.jthumb{display:block;object-fit:cover}
+.jicon{display:grid;place-items:center;font-size:18px}
+.jacts{flex:none;display:flex;gap:1px}
+.jitem .hx input{width:100%;padding:3px 8px;border-radius:7px;border:1px solid var(--accent);background:var(--panel);color:var(--text);font:inherit;font-size:13.5px;outline:none}
+.jmerge{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-2px 0 4px;padding:8px 10px;border-radius:10px;border:1px dashed var(--accent);font-size:12.5px}
+.jmerge select{flex:1;min-width:150px;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-size:12.5px;outline:none}
+.jmerge .btn{padding:5px 11px;font-size:12.5px}
+.msg.user.progress .bubble{border-color:var(--accent)}
+.rjour{margin:6px 2px 0;font-size:11.5px;color:var(--muted)}
+.rjour[hidden]{display:none}
 /* сколько стоил ответ */
 .cost{font-size:11px;color:var(--muted);margin-top:6px;text-align:right;opacity:.85;cursor:default}
 .f .trio{display:grid;grid-template-columns:1fr 1fr 64px;gap:6px}
@@ -286,6 +315,7 @@ body.voice .act[data-act=speak]{display:grid}
 <div class="top">
   <div class="brand"><b></b><span>Репетитор</span></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
+  <button class="ib" id="bJour" title="Журналы оценок: у каждой работы свой" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.2"/><path d="M8.6 3.5v17"/><path d="M11.2 15.2l2.2-2.6 1.8 1.6 2.3-3.4"/></svg></button>
   <button class="ib" id="bHist" title="История разговоров"><svg class="i" viewBox="0 0 24 24"><path d="M3.8 12.5A8.3 8.3 0 1 0 6.3 6"/><path d="M3.6 4.4v4.3h4.3"/><path d="M12 7.6V12l3 1.9"/></svg></button>
   <button class="ib" id="bNew" title="Новый разговор"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <button class="ib" id="bPin" title="Поверх всех окон"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8"/></svg></button>
@@ -295,6 +325,12 @@ body.voice .act[data-act=speak]{display:grid}
     <button class="wb" id="wMax" type="button" title="Развернуть"></button>
     <button class="wb close" id="wClose" type="button" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
   </div>
+</div>
+
+<div class="jbar" id="jbar" hidden>
+  <button class="btn" id="jBack" type="button" title="Вернуться к обычным вопросам">← Вопросы</button>
+  <button class="jtitle" id="jTitle" type="button" title="Все журналы оценок"><b id="jName"></b><span id="jMeta"></span></button>
+  <button class="btn primary" id="jProgress" type="button">📈 Мой прогресс</button>
 </div>
 
 <main id="log">
@@ -332,6 +368,7 @@ body.voice .act[data-act=speak]{display:grid}
     <button class="rmode" type="button" data-mode="fan"><i>🤩</i><b>Фанат</b><span></span></button>
   </div>
   <div class="rfoot">Можно сначала написать в поле внизу, на что посмотреть, например «брови». Кто выбран, тот и отвечает дальше, можно спросить «как лучше?».</div>
+  <div class="rjour" id="rateJour" hidden>Оценка ляжет в журнал этой работы: в следующий раз начну с того, что изменилось.</div>
   <button class="rstop" id="rateOff" type="button" hidden>Убрать, пусть дальше отвечает обычный репетитор</button>
 </div>
 <div id="toast"></div>
@@ -347,6 +384,18 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="btns">
       <button class="btn" id="hClear" type="button">Удалить все</button>
       <button class="btn primary" id="hClose" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="jour">
+  <div class="card">
+    <h3>Журналы оценок</h3>
+    <p class="sub" id="jSub">У каждой работы свой журнал: её оценки по порядку и вопросы к ним. Работу я узнаю по имени файла в Illustrator.</p>
+    <button class="jall" id="jAll" type="button"><i>📈</i><span><b>Мой прогресс по всем работам</b><small>Что получается всё увереннее и какие замечания повторяются от работы к работе</small></span></button>
+    <div id="jList"></div>
+    <div class="btns">
+      <button class="btn primary" id="jClose" type="button">Закрыть</button>
     </div>
   </div>
 </div>
@@ -472,6 +521,7 @@ function syncGender(){
 }
 const S = {atts: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
            editing: null, afterStop: null, maxed: false, review: null,
+           space: 'chat', journal: null,  // открыт обычный разговор или журнал оценок одной работы
            info: {hotkey_display: 'F9', hotkey_error: '', on_top: true, default_question: '',
                   voice_hotkey_display: 'F10', voice_hotkey_error: '', voice_enabled: true, voice_muted: false,
                   voice: {state: 'off'}}};
@@ -524,6 +574,7 @@ const ACT_ICONS = {
   copy: '<svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>',
   regen: '<svg class="i" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.6 4.6v4h-4"/></svg>',
   speak: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.5 7.5 0 0 1 0 10.4"/></svg>',
+  merge: '<svg class="i" viewBox="0 0 24 24"><path d="M6 4.5v3.8c0 2.2 1.8 4 4 4h8.5"/><path d="M6 19.5v-3.2c0-2.2 1.8-4 4-4"/><path d="M15.4 9.2l3.1 3.1-3.1 3.1"/></svg>',
 };
 const ACT_TITLES = {edit: 'Изменить вопрос и спросить заново', copy: 'Скопировать текст ответа',
   regen: 'Ответить заново', speak: 'Озвучить ещё раз'};
@@ -555,6 +606,7 @@ function addUser(text, atts){
   log.appendChild(m); markLast(); toBottom(true);
   return m;
 }
+function dropEdit(m){ const b = m.querySelector(':scope > .acts [data-act=edit]'); if (b) b.remove(); }
 function setReviewBadge(m, review){
   m._review = review || null;
   const r = m._review && RATE[m._review];
@@ -579,7 +631,7 @@ function confirmTap(b, label){  // опасное действие: первое
 }
 function afterRemove(){
   if (S.editing && !document.contains(S.editing)) S.editing = null;
-  if (!log.querySelector('.msg')){ log.innerHTML = ''; log.appendChild(emptyTpl.cloneNode(true)); applyHint(); }
+  if (!log.querySelector('.msg')){ log.innerHTML = ''; log.appendChild(emptyEl()); applyHint(); }
   markLast();
 }
 
@@ -670,7 +722,8 @@ async function regenMsg(m, b){
   const below = laterMsgs(m);
   if (below.length && !confirmTap(b, 'Ответить заново? Всё ниже удалится')) return;
   const um = prevUser(m);  // если ответ не получится, «Повторить» спросит этот же вопрос
-  S.last = um ? {text: um._text || '', ids: (um._atts || []).map(a => a.id), el: um, review: um._review || null} : null;
+  S.last = um ? {text: um._text || '', ids: (um._atts || []).map(a => a.id), el: um, review: um._review || null,
+                 progress: um.classList.contains('progress')} : null;
   below.forEach(x => x.remove());
   if (S.editing && !document.contains(S.editing)) S.editing = null;
   delete m.dataset.turn;
@@ -967,10 +1020,13 @@ async function send(spoken, review){
 async function ask(body){
   startAi(body);
   const last = S.last;
-  try {
-    const r = await api().send(last.text, last.ids, last.review || null);
+  try {  // «Мой прогресс» программа собирает сама: снимки первой и последней оценки и все оценки
+    const r = last.progress ? await api().progress() : await api().send(last.text, last.ids, last.review || null);
     if (r && r.error) app.onError(r.error, false);
-    else if (r && r.turn && last.el) last.el.dataset.turn = r.turn;
+    else if (r && r.turn && last.el){
+      last.el.dataset.turn = r.turn;
+      if (last.progress){ fillUser(last.el, r.text, r.atts || []); setReviewBadge(last.el, r.review); }
+    }
   } catch (e) { app.onError('Ошибка связи с программой: ' + e, true); }
 }
 
@@ -985,7 +1041,8 @@ const app = {
     el.textContent = shown;
     toBottom();
   },
-  onDone(html, note, turn, usage){
+  onDone(html, note, turn, usage, extra){
+    if (extra && extra.journal && S.space === 'journal') setJournal(extra.journal);  // сколько теперь оценок
     if (!S.cur) return;
     S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '') + costLine(usage);
     wire(S.cur); liveMarks(S.cur);
@@ -1043,6 +1100,7 @@ const app = {
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
   setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top);
+    $('#bJour').hidden = !S.info.journals;
     if (info && 'review_mode' in info) setStanding(info.review_mode, true);
     document.body.classList.toggle('frameless', !!S.info.frameless); setMaxed(S.info.maxed); applyHint(); renderVoice(); },
   winState(max){ setMaxed(max); },
@@ -1245,6 +1303,7 @@ $('#sSave').onclick = async () => {
   const r = await api().save_settings(d);
   if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
+  if (r.chat && S.space === 'journal'){ leaveJournal(); renderChat(r.chat); }  // в 1С журналов нет: снова обычный разговор
 };
 $('#sClose').onclick = closeSettings;
 $('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSettings(); else openSettings(); };
@@ -1279,11 +1338,23 @@ input.addEventListener('input', () => { autosize(); updateSend(); });
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();
-  clearChat(); toast('Начали новый разговор');
+  leaveJournal(); clearChat(); toast('Начали новый разговор');
 };
 function clearChat(){
   S.editing = null; S.afterStop = null; S.last = null;
-  log.innerHTML = ''; log.appendChild(emptyTpl.cloneNode(true)); applyHint();
+  log.innerHTML = ''; log.appendChild(emptyEl()); applyHint();
+}
+function emptyEl(){  // пустая лента: подсказка для обычного разговора или для журнала
+  if (S.space !== 'journal') return emptyTpl.cloneNode(true);
+  const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty';
+  const all = S.journal && S.journal.kind === 'progress_all';
+  d.innerHTML = '<h2></h2><p></p><p></p>';
+  const [h, p1, p2] = d.children;
+  h.textContent = all ? 'Мой прогресс по всем работам' : 'Журнал работы «' + ((S.journal && S.journal.work) || 'Работа') + '»';
+  p1.textContent = all ? 'Здесь будут разборы по всем журналам: что получается всё увереннее и какие замечания повторяются от работы к работе.'
+    : 'Здесь по порядку лежат оценки этой работы и вопросы к ним. Поправишь рисунок, нажми «Оценить работу» ещё раз: я начну с того, что изменилось.';
+  p2.textContent = all ? 'Нажми «📈 Мой прогресс» вверху.' : '«📈 Мой прогресс» расскажет, как работа менялась с первой оценки.';
+  return d;
 }
 function renderChat(chat){  // разговор из истории: вопросы с картинками и готовые ответы, без анимаций
   const msgs = (chat && chat.messages) || [];
@@ -1295,6 +1366,7 @@ function renderChat(chat){  // разговор из истории: вопро�
     if (x.role === 'user'){
       const m = addUser(x.text, x.atts || []);
       m.dataset.turn = x.turn; setReviewBadge(m, x.review); review = x.review || null;
+      if (x.kind){ m.classList.add('progress'); dropEdit(m); }
     } else {
       const m = document.createElement('div'); m.className = 'msg ai'; m.dataset.turn = x.turn;
       m.innerHTML = whoHtml(review) + '<div class="body"><div class="md">' + x.html + '</div>' + costLine(x.usage) + '</div>';
@@ -1379,7 +1451,9 @@ async function openHistory(){
     row.onclick = async () => {
       const o = await api().history_open(it.id);
       if (o && o.error){ toast(o.error, 4500); return; }
-      if (!o.same) renderChat(o.chat);
+      const fromJournal = S.space === 'journal';
+      leaveJournal();
+      if (!o.same || fromJournal) renderChat(o.chat);
       closeHistory();
     };
     list.appendChild(row);
@@ -1401,6 +1475,180 @@ $('#hClear').onclick = async () => {
   if (r && r.error){ toast(r.error, 4000); return; }
   if (r && r.current) clearChat();
   toast('История очищена'); openHistory();
+};
+/* ---------- журналы оценок ---------- */
+// У каждой работы в Illustrator свой журнал: оценки по порядку и вопросы к ним. «Оценить работу»
+// само открывает журнал своей работы (её узнают по имени файла), «← Вопросы» возвращает обычный разговор.
+const PLACEHOLDER = input.placeholder;
+function journalMeta(j){
+  if (j.kind === 'progress_all') return 'разборы по всем журналам';
+  return j.evals ? plural(j.evals, 'оценка', 'оценки', 'оценок') : 'пока без оценок';
+}
+function setJournal(j){  // полоска над лентой: какая работа и сколько у неё оценок
+  S.journal = Object.assign({}, S.journal || {}, j || {});
+  $('#jName').textContent = S.journal.work || 'Работа';
+  $('#jMeta').textContent = journalMeta(S.journal);
+  $('#jProgress').title = S.journal.kind === 'progress_all'
+    ? 'Что получается всё увереннее и какие замечания повторяются от работы к работе'
+    : 'Как работа менялась с первой оценки: что стало лучше и что осталось';
+}
+function enterJournal(chat){
+  S.space = 'journal'; S.journal = null;
+  setJournal(chat && chat.journal);
+  $('#jbar').hidden = false;
+  input.placeholder = S.journal.kind === 'progress_all' ? 'Спроси про свой прогресс…' : 'Спроси про эту работу…';
+  renderChat(chat);
+}
+function leaveJournal(){
+  if (S.space !== 'journal') return;
+  S.space = 'chat'; S.journal = null;
+  $('#jbar').hidden = true;
+  input.placeholder = PLACEHOLDER;
+}
+function actButton(kind, title){
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'act'; b.dataset.act = kind;
+  b.title = title; b.innerHTML = ACT_ICONS[kind]; return b;
+}
+async function openJournals(){
+  if (!api()) return;
+  const r = await api().journal_list() || {};
+  const list = $('#jList'); list.innerHTML = '';
+  const items = r.items || [];
+  if (r.error){ list.innerHTML = '<div class="hempty"></div>'; list.firstChild.textContent = r.error; }
+  else if (!items.length) list.innerHTML = '<div class="hempty">' + (r.enabled === false ? 'Журналы оценок есть только для Illustrator.'
+    : 'Пока пусто. Нажми «Оценить работу», когда рисуешь в Illustrator: оценка ляжет в журнал этой работы.') + '</div>';
+  $('#jAll').hidden = !items.some(i => i.evals);
+  if (r.all) list.appendChild(journalRow(r.all, items, true));
+  items.forEach(it => list.appendChild(journalRow(it, items, false)));
+  $('#jour').classList.add('open');
+}
+const closeJournals = () => { $('#jour').classList.remove('open'); };
+function journalRow(it, items, all){
+  const row = document.createElement('div'); row.className = 'hitem jitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
+  row.innerHTML = (it.thumb && !all ? '<img class="jthumb" alt="">' : '<div class="jicon">' + (all ? '📈' : '🖼️') + '</div>')
+    + '<div class="hx"><div class="ht"></div><div class="hm"></div></div><div class="jacts"></div>';
+  if (it.thumb && !all) row.querySelector('.jthumb').src = it.thumb;
+  row.querySelector('.ht').textContent = all ? 'Все работы' : (it.work || it.title || 'Работа');
+  const answers = Math.ceil((it.count || 0) / 2);
+  row.querySelector('.hm').textContent = (all ? plural(answers, 'разбор', 'разбора', 'разборов') + ' прогресса'
+    : (it.evals ? plural(it.evals, 'оценка', 'оценки', 'оценок') : 'без оценок')) + ' · ' + whenText(it.updated)
+    + (it.current ? ' · открыт сейчас' : '');
+  const acts = row.querySelector('.jacts');
+  if (!all){
+    const ren = actButton('edit', 'Переименовать работу');
+    ren.onclick = e => { e.stopPropagation(); renameRow(row, it); };
+    acts.appendChild(ren);
+    if (items.length > 1){
+      const mg = actButton('merge', 'Перенести оценки в другой журнал: если работу сохранили под другим именем');
+      mg.onclick = e => { e.stopPropagation(); mergeRow(row, it, items); };
+      acts.appendChild(mg);
+    }
+  }
+  const del = actButton('del', all ? 'Удалить разборы по всем работам' : 'Удалить журнал этой работы');
+  del.onclick = async e => {
+    e.stopPropagation();
+    if (!confirmTap(del, 'Удалить?')) return;
+    const d = await api().journal_delete(it.id);
+    if (d && d.error){ toast(d.error, 4000); return; }
+    if (d && d.current){ leaveJournal(); renderChat(d.chat); toast('Журнал удалён, вернулись к вопросам'); } else toast('Журнал удалён');
+    openJournals();
+  };
+  acts.appendChild(del);
+  row.onclick = async () => {
+    if (row.classList.contains('renaming')) return;
+    const o = await api().journal_open(it.id);
+    if (o && o.error){ toast(o.error, 4500); return; }
+    if (!o.same) enterJournal(o.chat);
+    closeJournals();
+  };
+  return row;
+}
+function renameRow(row, it){
+  if (row.classList.contains('renaming')) return;
+  row.classList.add('renaming');
+  const ht = row.querySelector('.ht'), old = ht.textContent, inp = document.createElement('input');
+  inp.value = old; inp.maxLength = 80; inp.setAttribute('aria-label', 'Название работы'); inp.spellcheck = false;
+  ht.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return;
+    done = true;
+    const name = inp.value.replace(/\s+/g, ' ').trim();
+    let shown = old;
+    if (save && name && name !== old){
+      const r = await api().journal_rename(it.id, name);
+      if (r && r.error) toast(r.error, 4000);
+      else if (r && r.ok){
+        shown = it.work = r.work;
+        if (S.space === 'journal' && S.journal && S.journal.id === it.id) setJournal({work: r.work});
+        toast('Работа теперь называется «' + r.work + '»');
+      }
+    }
+    const t = document.createElement('div'); t.className = 'ht'; t.textContent = shown;
+    inp.replaceWith(t); row.classList.remove('renaming');
+  };
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter'){ e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  inp.addEventListener('blur', () => finish(true));
+  inp.addEventListener('click', e => e.stopPropagation());
+}
+function mergeRow(row, it, items){
+  const open = row.nextElementSibling && row.nextElementSibling.classList.contains('jmerge');
+  document.querySelectorAll('.jmerge').forEach(x => x.remove());
+  if (open) return;
+  const box = document.createElement('div'); box.className = 'jmerge';
+  box.innerHTML = '<span>Перенести оценки в журнал</span><select aria-label="Куда перенести"></select>'
+    + '<button type="button" class="btn primary">Перенести</button><button type="button" class="btn">Отмена</button>';
+  const sel = box.querySelector('select');
+  items.filter(x => x.id !== it.id).forEach(x => {
+    const o = document.createElement('option'); o.value = x.id;
+    o.textContent = (x.work || x.title || 'Работа') + ' · ' + plural(x.evals || 0, 'оценка', 'оценки', 'оценок');
+    sel.appendChild(o);
+  });
+  const [go, cancel] = box.querySelectorAll('button');
+  cancel.onclick = () => box.remove();
+  go.onclick = async () => {
+    const dst = items.find(x => x.id === sel.value);
+    const r = await api().journal_merge(it.id, sel.value);
+    if (r && r.error){ toast(r.error, 4500); return; }
+    toast('Оценки перенесены в журнал «' + ((dst && (dst.work || dst.title)) || 'Работа') + '»', 3500);
+    if (r && r.chat) enterJournal(r.chat);
+    openJournals();
+  };
+  row.after(box);
+}
+async function myProgress(){
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  if (!api() || S.space !== 'journal') return;
+  if (S.editing) cancelEdit(S.editing);
+  const all = S.journal && S.journal.kind === 'progress_all';
+  const m = addUser(all ? '📈 Мой прогресс по всем работам' : '📈 Мой прогресс в этой работе', []);
+  m.classList.add('progress'); dropEdit(m); setReviewBadge(m, S.review);
+  document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
+  S.last = {text: '', ids: [], el: m, review: S.review || null, progress: true};
+  await ask(null);
+}
+$('#bJour').onclick = () => { if ($('#jour').classList.contains('open')) closeJournals(); else openJournals(); };
+$('#jTitle').onclick = openJournals;
+$('#jClose').onclick = closeJournals;
+$('#jour').addEventListener('click', e => { if (e.target.id === 'jour') closeJournals(); });
+$('#jProgress').onclick = myProgress;
+$('#jBack').onclick = async () => {
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  if (!api()) return;
+  const r = await api().space_chat();
+  if (r && r.error){ toast(r.error, 4000); return; }
+  leaveJournal(); renderChat(r.chat);
+};
+$('#jAll').onclick = async () => {
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  const o = await api().journal_open_all();
+  if (o && o.error){ toast(o.error, 4500); return; }
+  if (!o.same) enterJournal(o.chat);
+  closeJournals();
+  myProgress();
 };
 $('#bPin').onclick = async () => {
   const v = !S.info.on_top; S.info.on_top = v; $('#bPin').classList.toggle('on', v);
@@ -1432,8 +1680,9 @@ $('#bVoice').onclick = async () => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#ratePop').hidden){ closeRate(); return; }
   if (e.key === 'Escape'){
-    const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open') || $('#hist').classList.contains('open');
-    $('#lb').classList.remove('open'); closeSettings(); closeHistory();
+    const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open') || $('#hist').classList.contains('open')
+      || $('#jour').classList.contains('open');
+    $('#lb').classList.remove('open'); closeSettings(); closeHistory(); closeJournals();
     if (!open && S.speaking && api()) api().stop_speaking();
   }
 });
@@ -1489,6 +1738,7 @@ function openRate(){
   $('#rateHint').textContent = (cur ? 'сейчас отвечает ' + cur.emoji + ' ' + roleTitle(S.review) + ' · ' : '')
     + (S.atts.length ? 'оценю прикреплённую картинку' : 'сниму окно, где ты работаешь');
   $('#rateOff').hidden = !cur;
+  $('#rateJour').hidden = !S.info.journals;
   const c = $('.composer'); pop.style.bottom = ((c && c.offsetHeight) || 100) + 8 + 'px';
   pop.hidden = false; $('#bRate').classList.add('on'); $('#bRate').setAttribute('aria-expanded', 'true');
   (pop.querySelector('.rmode.last') || pop.querySelector('.rmode')).focus();
@@ -1504,6 +1754,20 @@ async function rateWork(mode){
     const a = await api().snap();
     if (!a || a.error){ toast((a && a.error) || 'Не получилось снять окно. Прикрепи снимок или попробуй ещё раз.', 5000); return; }
     S.atts.push(a); renderAtts();
+  }
+  if (S.info.journals){  // в Illustrator оценка идёт в журнал своей работы (по имени файла)
+    let slow = false;  // имени файла нет в заголовке окна: спросить у Illustrator занимает секунду-другую
+    const t = setTimeout(() => { slow = true; toast('Узнаю, какая это работа…', 8000); }, 700);
+    const j = await api().journal_for_rate(S.atts.map(a => a.id));
+    clearTimeout(t);
+    if (slow && !(j && (j.error || j.switched))) $('#toast').classList.remove('show');
+    if (j && j.error){ toast(j.error, 4500); return; }
+    if (j && j.switched){
+      enterJournal(j.chat);
+      const name = '«' + S.journal.work + '»';
+      toast(j.other ? (j.created ? 'Это другая работа: для неё новый журнал ' + name : 'Это другая работа: оценка ляжет в её журнал ' + name)
+                    : (j.created ? 'Новый журнал оценок: ' + name : 'Журнал оценок ' + name), 4000);
+    }
   }
   const focus = input.value.trim();
   setStanding(mode);

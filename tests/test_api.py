@@ -636,6 +636,129 @@ tutor.core.NO_STREAM_USAGE.clear()
 api.save_settings({"price_in": "", "price_out": "", "show_cost": False})
 check("prices cleared, the line can be hidden", api._cfg["price_in"] == 0 and api._info()["show_cost"] is False)
 
+# ------------------------------------------------------------------ журналы оценок
+api._busy = False
+api.new_chat()
+api.send("Обычный вопрос до оценок", [])
+wait_idle(api)
+chat_turns_before = len(api._conv.all_turns())
+a1 = api.add_image(data_url, "окно «Кот-принц_001.ai @ 66,67 % (RGB/Preview)»")
+r = api.journal_for_rate([a1["id"]])
+check("rate: the work is known by the file name, a new journal opens", r.get("created") and r.get("switched")
+      and r["chat"]["journal"]["work"] == "Кот-принц" and api._space == "journal" and r["chat"]["messages"] == [], str(r)[:200])
+api.send("Оцени мою работу.", [a1["id"]], "strict")
+wait_idle(api)
+items = api.journal_list()["items"]
+kot = items[0] if items else {}
+check("the evaluation is saved in the work's journal, not in the questions", len(items) == 1 and kot["work"] == "Кот-принц"
+      and kot["evals"] == 1 and kot["keys"] == ["кот принц"] and kot["thumb"].startswith("data:image/jpeg;base64,")
+      and (tutor.JOURNALS_DIR / kot["id"] / "chat.json").exists(), str(items)[:300])
+check("in the journal the model is told whose journal it is", "журнал оценок одной работы: «Кот-принц»" in system_text())
+api.send("А почему второе?", [])
+wait_idle(api)
+check("a question asked in the journal stays there", api.journal_list()["items"][0]["count"] == 4)
+r = api.space_chat()
+check("«К вопросам»: the usual conversation comes back as it was", r.get("ok") and api._space == "chat"
+      and len(api._conv.all_turns()) == chat_turns_before and len(r["chat"]["messages"]) == chat_turns_before)
+check("in the questions there is no journal text in the instructions", "журнал оценок" not in api._system_prompt("off"))
+a2 = api.add_image(data_url, "окно «Кот-принц_002.ai @ 50 %»")
+r = api.journal_for_rate([a2["id"]])
+check("next version of the same file: the same journal opens with its history", r.get("switched") and not r.get("created")
+      and r["chat"]["journal"]["id"] == kot["id"] and len(r["chat"]["messages"]) == 4)
+LAST.clear()
+win.calls.clear()
+api.send("Оцени мою работу.", [a2["id"]], "fan")
+wait_idle(api)
+done_j = [c for c in win.calls if "onDone" in c]
+check("after an answer in the journal the window learns the new evaluation count", done_j
+      and '"journal": {' in done_j[-1] and '"evals": 2' in done_j[-1] and '"work": "Кот-принц"' in done_j[-1],
+      done_j[-1][-160:] if done_j else "")
+user_msgs = [m for m in LAST["body"]["messages"] if m["role"] == "user"]
+n_images = sum(1 for m in user_msgs if isinstance(m["content"], list) for p in m["content"]
+               if isinstance(p, dict) and p.get("type") == "image_url")
+check("second evaluation: the model sees the previous one and its snapshot", n_images == 2
+      and "При новой полной оценке начни с того, что изменилось" in system_text(), str(n_images))
+check("journal stays open between evaluations", api._space == "journal" and api.journal_list()["items"][0]["evals"] == 2)
+a3 = api.add_image(data_url, "окно «Лиса.ai @ 100 %»")
+r = api.journal_for_rate([a3["id"]])
+check("another work while a journal is open: its own new journal, and we say so", r.get("created")
+      and r.get("other") == "Кот-принц" and r["chat"]["journal"]["work"] == "Лиса")
+api.send("Оцени мою работу.", [a3["id"]], "soft")
+wait_idle(api)
+lisa_id = api._chat_id
+r = api.journal_for_rate([api.add_image(data_url, "вставленная картинка")["id"]])
+check("a pasted picture (no file name): goes to the journal that is open", r.get("ok") and not r.get("switched")
+      and r["chat"]["journal"]["work"] == "Лиса")
+lst = api.journal_list()
+check("journal list: two works, the open one marked, no «all works» yet", len(lst["items"]) == 2 and lst["all"] is None
+      and [i["work"] for i in lst["items"] if i["current"]] == ["Лиса"] and lst["enabled"] is True)
+r = api.journal_open(kot["id"])
+check("open a journal from the list", r.get("ok") and r["chat"]["journal"]["evals"] == 2 and api._chat_id == kot["id"])
+LAST.clear()
+r = api.progress()
+check("«Мой прогресс»: a short question with the first and the last snapshot", r.get("ok") and r["text"].startswith("📈")
+      and len(r["atts"]) == 2, str(r)[:200])
+wait_idle(api)
+sysp = system_text()
+check("progress: all evaluations go to the model, in order", "Она нажала «Мой прогресс» в журнале работы «Кот-принц»" in sysp
+      and "1) " in sysp and "2) " in sysp and "строгий учитель" in sysp and "фанат" in sysp and "```speak" not in sysp.split("Оценки этой работы:")[1])
+check("progress answer is kept in the journal", api._conv.all_turns()[-2].kind == "progress"
+      and api.journal_list()["items"][0]["count"] == 8)
+r = api.journal_open_all()
+check("«all works»: a journal of its own, empty at first", r.get("ok") and r["chat"]["journal"]["kind"] == "progress_all"
+      and r["chat"]["journal"]["work"] == "Все работы")
+LAST.clear()
+r = api.progress()
+wait_idle(api)
+sysp = system_text()
+check("progress over all works: first and last evaluations of each work, no pictures", r.get("ok") and r["atts"] == []
+      and "по всем работам" in sysp and "«Кот-принц», оценок: 2" in sysp and "«Лиса», оценок: 1" in sysp
+      and "журнал оценок одной работы" not in sysp)
+check("«all works» journal is listed apart", api.journal_list()["all"] is not None and len(api.journal_list()["items"]) == 2)
+r = api.journal_rename(kot["id"], "  Котик   на троне ")
+check("rename a journal", r == {"ok": True, "work": "Котик на троне"}
+      and [i["work"] for i in api.journal_list()["items"] if i["id"] == kot["id"]] == ["Котик на троне"])
+r = api.journal_open(kot["id"])
+r = api.journal_merge(lisa_id, kot["id"])
+merged = [i for i in api.journal_list()["items"] if i["id"] == kot["id"]][0]
+check("merge: evaluations move by time, the other journal goes, file names of both are known",
+      r.get("ok") and merged["evals"] == 3 and set(merged["keys"]) == {"кот принц", "лиса"}
+      and lisa_id not in {i["id"] for i in api.journal_list()["items"]} and r["chat"]["journal"]["evals"] == 3)
+check("the progress question is marked in the conversation for the window",
+      any(m.get("kind") == "progress" for m in r["chat"]["messages"] if m["role"] == "user"))
+ids_after = [t.id for t in api._conv.all_turns()]
+check("merged journal: numbers in order, no repeats", ids_after == list(range(1, len(ids_after) + 1)))
+a4 = api.add_image(data_url, "окно «Лиса_003.ai @ 100 %»")
+api.space_chat()
+r = api.journal_for_rate([a4["id"]])
+check("after merging, the other file name finds the merged journal", r.get("switched") and not r.get("created")
+      and r["chat"]["journal"]["id"] == kot["id"])
+r = api.journal_delete(kot["id"])
+check("delete the open journal: back to the questions", r.get("ok") and r.get("current") and api._space == "chat"
+      and r["chat"] is not None)
+api._busy = True
+check("no progress while answering", "отвечаю" in api.progress().get("error", ""))
+api._busy = False
+check("progress outside a journal explained", "журнал" in api.progress().get("error", ""))
+api.save_settings({"program": "1c"})
+check("1С: evaluations stay in the usual conversation", api.journal_for_rate([a1["id"]]) == {"ok": True, "skip": True}
+      and api._info()["journals"] is False)
+api.save_settings({"program": "illustrator"})
+r = api.journal_for_rate([api.add_image(data_url, "вставленная картинка")["id"]])
+check("no file name and no journal open: a journal named by the date", r.get("created")
+      and r["chat"]["journal"]["work"].startswith("Работа от "))
+api._busy = True
+check("busy: no switch to 1С while the answer still goes to a journal",
+      "договорю" in api.save_settings({"program": "1c"}).get("error", "") and api._space == "journal"
+      and api._cfg["program"] == "illustrator")
+api._busy = False
+r = api.save_settings({"program": "1c"})
+check("switching to 1С closes the journal and gives the questions back", api._space == "chat" and r.get("space") == "chat"
+      and isinstance(r.get("chat"), dict) and r["journals"] is False)
+r = api.save_settings({"program": "illustrator"})
+check("settings saved in the questions do not send the conversation again", "chat" not in r)
+api.space_chat()
+
 api._on_closed()
 check("tmp cleaned on close", not tutor.TMP_DIR.exists())
 
