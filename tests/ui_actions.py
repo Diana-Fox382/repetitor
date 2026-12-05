@@ -364,3 +364,5 @@ with sync_playwright() as p:
     print("page errors:", errs or "none")
     b.close()
 print("fails:", len(FAILS), FAILS if FAILS else "")
+import sys  # noqa: E402
+sys.exit(1 if FAILS else 0)

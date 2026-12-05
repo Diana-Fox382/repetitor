@@ -1880,9 +1880,11 @@ $('#uNotes').onclick = () => { if (U.info) noteMessage('Что нового в �
 $('#uLater').onclick = () => $('#uchip').classList.remove('show');
 $('#uGo').onclick = async () => {
   if (!U.info || !api()) return;
-  if (!U.confirm){  // сначала предупреждаем: окно закроется, разговор начнётся заново
+  if (!U.confirm){  // сначала предупреждаем: окно закроется и откроется заново
     U.confirm = true;
-    $('#uText').textContent = 'Репетитор закроется и откроется заново, этот разговор не сохранится. Обновить?';
+    $('#uText').textContent = S.info.history === false
+      ? 'Репетитор закроется и откроется заново, этот разговор не сохранится. Обновить?'
+      : 'Репетитор закроется и откроется заново, а разговор продолжится с того же места. Обновить?';
     $('#uGo').textContent = 'Да, обновить'; chipButtons(false, true, true);
     return;
   }

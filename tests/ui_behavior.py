@@ -85,7 +85,10 @@ with sync_playwright() as p:
     pg.click("#uNotes")
     r["update_notes_in_chat"] = pg.evaluate("[...document.querySelectorAll('.msg.ai:last-child li')].map(e => e.textContent).join(',')") == "раз,два"
     pg.click("#uGo")
-    r["update_asks_first"] = pg.evaluate("window.__upd.length === 0 && document.querySelector('#uText').textContent.includes('не сохранится')")
+    r["update_asks_first"] = pg.evaluate("window.__upd.length === 0 && document.querySelector('#uText').textContent.includes('разговор продолжится')")
+    pg.evaluate("S.info.history = false; U.confirm = false;")
+    pg.click("#uGo")
+    r["update_warns_when_history_is_off"] = pg.evaluate("window.__upd.length === 0 && document.querySelector('#uText').textContent.includes('не сохранится')")
     pg.click("#uGo")
     pg.wait_for_timeout(100)
     r["update_install_called"] = pg.evaluate("window.__upd.join(',') === 'install'")
@@ -95,6 +98,10 @@ with sync_playwright() as p:
     r["update_error_retry"] = pg.evaluate("document.querySelector('#uGo').textContent === 'Ещё раз' && !document.querySelector('#uGo').hidden")
     pg.click("#uLater")
     r["update_chip_hidden"] = pg.evaluate("!document.querySelector('#uchip').classList.contains('show')")
-    for k, v in r.items(): print(f"{k}: {v}")
+    for k, v in r.items():
+        ok = v is True or (v not in (False, None, "") and not isinstance(v, bool))
+        print(("OK   " if ok else "FAIL ") + f"{k}: {v}")
     print("page errors:", errs or "none")
     b.close()
+import sys  # noqa: E402
+sys.exit(1 if errs or any(v is False or v in (None, "") for v in r.values()) else 0)
