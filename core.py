@@ -33,27 +33,41 @@ PROGRAMS: dict = {
     "illustrator": {
         "title": "Adobe Illustrator",
         "prompt": "prompt.txt", "voice_prompt": "voice_prompt.txt",
-        "friend_prompt": "friend_prompt.txt", "review_prompt": "review_prompt.txt",
+        "friend_prompt": "friend_prompt.txt", "review_subject": "review_illustrator.txt",
         "actions": ("script", "mouse"),
         "question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
     },
     "1c": {
         "title": "1С: Зарплата и управление персоналом",
         "prompt": "prompt_1c.txt", "voice_prompt": "voice_prompt_1c.txt",
-        "friend_prompt": "friend_prompt_1c.txt", "review_prompt": "review_prompt_1c.txt",
+        "friend_prompt": "friend_prompt_1c.txt", "review_subject": "review_1c.txt",
         "actions": (),  # в 1С настоящий учёт: только объяснения и пометки на экране
         "question": "Посмотри на мой экран: что здесь происходит и что мне делать дальше?",
     },
 }
 
 
-# Кнопка «Оценить работу»: режимы. Что каждый делает, написано в review_prompt*.txt.
+# Кнопка «Оценить работу»: роли. Инструкция для модели собирается из трёх файлов:
+# общие правила (review_common.txt), предмет (review_illustrator.txt или review_1c.txt)
+# и сама роль (review_strict.txt и так далее).
 REVIEW_MODES: dict = {
     "strict": "Строгий учитель",
     "soft": "Мягкий учитель",
     "loving": "Любящий учитель",
     "fan": "Фанат",
 }
+REVIEW_COMMON = "review_common.txt"
+REVIEW_ROLE_FILES = {mode: f"review_{mode}.txt" for mode in REVIEW_MODES}
+# сколько фраз звучит при полной оценке; в остальных ответах роли обычно одна-две
+REVIEW_SPEAK = {"strict": ("двух", "четырёх"), "soft": ("двух", "четырёх"),
+                "loving": ("трёх", "пяти"), "fan": ("трёх", "шести")}
+RATE_PHRASE = "Оцени мою работу"  # так начинается сообщение, которое отправляет кнопка
+NO_SPEAK = "Короткой устной версии сейчас нет: блок speak не пиши, сразу дай письменный ответ."
+
+# Род, в котором репетитор говорит о себе («я заметил» или «я заметила»): один блок из gender_prompt.txt
+GENDER_PROMPT = "gender_prompt.txt"
+GENDERS = ("auto", "male", "female", "none")
+SILERO_GENDER = {"aidar": "male", "eugene": "male", "baya": "female", "kseniya": "female", "xenia": "female"}
 
 
 def review_mode(value) -> str | None:
@@ -61,19 +75,77 @@ def review_mode(value) -> str | None:
     return v if v in REVIEW_MODES else None
 
 
-def review_prompt(text: str, mode: str | None) -> str:
-    """Из файла с режимами оценки: общая часть плюс раздел выбранного режима.
-    Разделы начинаются строкой [strict], [soft], [loving] или [fan]."""
-    mode = review_mode(mode)
-    if not mode or not text.strip():
-        return ""
-    parts = re.split(r"^\[(\w+)\][ \t]*$", text, flags=re.M)
-    common, sections = parts[0].strip(), {}
+def split_sections(text: str) -> tuple[str, dict]:
+    """Текст с разделами: начало до первого раздела и разделы по именам.
+    Раздел начинается отдельной строкой [имя]."""
+    parts = re.split(r"^\[(\w+)\][ \t]*$", text or "", flags=re.M)
+    sections = {}
     for i in range(1, len(parts) - 1, 2):
         sections[parts[i].strip().lower()] = parts[i + 1].strip()
-    if mode not in sections:
+    return parts[0].strip(), sections
+
+
+def review_block(common: str, subject: str, role: str) -> str:
+    """Блок оценки: общие правила, предмет и роль. Без роли блока нет."""
+    if not (role or "").strip():
         return ""
-    return (common + "\n\n" + sections[mode]).strip()
+    return "\n\n".join(p.strip() for p in (common, subject, role) if (p or "").strip())
+
+
+def gender_of(cfg: dict, voice_ready: bool = True) -> str:
+    """male, female или none. «Авто» знает род только у дикторов Silero без модели RVC:
+    у голосов Fish Audio и RVC по звуку род не узнать, там его выбирают в настройках."""
+    g = str(cfg.get("voice_gender") or "auto").strip().lower()
+    if g in ("male", "female", "none"):
+        return g
+    if not voice_ready or not cfg.get("voice_enabled", True):
+        return "none"
+    if str(cfg.get("tts_engine") or "silero") == "silero" and not str(cfg.get("rvc_model") or "").strip():
+        return SILERO_GENDER.get(str(cfg.get("tts_speaker") or "aidar"), "none")
+    return "none"
+
+
+def gender_block(text: str, gender: str) -> str:
+    _, sections = split_sections(text)
+    return sections.get(gender if gender in ("male", "female", "none") else "none", "")
+
+
+def speak_length(review=None) -> str:
+    """Одна строка о длине устной части: у ролей при полной оценке она своя."""
+    mode = review_mode(review)
+    if not mode:
+        return "В блоке speak от одной до четырёх коротких фраз."
+    lo, hi = REVIEW_SPEAK[mode]
+    return (f"В блоке speak при полной оценке от {lo} до {hi} коротких фраз, "
+            "в остальных ответах обычно одна или две, не больше четырёх.")
+
+
+def voice_block(text: str, review=None) -> str:
+    """Голосовая инструкция с подставленной длиной устной части (метка {speak_length})."""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    line = speak_length(review)
+    if "{speak_length}" in t:
+        return t.replace("{speak_length}", line)
+    return t + (f"\n- {line}" if review_mode(review) else "")
+
+
+def is_rate_request(turn) -> bool:
+    """Вопрос с кнопки «Оценить работу» (или так же написанный вручную, пока стоит роль)."""
+    return (getattr(turn, "role", "") == "user" and bool(getattr(turn, "review", None))
+            and str(getattr(turn, "text", "")).lstrip().startswith(RATE_PHRASE))
+
+
+def pinned_images(turns: list) -> set:
+    """Снимок последней оценки: модель видит его, даже если потом были другие снимки,
+    чтобы сравнить «было и стало» и объяснить пункт под прежним номером. Последний
+    вопрос не считается: его картинки видны и так."""
+    users = [t for t in turns if t.role == "user"]
+    for t in reversed(users[:-1]):
+        if t.images and is_rate_request(t):
+            return {r.id for r in t.images}
+    return set()
 
 
 def plural_ru(n: int, forms: tuple[str, str, str]) -> str:
@@ -149,6 +221,7 @@ DEFAULTS: dict = {
     "update_repo": "Diana-Fox382/repetitor",  # откуда брать обновления
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
     "screen_marks_seconds": 30,      # через сколько секунд они исчезают сами (0: пока не уберёшь)
+    "marks_animation": True,         # пометки на экране проявляются плавно, в пошаговом показе прорисовываются
     "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
     "max_image_side": 1568,
     "max_image_pixels": 1150000,
@@ -179,6 +252,7 @@ DEFAULTS: dict = {
     "fish_voice": "",                # ID голоса (из ссылки fish.audio/m/<id>)
     "fish_model": "s3-pro-free",     # бесплатная модель Fish Audio
     "fish_speed": 1.0,               # скорость речи Fish Audio, 0.5-2
+    "voice_gender": "auto",          # как репетитор говорит о себе: auto (по голосу), male, female, none
 }
 
 
@@ -476,8 +550,11 @@ def merge_runs(turns: list[Turn]) -> list[Turn]:
     return out
 
 
-def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int) -> list[dict]:
+def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int,
+                   pin: set | None = None) -> list[dict]:
+    """pin: номера картинок (ImageRec.id), которые прикладываются, даже если они старые."""
     turns = merge_runs(turns)
+    pin = set(pin or ())
     with_images = [i for i, t in enumerate(turns) if t.role == "user" and t.images]
     keep = set(with_images[-keep_image_turns:]) if keep_image_turns > 0 else set()
     out = []
@@ -490,7 +567,7 @@ def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int) ->
             continue
         parts: list[dict] = []
         for i, rec in enumerate(t.images, 1):
-            if idx in keep:
+            if idx in keep or rec.id in pin:
                 parts.append({"type": "text", "text": image_caption(i, rec)})
                 if api_format == "anthropic":
                     parts.append({"type": "image", "source": {
@@ -507,10 +584,10 @@ def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int) ->
 
 
 def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
-                  stream: bool) -> tuple[str, dict, dict]:
+                  stream: bool, pin: set | None = None) -> tuple[str, dict, dict]:
     fmt = cfg.get("api_format", "openai")
     key = str(cfg.get("api_key", "")).strip()
-    msgs = build_messages(turns, fmt, int(cfg.get("keep_images_in_last_turns", 2)))
+    msgs = build_messages(turns, fmt, int(cfg.get("keep_images_in_last_turns", 2)), pin)
     url = endpoint_url(cfg.get("base_url", ""), fmt)
     if fmt == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
@@ -711,11 +788,13 @@ def parse_whole(data: dict, fmt: str) -> tuple[str, bool]:
 def ask(cfg: dict, system_prompt: str, turns: list[Turn],
         on_delta: Callable[[str], None] = lambda d: None,
         should_stop: Callable[[], bool] = lambda: False,
-        on_retry: Callable[[int, int], None] | None = None) -> tuple[str, bool]:
-    """Отправляет разговор модели. Возвращает (текст ответа, обрезан_ли_ответ)."""
+        on_retry: Callable[[int, int], None] | None = None,
+        pin: set | None = None) -> tuple[str, bool]:
+    """Отправляет разговор модели. Возвращает (текст ответа, обрезан_ли_ответ).
+    pin: старые картинки, которые всё равно нужно приложить (снимок последней оценки)."""
     fmt = cfg.get("api_format", "openai")
     stream = bool(cfg.get("stream", True))
-    url, headers, body = build_request(cfg, system_prompt, turns, stream)
+    url, headers, body = build_request(cfg, system_prompt, turns, stream, pin)
     resp = _post(url, headers, body, stream, fmt, int(cfg.get("retry_attempts", 20)), on_retry, should_stop)
     try:
         ctype = resp.headers.get("content-type", "").lower()

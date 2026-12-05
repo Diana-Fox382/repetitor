@@ -29,7 +29,7 @@ STATE_PATH = APP_DIR / "state.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check", "capture", "window_frame", "friendly")
+                "update_check", "capture", "window_frame", "friendly", "marks_animation")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -43,7 +43,7 @@ THEME_CHROME = {
 WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4"}
 VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
-                      "tts_engine", "fish_api_key", "fish_voice", "mic_silence_ms")
+                      "tts_engine", "fish_api_key", "fish_voice", "mic_silence_ms", "voice_gender")
 TEST_PHRASE = "Привет! Так теперь звучит мой голос. Если что-то режет слух, поменяй высоту в настройках."
 
 # pythonw запускает программу без консоли: sys.stdout и sys.stderr тогда None, и некоторые
@@ -111,7 +111,10 @@ class Api:
         self._prompt = ""
         self._voice_prompt = ""
         self._friend_prompt = ""    # тёплый режим (friend_prompt*.txt)
-        self._review_prompt = ""    # режимы кнопки «Оценить работу» (review_prompt*.txt)
+        self._gender_prompt = ""    # как говорить о себе: мужской, женский род или без рода (gender_prompt.txt)
+        self._review_common = ""    # кнопка «Оценить работу»: общие правила (review_common.txt)
+        self._review_subject = ""   # что оценивать в этой программе (review_illustrator.txt, review_1c.txt)
+        self._review_roles = {}     # роли: review_strict.txt и так далее
         self._load_prompts()
         self._store = core.ImageStore(TMP_DIR, int(self._cfg["max_image_side"]),
                                       int(self._cfg["max_image_pixels"]))
@@ -261,8 +264,9 @@ class Api:
         self._cancel.clear()
         threading.Thread(target=self._answer, daemon=True).start()
 
-    def show_marks(self, key: str) -> dict:
-        """Показать пометки из ответа поверх настоящего окна."""
+    def show_marks(self, key: str, anim: str = "fade") -> dict:
+        """Показать пометки из ответа поверх настоящего окна. anim: fade (плавно проявляются)
+        или draw (линии прорисовываются, для пошагового показа); выключается в настройках."""
         item = core.SCREEN_MARKS.get(str(key))
         if not item:
             return {"error": "Эти пометки уже недоступны: они от старого снимка."}
@@ -287,8 +291,13 @@ class Api:
             dx, dy = now[0] - base[0], now[1] - base[1]
             where = (snap[0] + dx, snap[1] + dy, snap[2] + dx, snap[3] + dy)
             follow = now  # окно пометок едет за окном программы: сравнивает его с этим
+        if not self._cfg.get("marks_animation", True):
+            anim = None
+        frames = None
         try:
             res = overlay.render_marks(marks, rec.w, rec.h, where)
+            if res and anim == "draw":
+                frames = overlay.render_marks_frames(marks, rec.w, rec.h, where)
         except Exception as e:
             log.exception("render marks")
             return {"error": f"Не получилось нарисовать пометки: {e}"}
@@ -296,7 +305,7 @@ class Api:
             return {"error": "В этих пометках нечего показать."}
         img, x, y = res
         seconds = float(self._cfg.get("screen_marks_seconds", 30) or 0)
-        self._overlay.show(img, x, y, rec.hwnd, follow, seconds)
+        self._overlay.show(img, x, y, rec.hwnd, follow, seconds, anim=anim, frames=frames)
         return {"ok": True, "seconds": seconds}
 
     def run_script(self, key: str) -> dict:
@@ -612,7 +621,7 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly"):
+            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "marks_animation"):
                 new[k] = bool(v)
             elif k == "rvc_pitch":
                 new[k] = _clamp(v, -24, 24, 0, int)
@@ -635,6 +644,8 @@ class Api:
             new["stt_model"] = "auto"
         if new.get("tts_engine") not in ("silero", "fish"):
             new["tts_engine"] = "silero"
+        if new.get("voice_gender") not in core.GENDERS:
+            new["voice_gender"] = "auto"
         new["fish_voice"] = voice.fish_voice_id(new.get("fish_voice", "")) or str(new.get("fish_voice") or "").strip()
         if new.get("voice_enabled") and new["tts_engine"] == "fish":
             if not str(new.get("fish_api_key") or "").strip():
@@ -680,6 +691,9 @@ class Api:
             "voice": self._voice_status(),
             "friendly": bool(self._cfg.get("friendly", False)),
             "review_mode": core.review_mode(self._cfg.get("review_mode")),
+            "gender": self._gender(),  # как репетитор сейчас говорит о себе (для «авто» уже решено)
+            "voice_gender": self._cfg.get("voice_gender", "auto"),
+            "marks_animation": bool(self._cfg.get("marks_animation", True)),
             "frameless": self._frame_custom,
             "maxed": self._maxed,
         }
@@ -806,7 +820,10 @@ class Api:
         self._prompt = read(prog["prompt"])
         self._voice_prompt = read(prog["voice_prompt"])
         self._friend_prompt = read(prog["friend_prompt"])
-        self._review_prompt = read(prog["review_prompt"])
+        self._gender_prompt = read(core.GENDER_PROMPT)
+        self._review_common = read(core.REVIEW_COMMON)
+        self._review_subject = read(prog["review_subject"])
+        self._review_roles = {mode: read(name) for mode, name in core.REVIEW_ROLE_FILES.items()}
 
     def _actions(self) -> tuple:
         return core.PROGRAMS[core.program_of(self._cfg)]["actions"]
@@ -826,15 +843,33 @@ class Api:
                 prompt = prompt.replace("F9", key)
         except ValueError:
             pass
+        review = core.review_mode(review)
         parts = [prompt.rstrip()]
-        if mode == "short" and self._voice_prompt:
-            parts.append(self._voice_prompt.strip())
-        if self._cfg.get("friendly") and self._friend_prompt.strip():
+        about = core.gender_block(self._gender_prompt, self._gender())
+        if about:  # один блок «О себе»: мужской, женский род или без рода
+            parts.append(about)
+        if mode == "short":
+            if self._voice_prompt.strip():  # одна строка о длине устной части, у роли своя
+                parts.append(core.voice_block(self._voice_prompt, review))
+        else:
+            parts.append(core.NO_SPEAK)
+        if self._warm(review) and self._friend_prompt.strip():
             parts.append(self._friend_prompt.strip())
-        block = core.review_prompt(self._review_prompt, review)
-        if block:  # самое конкретное в конце: тон этого ответа задаёт режим оценки
-            parts.append(block)
+        if review:  # роль в конце: тон и подача, остальные правила от неё не меняются
+            block = core.review_block(self._review_common, self._review_subject, self._review_roles.get(review, ""))
+            if block:
+                parts.append(block)
         return "\n\n".join(parts)
+
+    def _warm(self, review=None) -> bool:
+        """Тёплый режим: включён и не стоит строгий учитель (ему ласка и строка про время не нужны)."""
+        return bool(self._cfg.get("friendly")) and core.review_mode(review) != "strict"
+
+    def _gender(self) -> str:
+        """Как репетитор говорит о себе. «Авто» берёт род диктора Silero, если голос работает."""
+        v = self._voice
+        ready = v is None or v.status().get("state") not in ("missing", "error")
+        return core.gender_of(self._cfg, voice_ready=ready)
 
     def _answer(self) -> None:
         buf: list[str] = []
@@ -868,10 +903,14 @@ class Api:
 
             turns = self._conv.snapshot()
             last_user = next((t for t in reversed(turns) if t.role == "user"), None)
-            system = self._system_prompt(mode, last_user.review if last_user else None)
-            if self._cfg.get("friendly"):  # тёплому режиму полезно знать, сколько прошло времени
+            review = core.review_mode(last_user.review) if last_user else None
+            system = self._system_prompt(mode, review)
+            # снимок последней оценки виден и после других снимков: «было и стало», «почему второе?»
+            # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем)
+            pin = core.pinned_images(turns) if review and core.program_of(self._cfg) == "illustrator" else None
+            if self._warm(review):  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
-            text, truncated = core.ask(self._cfg, system, turns, on_delta, self._cancel.is_set, on_retry)
+            text, truncated = core.ask(self._cfg, system, turns, on_delta, self._cancel.is_set, on_retry, pin=pin)
             if buf:
                 self._js("onChunk", "".join(buf))
             stopped = self._cancel.is_set()
@@ -897,7 +936,9 @@ class Api:
                 note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
             done("onDone", html, note, turn)
             if keys and self._cfg.get("screen_marks", True) and not stopped:
-                res = self.show_marks(keys[0])
+                # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
+                # пометки просто плавно проявляются: номера не приходится ждать
+                res = self.show_marks(keys[0], "draw" if steps else "fade")
                 if res.get("ok"):
                     self._js("marksShown", keys[0], res["seconds"])
                 elif res.get("error"):

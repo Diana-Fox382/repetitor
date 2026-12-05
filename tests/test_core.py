@@ -371,22 +371,88 @@ check("last images numbered like the model sees them", [r.id for r in conv2.last
 
 # ---------------- оценка работы и тёплый режим
 ROOT = Path(__file__).resolve().parents[1]
-for fname in ("review_prompt.txt", "review_prompt_1c.txt"):
-    text = (ROOT / fname).read_text("utf-8")
-    titles = {"strict": "строгий учитель", "soft": "мягкий учитель", "loving": "любящий учитель", "fan": "фанат"}
-    for mode, title in titles.items():
-        block = core.review_prompt(text, mode)
-        others = [t for m, t in titles.items() if m != mode]
-        check(f"{fname}: {mode} block has common part and only its mode",
-              block.startswith("Кто сейчас отвечает") and "как лучше?" in block and f"Режим: {title}" in block
-              and not any(f"Режим: {o}" in block for o in others), block[:80])
-    check(f"{fname}: unknown mode gives nothing", core.review_prompt(text, "evil") == "" and core.review_prompt(text, None) == "")
-    check(f"{fname}: no long dashes", "—" not in text)
-check("review prompt without sections", core.review_prompt("просто текст", "fan") == "")
+read = lambda name: (ROOT / name).read_text("utf-8")  # noqa: E731
+texts = [core.REVIEW_COMMON, "review_illustrator.txt", "review_1c.txt", core.GENDER_PROMPT, "friend_prompt.txt",
+         "friend_prompt_1c.txt", "prompt.txt", "prompt_1c.txt", "voice_prompt.txt", "voice_prompt_1c.txt",
+         *core.REVIEW_ROLE_FILES.values()]
+for fname in texts:
+    text = read(fname)
+    check(f"{fname}: no long dashes and no smiley glyph", "—" not in text and "\U0001F642" not in text)
+check("old one-file review prompts are gone", not (ROOT / "review_prompt.txt").exists()
+      and not (ROOT / "review_prompt_1c.txt").exists())
+common, illus, onec = read(core.REVIEW_COMMON), read("review_illustrator.txt"), read("review_1c.txt")
+check("common rules: the task comes from the message, honest choice in any role",
+      "по смыслу текущего сообщения" in common and "Честный выбор обязателен в любой роли" in common
+      and "Оцени мою работу" in common and "Как лучше?" in common)
+check("common rules: no invented changes and no mandatory flaws",
+      "Изменения называй, только если видишь два снимка" in common and "Если править нечего, так и скажи" in common
+      and "пара мелочей" not in common)
+check("common rules: blue dashed guides, no yellow", "#3b82f6" in common and 'stroke-dasharray="10 6"' in common
+      and "#ffb020" not in common and "жёлт" not in common)
+check("illustrator: two vanishing points of a table at an angle are right", "две точки схода это правильно" in illus
+      and "поднятая бровь может быть эмоцией" in illus)
+check("1C: important warning first in any role, observation not verdict", "первым пунктом" in onec
+      and "и фанат" in onec and "не что документ не проведётся" in onec and "с первого раза" not in onec)
+for mode, fname in core.REVIEW_ROLE_FILES.items():
+    role = read(fname)
+    check(f"{mode}: always part, full evaluation, «как лучше?»", role.startswith("Роль: ") and "\nВсегда\n" in role
+          and "\nПолная оценка\n" in role and "«Как лучше?»" in role and "жёлт" not in role)
+strict, loving, fan = read(core.REVIEW_ROLE_FILES["strict"]), read(core.REVIEW_ROLE_FILES["loving"]), read(core.REVIEW_ROLE_FILES["fan"])
+check("strict no longer calls two vanishing points an error", "точки схода" not in strict
+      and "Если существенных правок нет" in strict)
+check("loving keeps the tender words Diana asked for", "солнышко" in loving and "зайка" in loving)
+check("fan chooses honestly and keeps the fan play", "выбери фаворита честно" in fan and "хочу это на стикер" in fan
+      and "когда продолжение?!" in fan)
+check("review block joins common rules, subject and role", core.review_block("А", "Б", "В") == "А\n\nБ\n\nВ")
+check("no role gives no block", core.review_block("А", "Б", "") == "" and core.review_block("А", "", " ") == "")
 check("review mode check", core.review_mode(" FAN ") == "fan" and core.review_mode("evil") is None)
+check("sections split", core.split_sections("начало\n[a]\nпервый\n[b]\nвторой") == ("начало", {"a": "первый", "b": "второй"}))
 for fname in ("friend_prompt.txt", "friend_prompt_1c.txt"):
-    text = (ROOT / fname).read_text("utf-8")
-    check(f"{fname}: explains the time line and bans the smiley", "Время от программы" in text and "🙂 никогда" in text and "—" not in text)
+    check(f"{fname}: explains the time line, says nothing about the smiley", "Время от программы" in read(fname)
+          and "🙂" not in read(fname))
+check("warm mode keeps the ear remark but only with visible progress", "целое ухо" in read("friend_prompt.txt")
+      and "Про скорость говори, только если на прошлом и новом снимке видно" in read("friend_prompt.txt"))
+check("1C warm mode does not guess the pace", "вторая ведомость" not in read("friend_prompt_1c.txt")
+      and "По паузе между вопросами не делай выводов" in read("friend_prompt_1c.txt"))
+
+# ---------------- род, длина устной части, снимок последней оценки
+G = core.gender_of
+check("gender: explicit choice wins", G({"voice_gender": "female", "tts_engine": "fish"}) == "female"
+      and G({"voice_gender": "none", "tts_speaker": "aidar"}) == "none")
+check("gender: auto from the Silero speaker", G({"tts_speaker": "baya"}) == "female" and G({"tts_speaker": "aidar"}) == "male")
+check("gender: auto for Fish Audio or RVC is none", G({"tts_engine": "fish"}) == "none"
+      and G({"tts_speaker": "aidar", "rvc_model": "ivan.pth"}) == "none")
+check("gender: auto with voice off or missing is none", G({"tts_speaker": "aidar", "voice_enabled": False}) == "none"
+      and G({"tts_speaker": "aidar"}, voice_ready=False) == "none")
+gtext = read(core.GENDER_PROMPT)
+male, female, neutral = (core.gender_block(gtext, g) for g in ("male", "female", "none"))
+check("gender block: only one variant", "«я заметил»" in male and "я заметила" not in male
+      and "«я заметила»" in female and "«я заметил»" not in female and "без указания рода" in neutral
+      and all(b.startswith("О себе") and "«ты выбрала»" in b for b in (male, female, neutral)))
+check("gender block: unknown value is without gender", core.gender_block(gtext, "weird") == neutral)
+check("speak length by default", core.speak_length() == "В блоке speak от одной до четырёх коротких фраз.")
+check("speak length of a role", "от трёх до шести" in core.speak_length("fan") and "не больше четырёх" in core.speak_length("fan")
+      and "от двух до четырёх" in core.speak_length("strict"))
+vb = core.voice_block(read("voice_prompt.txt"), "loving")
+check("voice block: one length line, the role's", "{speak_length}" not in vb and vb.count("В блоке speak") == 1
+      and "от трёх до пяти" in vb and "от одной до четырёх" not in vb)
+check("voice block of 1C too", "{speak_length}" not in core.voice_block(read("voice_prompt_1c.txt")))
+check("voice block without the mark adds the role line", core.voice_block("Голос", "fan").startswith("Голос\n- В блоке speak при полной оценке")
+      and core.voice_block("Голос") == "Голос" and core.voice_block("") == "")
+recs = {i: core.ImageRec(i, f"tmp/{i}.png", "QUJD", "image/png", 10, 10, "окно") for i in "xyz"}
+rated = [core.Turn("user", "Оцени мою работу. Особенно посмотри: уши", [recs["x"]], 1, review="fan"),
+         core.Turn("assistant", "ок", [], 2),
+         core.Turn("user", "Где заливка?", [recs["y"]], 3, review="fan"), core.Turn("assistant", "тут", [], 4),
+         core.Turn("user", "А тут?", [recs["z"]], 5, review="fan"), core.Turn("assistant", "да", [], 6),
+         core.Turn("user", "А почему второе?", [], 7, review="fan")]
+check("rate request recognised", core.is_rate_request(rated[0]) and not core.is_rate_request(rated[2])
+      and not core.is_rate_request(core.Turn("user", "Оцени мою работу.")))
+check("snapshot of the last evaluation is pinned", core.pinned_images(rated) == {"x"})
+check("the last question itself is not pinned", core.pinned_images(rated[:1]) == set())
+first_images = lambda mm: sum(p.get("type") == "image_url" for p in mm[0]["content"])  # noqa: E731
+check("pinned old snapshot goes to the model", first_images(core.build_messages(rated, "openai", 2, {"x"})) == 1)
+check("without a pin the old snapshot is only a caption", first_images(core.build_messages(rated, "openai", 2)) == 0
+      and "больше не прикреплена" in json.dumps(core.build_messages(rated, "openai", 2)[0], ensure_ascii=False))
 D = core.duration_ru
 cases = {30: "меньше минуты", 60: "1 минута", 180: "3 минуты", 600: "10 минут", 660: "11 минут", 1260: "21 минута",
          1320: "22 минуты", 3600: "1 час", 3900: "1 час 5 минут", 7320: "2 часа 2 минуты", 5 * 3600: "5 часов",

@@ -26,6 +26,13 @@ IS_WINDOWS = sys.platform == "win32"
 
 SUPERSAMPLE = 3          # рисуем крупнее и уменьшаем: так края гладкие
 PAD = 12                 # запас вокруг пометок, в пикселях экрана
+HALO = 1.2               # тонкий белый кант вокруг линий, в пикселях экрана: их видно и на тёмном
+HALO_COLOR = (255, 255, 255, 255)
+FADE_STEPS = 5           # плавное появление: 5 шагов по 40 мс, около 0,2 секунды
+FADE_MS = 40
+DRAW_FRAMES = 12         # прорисовка линий в пошаговом показе: 12 кадров по 30 мс
+DRAW_MS = 30
+ANIM_TIMER = 2           # таймер анимации (таймер 1 следит за окном программы)
 
 # ----------------------------------------------------------------- цвета и стили
 
@@ -39,7 +46,8 @@ _NAMED = {
 }
 
 INHERITED = ("fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity", "font-size",
-             "font-weight", "text-anchor", "font-family", "paint-order", "stroke-linecap")
+             "font-weight", "text-anchor", "font-family", "paint-order", "stroke-linecap",
+             "stroke-dasharray", "stroke-dashoffset")
 
 
 def parse_color(value: str | None) -> tuple[int, int, int] | None:
@@ -347,6 +355,9 @@ class Op:
     size: float = 0.0
     bold: bool = False
     anchor: str = "ls"
+    dash: tuple | None = None       # штрих и пробел в пикселях экрана, как stroke-dasharray
+    dash_offset: float = 0.0
+    linecap: str = ""
 
 
 def _rgba(color, opacity: float):
@@ -354,6 +365,90 @@ def _rgba(color, opacity: float):
         return None
     a = max(0, min(255, int(round(255 * opacity))))
     return (*color, a) if a > 0 else None
+
+
+def parse_dash(value, scale: float = 1.0) -> tuple | None:
+    """stroke-dasharray -> длины штрихов и пробелов. Нечётный список удваивается, как в SVG;
+    «none», отрицательные числа и одни нули дают сплошную линию."""
+    v = str(value or "").strip().lower()
+    if not v or v == "none":
+        return None
+    nums = [float(n) for n in re.findall(r"-?[\d.]+(?:e-?\d+)?", v)]
+    if not nums or any(n < 0 for n in nums) or sum(nums) <= 0:
+        return None
+    if len(nums) % 2:
+        nums = nums * 2
+    return tuple(n * scale for n in nums)
+
+
+def poly_length(pts) -> float:
+    return sum(math.hypot(x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in zip(pts, pts[1:]))
+
+
+def dash_runs(pts, pattern, offset: float = 0.0) -> list:
+    """Ломаная -> куски, где штрих «включён». Ритм идёт через вершины без сбоя, как в SVG."""
+    if not pattern or len(pts) < 2:
+        return [list(pts)]
+    total = sum(pattern)
+    pos = offset % total
+    idx = 0
+    while pos >= pattern[idx]:
+        pos -= pattern[idx]
+        idx = (idx + 1) % len(pattern)
+    left = pattern[idx] - pos          # сколько ещё осталось у текущего штриха или пробела
+    on = idx % 2 == 0
+    runs, cur = [], ([pts[0]] if on else None)
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        seg = math.hypot(x1 - x0, y1 - y0)
+        if seg == 0:
+            continue
+        done = 0.0
+        while seg - done > left:
+            done += left
+            p = (x0 + (x1 - x0) * done / seg, y0 + (y1 - y0) * done / seg)
+            if on:
+                cur.append(p)
+                runs.append(cur)
+                cur = None
+            else:
+                cur = [p]
+            on = not on
+            idx = (idx + 1) % len(pattern)
+            left = pattern[idx]
+        left -= seg - done
+        if on:
+            cur.append((x1, y1))
+    if on and cur and len(cur) >= 2:
+        runs.append(cur)
+    return runs
+
+
+def cut_polys(polys: list, frac: float) -> list:
+    """Начало контура длиной frac от всей длины: так линия «прорисовывается»."""
+    if frac >= 1:
+        return polys
+    target = sum(poly_length(p) for p in polys) * max(0.0, frac)
+    out = []
+    for p in polys:
+        if target <= 0:
+            break
+        length = poly_length(p)
+        if length <= target:
+            out.append(p)
+            target -= length
+            continue
+        part = [p[0]]
+        for (x0, y0), (x1, y1) in zip(p, p[1:]):
+            seg = math.hypot(x1 - x0, y1 - y0)
+            if seg >= target:
+                k = target / seg if seg else 0
+                part.append((x0 + (x1 - x0) * k, y0 + (y1 - y0) * k))
+                break
+            part.append((x1, y1))
+            target -= seg
+        out.append(part)
+        target = 0
+    return out
 
 
 def build_ops(marks_svg: str, to_screen: Matrix) -> list[Op]:
@@ -429,7 +524,10 @@ def build_ops(marks_svg: str, to_screen: Matrix) -> list[Op]:
         if sub:
             screen = [([apply(m, px, py) for px, py in pts], closed) for pts, closed in sub]
             ops.append(Op("shape", subpaths=screen, fill=fill if tag != "line" else None,
-                          stroke=stroke, width=width))
+                          stroke=stroke, width=width,
+                          dash=parse_dash(st.get("stroke-dasharray"), _scale_of(m)),
+                          dash_offset=_num(st.get("stroke-dashoffset"), 0.0) * _scale_of(m),
+                          linecap=str(st.get("stroke-linecap", "")).strip().lower()))
 
     walk(root, defaults, to_screen)
     return ops
@@ -453,10 +551,8 @@ def _op_bbox(op: Op) -> tuple[float, float, float, float] | None:
     return min(xs) - w, min(ys) - w, max(xs) + w, max(ys) + w
 
 
-def render(ops: list[Op], clip: tuple[int, int, int, int] | None = None,
-           ss: int = SUPERSAMPLE) -> tuple[Image.Image, int, int] | None:
-    """Рисует операции. Возвращает (картинка RGBA, левый край, верхний край) в пикселях
-    экрана; картинка покрывает только место под пометками (с запасом)."""
+def _bounds(ops: list[Op], clip=None) -> tuple[int, int, int, int] | None:
+    """Где рисовать: (левый, верхний, ширина, высота) в пикселях экрана, с запасом."""
     boxes = [b for b in (_op_bbox(o) for o in ops) if b]
     if not boxes:
         return None
@@ -469,54 +565,134 @@ def render(ops: list[Op], clip: tuple[int, int, int, int] | None = None,
     w, h = r - l, b - t
     if w <= 0 or h <= 0:
         return None
-    # не больше ~40 мегапикселей на увеличенной картинке
-    while ss > 1 and (w * ss) * (h * ss) > 40_000_000:
-        ss -= 1
+    return l, t, w, h
+
+
+def _fade(color, k: float):
+    if color is None or k >= 1:
+        return color
+    a = int(round(color[3] * max(0.0, k)))
+    return (*color[:3], a) if a > 0 else None
+
+
+def _stroke(d, sp, color, wpx: int, caps: bool) -> None:
+    if len(sp) < 2:
+        return
+    d.line(sp, fill=color, width=wpx, joint="curve")
+    rad = wpx / 2
+    if caps and rad >= 2:  # круглые концы, как stroke-linecap=round
+        for p in (sp[0], sp[-1]):
+            d.ellipse((p[0] - rad, p[1] - rad, p[0] + rad, p[1] + rad), fill=color)
+
+
+def _draw(ops: list[Op], l: int, t: int, w: int, h: int, ss: int,
+          progress: float | None = None, halo: bool = True) -> Image.Image:
+    """progress: доля прорисовки линий (для анимации), None: всё целиком. Заливки и подписи
+    проявляются ближе к концу прорисовки."""
     big = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+    soft = 1.0 if progress is None else max(0.0, min(1.0, (progress - 0.35) / 0.5))
 
     def S(p):
         return ((p[0] - l) * ss, (p[1] - t) * ss)
 
     for op in ops:
+        fill, stroke = _fade(op.fill, soft), op.stroke
+        if op.kind == "text":
+            stroke = _fade(stroke, soft)
         layer = big
-        translucent = any(c and c[3] < 255 for c in (op.fill, op.stroke))
+        translucent = any(c and c[3] < 255 for c in (fill, stroke))
         if translucent:
             layer = Image.new("RGBA", big.size, (0, 0, 0, 0))
         d = ImageDraw.Draw(layer)
         if op.kind == "text":
-            f = font(int(op.size * ss), op.bold)
-            sw = int(round(op.width * ss / 2)) if op.stroke else 0
-            kw = dict(font=f, anchor=op.anchor)
-            if op.stroke and sw > 0:
-                kw.update(stroke_width=sw, stroke_fill=op.stroke)
-            try:
-                d.text(S(op.pos), op.text, fill=op.fill or (0, 0, 0, 0), **kw)
-            except (TypeError, ValueError):
-                kw.pop("anchor", None)
-                d.text(S(op.pos), op.text, fill=op.fill or (0, 0, 0, 0), **kw)
+            if fill or stroke:
+                f = font(int(op.size * ss), op.bold)
+                sw = int(round(op.width * ss / 2)) if stroke else 0
+                kw = dict(font=f, anchor=op.anchor)
+                if stroke and sw > 0:
+                    kw.update(stroke_width=sw, stroke_fill=stroke)
+                try:
+                    d.text(S(op.pos), op.text, fill=fill or (0, 0, 0, 0), **kw)
+                except (TypeError, ValueError):
+                    kw.pop("anchor", None)
+                    d.text(S(op.pos), op.text, fill=fill or (0, 0, 0, 0), **kw)
         else:
+            # контуры в пикселях большой картинки: замкнутые доводим до начала
+            polys = []
             for pts, closed in op.subpaths:
                 sp = [S(p) for p in pts]
-                if op.fill and closed and len(sp) >= 3:
-                    d.polygon(sp, fill=op.fill)
-                elif op.fill and len(sp) >= 3 and not op.stroke:
-                    d.polygon(sp, fill=op.fill)  # незамкнутый путь с заливкой SVG тоже заливает
-            if op.stroke and op.width > 0:
-                wpx = max(1, int(round(op.width * ss)))
-                for pts, closed in op.subpaths:
-                    sp = [S(p) for p in pts]
-                    if closed and sp[0] != sp[-1]:
-                        sp.append(sp[0])
-                    if len(sp) >= 2:
-                        d.line(sp, fill=op.stroke, width=wpx, joint="curve")
-                        rad = wpx / 2
-                        if not closed and rad >= 2:  # круглые концы, как stroke-linecap=round
-                            for p in (sp[0], sp[-1]):
-                                d.ellipse((p[0] - rad, p[1] - rad, p[0] + rad, p[1] + rad), fill=op.stroke)
+                if closed and sp and sp[0] != sp[-1]:
+                    sp.append(sp[0])
+                polys.append((sp, closed))
+            drawn = polys
+            if progress is not None and stroke:
+                cut = cut_polys([sp for sp, _ in polys], progress)
+                drawn = [(sp, False) for sp in cut]
+            runs = []  # куски линии: целые контуры или штрихи пунктира
+            if stroke and op.width > 0:
+                for sp, closed in drawn:
+                    if op.dash:
+                        pattern = tuple(v * ss for v in op.dash)
+                        runs += [(r, op.linecap == "round") for r in dash_runs(sp, pattern, op.dash_offset * ss)]
+                    else:
+                        runs.append((sp, not closed))
+            wpx = max(1, int(round(op.width * ss)))
+            hpx = max(1, int(round(HALO * ss)))
+            opaque_fill = fill and fill[3] >= 128
+            if halo and stroke and stroke[3] >= 128:  # кант под линией: сначала он, потом заливка и линия
+                for r, caps in runs:  # концы канта как у линии: просветы пунктира остаются прозрачными
+                    _stroke(d, r, HALO_COLOR, wpx + 2 * hpx, caps)
+            elif halo and opaque_fill and not stroke:  # значок без обводки: кант по краю заливки
+                for sp, closed in polys:
+                    if closed:
+                        _stroke(d, sp, HALO_COLOR, 2 * hpx, False)
+            for sp, closed in polys:
+                if fill and closed and len(sp) >= 3:
+                    d.polygon(sp, fill=fill)
+                elif fill and len(sp) >= 3 and not op.stroke:
+                    d.polygon(sp, fill=fill)  # незамкнутый путь с заливкой SVG тоже заливает
+            for r, caps in runs:
+                _stroke(d, r, stroke, wpx, caps)
         if translucent:
             big = Image.alpha_composite(big, layer)
-    small = big.convert("RGBa").resize((w, h), Image.LANCZOS).convert("RGBA") if ss > 1 else big
-    return small, l, t
+    return big
+
+
+def _shrink(big: Image.Image, w: int, h: int, ss: int) -> Image.Image:
+    return big.convert("RGBa").resize((w, h), Image.LANCZOS).convert("RGBA") if ss > 1 else big
+
+
+def _safe_ss(w: int, h: int, ss: int) -> int:
+    while ss > 1 and (w * ss) * (h * ss) > 40_000_000:  # не больше ~40 мегапикселей
+        ss -= 1
+    return ss
+
+
+def render(ops: list[Op], clip: tuple[int, int, int, int] | None = None,
+           ss: int = SUPERSAMPLE, halo: bool = True) -> tuple[Image.Image, int, int] | None:
+    """Рисует операции. Возвращает (картинка RGBA, левый край, верхний край) в пикселях
+    экрана; картинка покрывает только место под пометками (с запасом)."""
+    box = _bounds(ops, clip)
+    if not box:
+        return None
+    l, t, w, h = box
+    ss = _safe_ss(w, h, ss)
+    return _shrink(_draw(ops, l, t, w, h, ss, None, halo), w, h, ss), l, t
+
+
+def render_frames(ops: list[Op], clip=None, n: int = DRAW_FRAMES, ss: int = 2) -> list[Image.Image]:
+    """Кадры прорисовки, все размером и местом как render(). Последний кадр (всё целиком)
+    не входит: это сама картинка из render()."""
+    box = _bounds(ops, clip)
+    if not box:
+        return []
+    l, t, w, h = box
+    ss = _safe_ss(w, h, ss)
+    frames = []
+    for i in range(1, n):
+        p = 1 - (1 - i / n) ** 3  # быстро в начале, мягко к концу
+        frames.append(_shrink(_draw(ops, l, t, w, h, ss, p), w, h, ss))
+    return frames
 
 
 def screen_transform(img_w: int, img_h: int, screen_rect: tuple[int, int, int, int]) -> Matrix:
@@ -529,6 +705,12 @@ def render_marks(marks_svg: str, img_w: int, img_h: int, screen_rect: tuple[int,
     """Всё сразу: пометки к картинке -> (RGBA, x, y) для показа поверх экрана."""
     ops = build_ops(marks_svg, screen_transform(img_w, img_h, screen_rect))
     return render(ops, clip=screen_rect)
+
+
+def render_marks_frames(marks_svg: str, img_w: int, img_h: int, screen_rect: tuple[int, int, int, int]):
+    """Кадры прорисовки тех же пометок (для пошагового показа). Место то же, что у render_marks."""
+    ops = build_ops(marks_svg, screen_transform(img_w, img_h, screen_rect))
+    return render_frames(ops, clip=screen_rect)
 
 
 # ----------------------------------------------------------------- окно поверх экрана
@@ -640,6 +822,7 @@ class ScreenOverlay:
         self._shown = None      # (картинка, x, y, привязка, rect при снимке, когда скрыть)
         self.on_hidden = None   # вызывается, когда пометки исчезли сами
         self._proc = None
+        self._anim = None       # идущая анимация: {"kind": "fade"|"draw", "step": n, "frames": [...]}
 
     # ---------- снаружи
     @property
@@ -647,12 +830,15 @@ class ScreenOverlay:
         return IS_WINDOWS
 
     def show(self, img: Image.Image, x: int, y: int, hwnd: int | None = None,
-             snap_rect: tuple | None = None, seconds: float = 30) -> None:
+             snap_rect: tuple | None = None, seconds: float = 30,
+             anim: str | None = None, frames: list | None = None) -> None:
+        """anim: None (сразу целиком), "fade" (плавно проявляются, около 0,2 с) или "draw"
+        (кадры прорисовки frames, потом сама картинка)."""
         if not IS_WINDOWS:
             return
         self._start()
         until = time.monotonic() + seconds if seconds and seconds > 0 else None
-        self._call(self._do_show, img, x, y, hwnd, snap_rect, until)
+        self._call(self._do_show, img, x, y, hwnd, snap_rect, until, anim, frames)
 
     def hide(self, wait: bool = False) -> None:
         if not IS_WINDOWS or not self._thread:
@@ -695,7 +881,10 @@ class ScreenOverlay:
                         self._drain()
                         return 0
                     if msg == WM_TIMER:
-                        self._tick()
+                        if wp == ANIM_TIMER:
+                            self._anim_step()
+                        else:
+                            self._tick()
                         return 0
                 except Exception:
                     log.exception("overlay")
@@ -734,7 +923,7 @@ class ScreenOverlay:
             except Exception:
                 log.exception("overlay call")
 
-    def _paint(self, img: Image.Image, x: int, y: int) -> bool:
+    def _paint(self, img: Image.Image, x: int, y: int, alpha: int = 255) -> bool:
         w, h = img.size
         screen_dc = user32.GetDC(None)
         mem_dc = gdi32.CreateCompatibleDC(screen_dc)
@@ -749,7 +938,7 @@ class ScreenOverlay:
             data = bgra_premultiplied(img)
             ctypes.memmove(bits, data, len(data))
             old = gdi32.SelectObject(mem_dc, hbmp)
-            blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+            blend = BLENDFUNCTION(AC_SRC_OVER, 0, max(0, min(255, int(alpha))), AC_SRC_ALPHA)
             ok = bool(user32.UpdateLayeredWindow(self._hwnd, screen_dc, ctypes.byref(wintypes.POINT(x, y)),
                                                  ctypes.byref(SIZE(w, h)), mem_dc,
                                                  ctypes.byref(wintypes.POINT(0, 0)), 0,
@@ -762,14 +951,57 @@ class ScreenOverlay:
             log.error("overlay: UpdateLayeredWindow не сработал, код %s", ctypes.get_last_error())
         return ok
 
-    def _do_show(self, img, x, y, hwnd, snap_rect, until):
-        if self._paint(img, x, y):
+    def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None):
+        self._stop_anim()
+        if anim == "draw" and frames:
+            self._anim = {"kind": "draw", "step": 0, "frames": list(frames)}
+            first, alpha = frames[0], 255
+        elif anim == "fade":
+            self._anim = {"kind": "fade", "step": 0}
+            first, alpha = img, 255 // FADE_STEPS
+        else:
+            first, alpha = img, 255
+        if self._paint(first, x, y, alpha):
             user32.ShowWindow(self._hwnd, SW_SHOWNOACTIVATE)
             user32.SetWindowPos(self._hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
             self._shown = [img, x, y, hwnd, snap_rect, until]
+            if self._anim:
+                user32.SetTimer(self._hwnd, ANIM_TIMER, DRAW_MS if self._anim["kind"] == "draw" else FADE_MS, None)
+        else:
+            self._anim = None
+
+    def _anim_step(self):
+        """Следующий кадр анимации: тот же рисунок прозрачнее или следующий кадр прорисовки."""
+        a = self._anim
+        if not a or not self._shown:
+            self._stop_anim()
+            return
+        img, x, y = self._shown[0], self._shown[1], self._shown[2]
+        a["step"] += 1
+        if a["kind"] == "fade":
+            alpha = min(255, 255 * (a["step"] + 1) // FADE_STEPS)
+            self._paint(img, x, y, alpha)
+            if alpha >= 255:
+                self._stop_anim()
+        else:
+            frames = a["frames"]
+            if a["step"] < len(frames):
+                self._paint(frames[a["step"]], x, y)
+            else:
+                self._paint(img, x, y)
+                self._stop_anim()
+
+    def _stop_anim(self):
+        if self._anim is not None:
+            self._anim = None
+            try:
+                user32.KillTimer(self._hwnd, ANIM_TIMER)
+            except Exception:
+                pass
 
     def _do_hide(self, done=None, notify=False):
         was = self._shown is not None
+        self._stop_anim()
         self._shown = None
         user32.ShowWindow(self._hwnd, SW_HIDE)
         if done:
@@ -801,5 +1033,6 @@ class ScreenOverlay:
             return
         dx, dy = now[0] - snap[0], now[1] - snap[1]
         if (dx, dy) != (0, 0):              # окно сдвинули: едем вместе с ним
+            self._stop_anim()                # анимация на ходу не нужна: сразу всё целиком
             self._shown[1], self._shown[2], self._shown[4] = x + dx, y + dy, now
             self._paint(img, x + dx, y + dy)

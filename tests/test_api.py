@@ -325,29 +325,42 @@ def system_text():
     return LAST["body"]["messages"][0]["content"]
 
 
+def core_no_speak():
+    return tutor.core.NO_SPEAK
+
+
 api.new_chat()
 api._cfg["voice_reply"] = "off"
 r = api.send("🤩 Оцени мою работу (режим «Фанат»).", [att["id"]], "fan")
 wait_idle(api)
 check("review question accepted", r.get("ok") and api._conv.snapshot()[0].review == "fan", str(r))
-check("review mode goes to the instruction", "Кто сейчас отвечает" in system_text() and "Режим: фанат" in system_text()
-      and "Режим: строгий учитель" not in system_text())
+sp = system_text()
+check("role goes to the instruction: common rules, subject, one role", "Выбранная роль" in sp
+      and "Предмет: иллюстрация в Illustrator" in sp and "Роль: фанат" in sp and "Роль: строгий учитель" not in sp)
+check("role block comes last", sp.rstrip().endswith(api._review_roles["fan"].strip()))
+check("one «О себе» block, voice off means no speak block", sp.count("\nО себе\n") == 1 and core_no_speak() in sp
+      and "{speak_length}" not in sp)
 check("review keeps the picture", "Вижу картинок: 1" in api._conv.snapshot()[-1].text)
 api.send("А как поправить бровь?", [])
 wait_idle(api)
-check("follow-up question is a normal one", "Кто сейчас отвечает" not in system_text())
+check("follow-up question is a normal one", "Выбранная роль" not in system_text())
 first_q = api._conv.snapshot()[0]
 ans = api._conv.snapshot()[1].id
 api.regenerate(ans)
 wait_idle(api)
-check("regenerate keeps the review mode", "Режим: фанат" in system_text() and len(api._conv.snapshot()) == 2)
+check("regenerate keeps the review mode", "Роль: фанат" in system_text() and len(api._conv.snapshot()) == 2)
 r = api.edit(first_q.id, "🧐 Оцени мою работу (режим «Строгий учитель»). Особенно посмотри: брови", [att["id"]], "strict")
 wait_idle(api)
-check("edit can change the review mode", "Режим: строгий учитель" in system_text() and api._conv.snapshot()[0].review == "strict")
+check("edit can change the review mode", "Роль: строгий учитель" in system_text() and api._conv.snapshot()[0].review == "strict")
 api.send("Оцени", [], "evil")
 wait_idle(api)
-check("unknown review mode is a normal question", "Кто сейчас отвечает" not in system_text() and api._conv.snapshot()[-2].review is None)
+check("unknown review mode is a normal question", "Выбранная роль" not in system_text() and api._conv.snapshot()[-2].review is None)
 check("warm mode off by default", "Тёплый режим" not in system_text() and not said(user_msgs()[-1]).startswith("[Время от программы"))
+short = api._system_prompt("short", "fan")
+check("short voice: the role's length line, no 'no speak' line", "от трёх до шести коротких фраз" in short
+      and "от одной до четырёх" not in short and core_no_speak() not in short and "{speak_length}" not in short)
+check("short voice without a role: the usual length", "от одной до четырёх коротких фраз" in api._system_prompt("short"))
+check("whole answer aloud: no speak block", core_no_speak() in api._system_prompt("full", "fan"))
 r = api.save_settings({"friendly": True})
 check("warm mode saved", r.get("friendly") is True and json.loads((WORK / "config.json").read_text("utf-8"))["friendly"] is True)
 api.send("Как сделать ухо мягче?", [])
@@ -362,12 +375,18 @@ check("only the last question gets the time line", not any(x.startswith("[Вре
 api.send("🌿 Оцени мою работу (режим «Мягкий учитель»).", [], "soft")
 wait_idle(api)
 sp = system_text()
-check("warm mode and review together: review comes last", sp.index("Тёплый режим") < sp.index("Кто сейчас отвечает") and "Режим: мягкий учитель" in sp)
+check("warm mode and review together: review comes last", sp.index("Тёплый режим") < sp.index("Выбранная роль") and "Роль: мягкий учитель" in sp)
+api.send("Оцени мою работу.", [], "strict")
+wait_idle(api)
+sp = system_text()
+check("strict teacher: no warm mode and no time line", "Она включила тёплый режим" not in sp and "Роль: строгий учитель" in sp
+      and not said(LAST["body"]["messages"][-1]).startswith("[Время"))
 api.save_settings({"program": "1c"})
 api.send("🤩 Оцени мою работу (режим «Фанат»).", [], "fan")
 wait_idle(api)
 sp = system_text()
-check("1C: own warm mode and review", "ведомость" in sp and "Тут деньги настоящих людей" in sp and "Режим: фанат" in sp and "моська" not in sp)
+check("1C: own warm mode and subject", "больничный" in sp and "Предмет: работа в 1С:ЗУП" in sp and "Роль: фанат" in sp
+      and "моська" not in sp and "Предмет: иллюстрация" not in sp)
 api.save_settings({"program": "illustrator", "friendly": False})
 api.send("Обычный вопрос", [])
 wait_idle(api)
@@ -378,6 +397,44 @@ check("standing persona saved", r == {"ok": True, "review_mode": "fan"} and api.
       and json.loads((WORK / "config.json").read_text("utf-8"))["review_mode"] == "fan")
 check("unknown persona is none", api.set_review("evil")["review_mode"] is None and api._info()["review_mode"] is None)
 api.set_review(None)
+
+# ------------------------------------------------------------------ род, анимация, снимок последней оценки
+check("gender by default: auto, here without gender", api._info()["voice_gender"] == "auto"
+      and api._info()["gender"] == "none" and "О себе говори без указания рода" in api._system_prompt("off"))
+r = api.save_settings({"voice_gender": "female"})
+check("gender saved and used", r.get("gender") == "female" and r.get("voice_gender") == "female"
+      and "«я заметила»" in api._system_prompt("off") and "«я заметил»" not in api._system_prompt("off")
+      and json.loads((WORK / "config.json").read_text("utf-8"))["voice_gender"] == "female")
+r = api.save_settings({"voice_gender": "robot"})
+check("unknown gender is auto", r.get("voice_gender") == "auto")
+check("marks animation on by default", api._info()["marks_animation"] is True)
+r = api.save_settings({"marks_animation": False})
+check("marks animation can be turned off", r.get("marks_animation") is False
+      and json.loads((WORK / "config.json").read_text("utf-8"))["marks_animation"] is False)
+api.save_settings({"marks_animation": True})
+
+
+def images_in_first_question():
+    first = next(m for m in LAST["body"]["messages"] if m["role"] == "user")
+    return sum(1 for p in first["content"] if isinstance(p, dict) and p.get("type") == "image_url") \
+        if isinstance(first["content"], list) else 0
+
+
+for program, pinned in (("illustrator", 1), ("1c", 0)):
+    api.save_settings({"program": program})
+    api.new_chat()
+    pics = [api.add_image(data_url, "окно") for _ in range(3)]
+    api.send("Оцени мою работу.", [pics[0]["id"]], "soft")
+    wait_idle(api)
+    for q, pic in (("Где заливка?", pics[1]), ("А тут?", pics[2])):
+        api.send(q, [pic["id"]], "soft")
+        wait_idle(api)
+    api.send("А почему второе?", [], "soft")
+    wait_idle(api)
+    check(f"{program}: evaluated snapshot after two others " + ("still attached" if pinned else "not sent again"),
+          images_in_first_question() == pinned, str(images_in_first_question()))
+api.save_settings({"program": "illustrator"})
+api.new_chat()
 
 # ------------------------------------------------------------------ своя шапка окна (без Windows ничего не делает)
 check("drag off Windows is a no-op", api.win_drag() == {"ok": False, "max": False})

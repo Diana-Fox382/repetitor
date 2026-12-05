@@ -83,6 +83,48 @@ huge = ov.render_marks('<rect x="0" y="0" width="3840" height="2160" fill="none"
                        3840, 2160, (0, 0, 7680, 4320))
 check("huge area still renders (supersampling reduced)", huge and huge[0].size[0] > 7000)
 
+
+def ink(im):  # сколько почти непрозрачных точек
+    return sum(im.getchannel("A").histogram()[129:])
+
+
+def alpha_runs(im, y, xs):
+    runs = []
+    for xx in xs:
+        on = alpha_at(im, xx, y) > 128
+        if not runs or runs[-1][0] != on:
+            runs.append([on, 0])
+        runs[-1][1] += 1
+    return runs
+
+
+# ------------------------------------------------------------------ пунктир, кант, прорисовка
+dashed = '<line x1="10" y1="50" x2="410" y2="50" stroke="#3b82f6" stroke-width="4" stroke-dasharray="10 6"/>'
+dimg, dx0, dy0 = ov.render_marks(dashed, 500, 100, (0, 0, 500, 100))
+runs = alpha_runs(dimg, 50 - dy0, range(10 - dx0, 410 - dx0))
+check("dashed line on the screen: 10 on, 6 off, like in the chat",
+      runs[0][0] and [n for _, n in runs[:6]] == [10, 6, 10, 6, 10, 6], str(runs[:6]))
+grouped = '<g stroke-dasharray="10 6"><line x1="10" y1="50" x2="410" y2="50" stroke="#3b82f6" stroke-width="4"/></g>'
+gimg, gx0, gy0 = ov.render_marks(grouped, 500, 100, (0, 0, 500, 100))
+check("dash pattern of a group goes to its lines", len(alpha_runs(gimg, 50 - gy0, range(10 - gx0, 410 - gx0))) > 40)
+solid, sx0, sy0 = ov.render_marks(dashed.replace(' stroke-dasharray="10 6"', ''), 500, 100, (0, 0, 500, 100))
+check("solid line has no gaps", len(alpha_runs(solid, 50 - sy0, range(12 - sx0, 408 - sx0))) == 1)
+halo = solid.getpixel((200 - sx0, 50 - sy0 - 3))
+check("thin white halo beside the line (visible on dark drawings)", halo[:3] == (255, 255, 255) and halo[3] > 150, str(halo))
+corner = ov.dash_runs([(0, 0), (7, 0), (7, 20)], (10, 6))
+check("dash rhythm goes on through a corner", len(corner) == 2 and corner[0][-1] == (7.0, 3.0)
+      and corner[1][0] == (7.0, 9.0), str(corner))
+check("dasharray parsing", ov.parse_dash("10 6") == (10, 6) and ov.parse_dash("5") == (5, 5)
+      and ov.parse_dash("none") is None and ov.parse_dash("0 0") is None and ov.parse_dash("-1 2") is None
+      and ov.parse_dash("4,2", 2) == (8, 4))
+check("cut of a path for drawing on", ov.cut_polys([[(0, 0), (10, 0)], [(0, 5), (10, 5)]], 0.75)
+      == [[(0, 0), (10, 0)], [(0, 5), (5.0, 5.0)]])
+frames = ov.render_marks_frames(marks, 1280, 720, rect)
+inks = [ink(f) for f in frames]
+check("draw-on frames: same place and size, the drawing grows",
+      len(frames) == ov.DRAW_FRAMES - 1 and all(f.size == img.size for f in frames)
+      and inks == sorted(inks) and inks[0] < inks[-1] < ink(img) * 1.05, str(inks[:4]))
+
 # ------------------------------------------------------------------ ответ и снимок
 store = core.ImageStore(WORK / "ui" / "tmp")
 snap = store.add(Image.new("RGB", (1280, 720), "white"), "окно «Illustrator»")
@@ -97,14 +139,23 @@ html2 = core.render_reply("```overlay 1\n<circle cx='10' cy='10' r='5' stroke='r
 check("pasted pictures are not shown on the screen", not keys2 and "data-screen" not in html2)
 
 # ------------------------------------------------------------------ показ из репетитора
-shown = []
+shown, shown_kw = [], []
 fake_overlay = types.SimpleNamespace(available=True, visible=False,
-                                     show=lambda *a: shown.append(a), hide=lambda wait=False: None)
+                                     show=lambda *a, **k: shown.append(a) or shown_kw.append(k),
+                                     hide=lambda wait=False: None)
 api = types.SimpleNamespace(_overlay=fake_overlay, _cfg={"screen_marks_seconds": 20})
 tutor.wincapture.IS_WINDOWS = False      # окно не проверяем: под Linux его нет
 res = tutor.Api.show_marks(api, keys[0])
 check("show_marks draws and shows", res == {"ok": True, "seconds": 20.0} and shown
       and shown[-1][3] == 555 and shown[-1][4] == rect and shown[-1][5] == 20.0, str(res))
+check("marks fade in by default", shown_kw[-1] == {"anim": "fade", "frames": None}, str(shown_kw[-1]))
+tutor.Api.show_marks(api, keys[0], "draw")
+check("step answers get draw-on frames", shown_kw[-1]["anim"] == "draw" and len(shown_kw[-1]["frames"]) == ov.DRAW_FRAMES - 1)
+api._cfg["marks_animation"] = False
+tutor.Api.show_marks(api, keys[0], "draw")
+check("animation off in settings: shown at once", shown_kw[-1] == {"anim": None, "frames": None}, str(shown_kw[-1]))
+api._cfg["marks_animation"] = True
+del shown[1:], shown_kw[1:]
 check("unknown marks explained", "недоступны" in tutor.Api.show_marks(api, "nope")["error"])
 tutor.wincapture.IS_WINDOWS = True
 tutor.wincapture.user32 = types.SimpleNamespace(IsWindow=lambda h: True, IsIconic=lambda h: False)
@@ -177,6 +228,11 @@ class FakeU:
         return 77
 
     def SetTimer(self, *a):
+        self.timers = getattr(self, "timers", []) + [a[1:3]]
+        return 1
+
+    def KillTimer(self, *a):
+        self.killed = getattr(self, "killed", 0) + 1
         return 1
 
     def PostMessageW(self, hwnd, msg, wp, lp):
@@ -207,7 +263,8 @@ class FakeU:
         return 1
 
     def UpdateLayeredWindow(self, hwnd, dc, pt, size, mem, ptsrc, key, blend, flags):
-        self.painted.append((pt._obj.x, pt._obj.y, size._obj.cx, size._obj.cy, blend._obj.AlphaFormat))
+        self.painted.append((pt._obj.x, pt._obj.y, size._obj.cx, size._obj.cy, blend._obj.AlphaFormat,
+                             blend._obj.SourceConstantAlpha))
         return 1
 
     def ShowWindow(self, hwnd, cmd):
@@ -298,6 +355,35 @@ win.show(img, x0, y0, None, None, 0)
 time.sleep(0.2)
 win.hide(wait=True)
 check("win: hide on request, no 'hidden by itself' event", not fu.visible and hidden_events == [1, 1])
+
+# анимация: таймер 2 здесь сам не тикает, поэтому шаги вызываем вручную в потоке окна
+tgt = (1920, 0, 3840, 1080)
+fu.target = tgt
+img3, x3, y3 = ov.render_marks(marks, 1280, 720, tgt)
+fu.painted.clear()
+win.show(img3, x3, y3, 555, tgt, 0, anim="fade")
+time.sleep(0.2)
+check("fade: starts see-through, animation timer started",
+      fu.painted and fu.painted[0][5] == 255 // ov.FADE_STEPS and (ov.ANIM_TIMER, ov.FADE_MS) in fu.timers, str(fu.painted))
+for _ in range(ov.FADE_STEPS):
+    win._call(win._anim_step)
+    time.sleep(0.05)
+alphas = [p[5] for p in fu.painted]
+check("fade: grows to full in about 0.2 s and stops", alphas == sorted(alphas) and alphas[-1] == 255
+      and len(alphas) == ov.FADE_STEPS and win._anim is None, str(alphas))
+fr = ov.render_marks_frames(marks, 1280, 720, tgt)
+fu.painted.clear()
+win.show(img3, x3, y3, 555, tgt, 0, anim="draw", frames=fr)
+time.sleep(0.2)
+for _ in range(len(fr)):
+    win._call(win._anim_step)
+    time.sleep(0.03)
+check("draw: every frame, then the full picture, all opaque", len(fu.painted) == len(fr) + 1
+      and all(p[5] == 255 for p in fu.painted) and win._anim is None, str(len(fu.painted)))
+win.show(img3, x3, y3, 555, tgt, 0, anim="fade")
+time.sleep(0.2)
+win.hide(wait=True)
+check("hide stops the animation", win._anim is None and not fu.visible)
 fu.alive = False
 
 print(f"\nfails: {fails}")
