@@ -247,6 +247,17 @@ sp4 = voice.Speaker(broken_synth, play=fake_play, gap_s=0, on_sentence=lambda t:
 sp4.say("хорошо")
 check("broken sentence callback does not stop the voice", sp4.wait_idle(3) and not sp4.speaking)
 
+print("--- голос «подробно»")
+fd = st.SpeechFeeder("detail")
+long_speak = "```speak\nПервое. Второе. Третье. Четвёртое. Пятое. Шестое.\n```\n\nТекст."
+said = fd.feed(long_speak) + fd.finish()
+check("«подробно» reads the whole speak block, all six phrases", len(said) == 6, str(said))
+fd2 = st.SpeechFeeder("detail")
+said2 = fd2.feed("Раз. Два. Три. Четыре. Пять. Шесть. Семь. " * 2 + "конец.") + fd2.finish()
+check("«подробно» without a speak block: the first five phrases", len(said2) == 5, str(said2))
+fs = st.SpeechFeeder("short")
+check("«коротко» without a speak block: still two", len(fs.feed("Раз. Два. Три. Четыре. " * 20) + fs.finish()) == 2)
+
 print("--- какие пункты называет голос")
 check("ordinals in order", st.ordinals("Первое: выдели обводку. Второе, переключи стык.") == [1, 2])
 check("во-первых, во-вторых", st.ordinals("Во-первых, кисть, во-вторых, ручки.") == [1, 2])

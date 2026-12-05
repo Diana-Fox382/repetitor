@@ -431,13 +431,24 @@ check("gender block: only one variant", "«я заметил»" in male and "я 
       and "«я заметила»" in female and "«я заметил»" not in female and "без указания рода" in neutral
       and all(b.startswith("О себе") and "«ты выбрала»" in b for b in (male, female, neutral)))
 check("gender block: unknown value is without gender", core.gender_block(gtext, "weird") == neutral)
-check("speak length by default", core.speak_length() == "В блоке speak от одной до четырёх коротких фраз.")
+check("speak length by default", core.speak_length().startswith("В блоке speak от одной до четырёх коротких фраз")
+      and "главное" in core.speak_length())
 check("speak length of a role", "от трёх до шести" in core.speak_length("fan") and "не больше четырёх" in core.speak_length("fan")
       and "от двух до четырёх" in core.speak_length("strict"))
 vb = core.voice_block(read("voice_prompt.txt"), "loving")
 check("voice block: one length line, the role's", "{speak_length}" not in vb and vb.count("В блоке speak") == 1
       and "от трёх до пяти" in vb and "от одной до четырёх" not in vb)
 check("voice block of 1C too", "{speak_length}" not in core.voice_block(read("voice_prompt_1c.txt")))
+dl = core.speak_length(detail=True)
+check("«подробно»: longer, every step in order, details left for the text", "от четырёх до девяти" in dl
+      and "все шаги по порядку" in dl and "главное" not in dl)
+check("«подробно» for a role: its own longer range", "от пяти до девяти" in core.speak_length("fan", True)
+      and "не больше шести" in core.speak_length("fan", True) and "от четырёх до семи" in core.speak_length("strict", True))
+vbd = core.voice_block(read("voice_prompt.txt"), None, detail=True)
+check("voice block «подробно»: one length line, no «главное прямо сейчас»", vbd.count("В блоке speak") == 1
+      and "от четырёх до девяти" in vbd and "прямо сейчас" not in vbd)
+check("voice block without the mark adds the «подробно» line too", "все шаги по порядку" in core.voice_block("Голос", None, True))
+check("voice modes", core.VOICE_REPLIES == ("short", "detail", "full", "off"))
 for fname in ("prompt.txt", "prompt_1c.txt"):
     check(f"{fname}: marks of one point go into <g data-n>", '<g data-n="1">' in read(fname))
 check("evaluation marks are grouped by their number too", "data-n" in read(core.REVIEW_COMMON))
@@ -447,7 +458,8 @@ check("1C voice may name employees now", "Не называй вслух" not in
 check("marks animation setting: live, calm, off", core.DEFAULTS["marks_animation"] == "live"
       and core.marks_animation("calm") == "calm" and core.marks_animation("x") == "live"
       and core.marks_animation(False) == "off")
-check("voice block without the mark adds the role line", core.voice_block("Голос", "fan").startswith("Голос\n- В блоке speak при полной оценке")
+check("voice block without the mark adds the role line", core.voice_block("Голос", "fan").startswith("Голос\n- В блоке speak")
+      and "при полной оценке" in core.voice_block("Голос", "fan")
       and core.voice_block("Голос") == "Голос" and core.voice_block("") == "")
 recs = {i: core.ImageRec(i, f"tmp/{i}.png", "QUJD", "image/png", 10, 10, "окно") for i in "xyz"}
 rated = [core.Turn("user", "Оцени мою работу. Особенно посмотри: уши", [recs["x"]], 1, review="fan"),

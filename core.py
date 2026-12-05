@@ -61,6 +61,9 @@ REVIEW_ROLE_FILES = {mode: f"review_{mode}.txt" for mode in REVIEW_MODES}
 # сколько фраз звучит при полной оценке; в остальных ответах роли обычно одна-две
 REVIEW_SPEAK = {"strict": ("двух", "четырёх"), "soft": ("двух", "четырёх"),
                 "loving": ("трёх", "пяти"), "fan": ("трёх", "шести")}
+REVIEW_SPEAK_DETAIL = {"strict": ("четырёх", "семи"), "soft": ("четырёх", "семи"),   # голос «подробно»
+                       "loving": ("пяти", "восьми"), "fan": ("пяти", "девяти")}
+VOICE_REPLIES = ("short", "detail", "full", "off")  # коротко, подробно, весь ответ, не озвучивать
 RATE_PHRASE = "Оцени мою работу"  # так начинается сообщение, которое отправляет кнопка
 NO_SPEAK = "Короткой устной версии сейчас нет: блок speak не пиши, сразу дай письменный ответ."
 
@@ -123,25 +126,33 @@ def gender_block(text: str, gender: str) -> str:
     return sections.get(gender if gender in ("male", "female", "none") else "none", "")
 
 
-def speak_length(review=None) -> str:
-    """Одна строка о длине устной части: у ролей при полной оценке она своя."""
+def speak_length(review=None, detail: bool = False) -> str:
+    """Одна строка о длине устной части: у ролей при полной оценке она своя, у голоса
+    «подробно» длиннее и со всеми шагами."""
     mode = review_mode(review)
+    if detail:
+        if not mode:
+            return ("В блоке speak расскажи подробно, как будто сидишь рядом: от четырёх до девяти коротких фраз, "
+                    "все шаги по порядку. Числа, длинные названия и мелочи оставь письменной части.")
+        lo, hi = REVIEW_SPEAK_DETAIL[mode]
+        return (f"В блоке speak расскажи подробно, все шаги по порядку: при полной оценке от {lo} до {hi} "
+                "коротких фраз, в остальных ответах обычно от двух до четырёх, не больше шести.")
     if not mode:
-        return "В блоке speak от одной до четырёх коротких фраз."
+        return "В блоке speak от одной до четырёх коротких фраз: главное, что ей нужно услышать прямо сейчас."
     lo, hi = REVIEW_SPEAK[mode]
-    return (f"В блоке speak при полной оценке от {lo} до {hi} коротких фраз, "
+    return (f"В блоке speak главное, что ей нужно услышать: при полной оценке от {lo} до {hi} коротких фраз, "
             "в остальных ответах обычно одна или две, не больше четырёх.")
 
 
-def voice_block(text: str, review=None) -> str:
+def voice_block(text: str, review=None, detail: bool = False) -> str:
     """Голосовая инструкция с подставленной длиной устной части (метка {speak_length})."""
     t = (text or "").strip()
     if not t:
         return ""
-    line = speak_length(review)
+    line = speak_length(review, detail)
     if "{speak_length}" in t:
         return t.replace("{speak_length}", line)
-    return t + (f"\n- {line}" if review_mode(review) else "")
+    return t + (f"\n- {line}" if review_mode(review) or detail else "")
 
 
 def is_rate_request(turn) -> bool:

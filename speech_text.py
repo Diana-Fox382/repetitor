@@ -293,11 +293,14 @@ class SpeechFeeder:
     """Получает куски ответа по мере написания и отдаёт новые фразы для озвучки.
 
     mode="short": озвучивается блок ```speak (если модель его не написала,
-    то первые fallback_sentences фраз ответа). mode="full": весь текст.
+    то первые fallback_sentences фраз ответа). mode="detail": тоже блок speak, он длиннее,
+    а без него звучат первые пять фраз. mode="full": весь текст.
     """
 
-    def __init__(self, mode: str = "short", fallback_sentences: int = 2, wait_chars: int = 300):
+    def __init__(self, mode: str = "short", fallback_sentences: int | None = None, wait_chars: int = 300):
         self.mode = mode
+        if fallback_sentences is None:
+            fallback_sentences = 5 if mode == "detail" else 2
         self.fallback_sentences = fallback_sentences
         self.wait_chars = wait_chars
         self.raw = ""

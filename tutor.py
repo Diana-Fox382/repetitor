@@ -375,7 +375,7 @@ class Api:
                 return {"error": "Голос ещё загружается, попробуй через минутку."}
             return {"error": "Голос не готов: " + str(st.get("tts_error") or st.get("note") or st.get("state"))}
         mode = self._cfg.get("voice_reply")
-        feeder = speech_text.SpeechFeeder(mode if mode in ("short", "full") else "short")
+        feeder = speech_text.SpeechFeeder(mode if mode in ("short", "detail", "full") else "short")
         sentences = feeder.feed(t.text) + feeder.finish()
         if not sentences:
             return {"error": "В этом ответе нечего прочитать вслух."}
@@ -903,7 +903,7 @@ class Api:
         new["window_frame"] = "system" if new.get("window_frame") == "system" else "custom"
         if new["api_format"] not in ("openai", "anthropic"):
             return new, "Неизвестный формат API."
-        if new.get("voice_reply") not in ("short", "full", "off"):
+        if new.get("voice_reply") not in core.VOICE_REPLIES:
             new["voice_reply"] = "short"
         if new.get("stt_model") not in voice.STT_CHOICES:
             new["stt_model"] = "auto"
@@ -988,13 +988,13 @@ class Api:
     # ---------------------------------------------------------------- ответ модели
 
     def _speech_mode(self) -> str:
-        """Как озвучивать этот ответ: short, full или off."""
+        """Как озвучивать этот ответ: short, detail, full или off."""
         v = self._voice
         if (v is None or not self._cfg.get("voice_enabled", True) or self._cfg.get("voice_muted")
                 or v.status().get("state") in ("off", "missing", "error")):
             return "off"
         mode = self._cfg.get("voice_reply", "short")
-        return mode if mode in ("short", "full") else "off"
+        return mode if mode in ("short", "detail", "full") else "off"
 
     # ------------------------------------------------------------ обновления
     def update_check(self) -> dict:
@@ -1115,9 +1115,9 @@ class Api:
         about = core.gender_block(self._gender_prompt, self._gender())
         if about:  # один блок «О себе»: мужской, женский род или без рода
             parts.append(about)
-        if mode == "short":
-            if self._voice_prompt.strip():  # одна строка о длине устной части, у роли своя
-                parts.append(core.voice_block(self._voice_prompt, review))
+        if mode in ("short", "detail"):
+            if self._voice_prompt.strip():  # одна строка о длине устной части, у роли и у «подробно» своя
+                parts.append(core.voice_block(self._voice_prompt, review, detail=mode == "detail"))
         else:
             parts.append(core.NO_SPEAK)
         if self._warm(review) and self._friend_prompt.strip():

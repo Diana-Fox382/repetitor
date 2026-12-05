@@ -384,6 +384,13 @@ short = api._system_prompt("short", "fan")
 check("short voice: the role's length line, no 'no speak' line", "от трёх до шести коротких фраз" in short
       and "от одной до четырёх" not in short and core_no_speak() not in short and "{speak_length}" not in short)
 check("short voice without a role: the usual length", "от одной до четырёх коротких фраз" in api._system_prompt("short"))
+dp = api._system_prompt("detail")
+check("voice «подробно»: the longer speak line, no short one", "от четырёх до девяти" in dp
+      and "от одной до четырёх" not in dp and core_no_speak() not in dp)
+r = api.save_settings({"voice_reply": "detail"})
+check("«подробно» can be chosen and is used for answers", api._cfg["voice_reply"] == "detail"
+      and (api._speech_mode() in ("detail", "off")))
+api.save_settings({"voice_reply": "short"})
 check("whole answer aloud: no speak block", core_no_speak() in api._system_prompt("full", "fan"))
 r = api.save_settings({"friendly": True})
 check("warm mode saved", r.get("friendly") is True and json.loads((WORK / "config.json").read_text("utf-8"))["friendly"] is True)
