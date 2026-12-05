@@ -155,6 +155,9 @@ textarea::placeholder{color:#7d767b}
 .hitem .act{flex:none}
 .hempty{color:var(--muted);font-size:12.5px;padding:8px 2px}
 .hday{font-size:11.5px;color:var(--muted);margin:8px 2px 0;text-transform:none}
+/* сколько стоил ответ */
+.cost{font-size:11px;color:var(--muted);margin-top:6px;text-align:right;opacity:.85;cursor:default}
+.f .trio{display:grid;grid-template-columns:1fr 1fr 64px;gap:6px}
 .card{width:100%;max-width:430px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px}
 .card h3{margin:0 0 4px;font-size:15px}
 .card .sub{margin:0 0 14px;color:var(--muted);font-size:12.5px}
@@ -366,6 +369,10 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="sKey">Ключ</label><input id="sKey" type="password" placeholder="sk-…" spellcheck="false"></div>
     <div class="f"><label for="sModel">Модель</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
       <small>Название точно как в кабинете провайдера. Модель должна понимать картинки.</small></div>
+    <div class="f"><label for="sPriceIn">Цена за миллион токенов: на входе, на выходе, валюта</label>
+      <div class="trio"><input id="sPriceIn" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sPriceOut" inputmode="decimal" placeholder="выход" spellcheck="false"><input id="sCur" placeholder="₽" maxlength="4" spellcheck="false"></div>
+      <small id="sSpend">Цены есть в кабинете провайдера, у выбранной модели. Без них репетитор считает только токены.</small></div>
+    <div class="f chk"><label><input type="checkbox" id="sShowCost"> Показывать под ответом, сколько он стоил</label></div>
     <div class="f"><label for="sHot">Горячая клавиша снимка</label><input id="sHot" placeholder="F9" spellcheck="false">
       <small>Например F9, Ctrl+Alt+S или Ctrl+Shift+Q.</small></div>
     <div class="f"><label for="sCapture">Что снимает горячая клавиша</label>
@@ -978,9 +985,9 @@ const app = {
     el.textContent = shown;
     toBottom();
   },
-  onDone(html, note, turn){
+  onDone(html, note, turn, usage){
     if (!S.cur) return;
-    S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '');
+    S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '') + costLine(usage);
     wire(S.cur); liveMarks(S.cur);
     const m = S.cur.closest('.msg');
     if (m && turn){
@@ -1174,6 +1181,10 @@ async function openSettings(){
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
   $('#sHist').checked = s.history !== false;
+  const price = v => (v && Number(v) > 0) ? String(v).replace('.', ',') : '';
+  $('#sPriceIn').value = price(s.price_in); $('#sPriceOut').value = price(s.price_out); $('#sCur').value = s.price_currency || '₽';
+  $('#sShowCost').checked = s.show_cost !== false;
+  $('#sSpend').textContent = spendText(s.spend, Number(s.price_in) > 0 || Number(s.price_out) > 0);
   syncEngine(); syncGender();
   if (s.voice) S.info.voice = s.voice;
   renderVoiceStatus();
@@ -1210,7 +1221,9 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
                           capture: $('#sCapture').value, window_frame: $('#sFrame').value,
                           friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value,
-                          history: $('#sHist').checked}, voiceForm());
+                          history: $('#sHist').checked, price_in: $('#sPriceIn').value.trim(),
+                          price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽',
+                          show_cost: $('#sShowCost').checked}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1284,7 +1297,7 @@ function renderChat(chat){  // разговор из истории: вопро�
       m.dataset.turn = x.turn; setReviewBadge(m, x.review); review = x.review || null;
     } else {
       const m = document.createElement('div'); m.className = 'msg ai'; m.dataset.turn = x.turn;
-      m.innerHTML = whoHtml(review) + '<div class="body"><div class="md">' + x.html + '</div></div>';
+      m.innerHTML = whoHtml(review) + '<div class="body"><div class="md">' + x.html + '</div>' + costLine(x.usage) + '</div>';
       log.appendChild(m); wire(m);
       m.appendChild(actsEl(['copy', 'regen', 'speak', 'del'], false));
     }
@@ -1293,6 +1306,37 @@ function renderChat(chat){  // разговор из истории: вопро�
   markLast(); toBottom(true);
 }
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+const IN_MONTH = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+const fmtInt = n => Math.round(n || 0).toLocaleString('ru-RU');
+function fmtTokens(n){  // «420 токенов», «12 тыс. токенов», «1,2 млн токенов»
+  n = n || 0;
+  const short = x => x.toFixed(1).replace('.', ',').replace(/,0$/, '');
+  if (n >= 1e6) return short(n / 1e6) + ' млн токенов';
+  if (n >= 1e4) return Math.round(n / 1e3) + ' тыс. токенов';
+  if (n >= 1e3) return short(n / 1e3) + ' тыс. токенов';
+  return plural(n, 'токен', 'токена', 'токенов');
+}
+function fmtMoney(x, cur){
+  cur = cur || '₽';
+  if (x > 0 && x < 0.01) return 'меньше 0,01 ' + cur;
+  return (x >= 100 ? fmtInt(x) : (x || 0).toFixed(2).replace('.', ',')) + ' ' + cur;
+}
+function costLine(u){  // сколько стоил ответ, тихой строчкой под ним
+  if (!u || S.info.show_cost === false || !((u.in || 0) + (u.out || 0))) return '';
+  const tip = 'На входе ' + fmtInt(u.in) + (u.cached ? ' (из кэша ' + fmtInt(u.cached) + ')' : '') + ', на выходе ' + fmtInt(u.out) + ' токенов';
+  return '<div class="cost" title="' + esc(tip) + '">' + (u.cost != null ? '≈ ' + fmtMoney(u.cost, u.currency) + ' · ' : '')
+    + fmtTokens((u.in || 0) + (u.out || 0)) + '</div>';
+}
+function spendText(sp, priced){
+  if (!sp || !sp.today) return 'Цены есть в кабинете провайдера, у выбранной модели. Без них репетитор считает только токены.';
+  const cur = sp.currency || '₽', t = sp.today, m = sp.month;
+  if (!m.calls) return 'Пока ничего не потрачено. ' + (priced ? '' : 'Впиши цены из кабинета провайдера, и здесь появятся деньги, а не только токены.');
+  const money = d => d.priced ? ', ≈ ' + fmtMoney(d.cost, cur) : '';
+  let txt = 'Сегодня: ' + (t.calls ? fmtTokens(t.tokens) + money(t) + ', ' + plural(t.answers, 'ответ', 'ответа', 'ответов') : 'пока ничего') + '. ';
+  txt += 'В ' + IN_MONTH[(sp.month_index || 1) - 1] + ': ' + fmtTokens(m.tokens) + money(m) + '.';
+  if (!priced) txt += ' Впиши цены, и здесь появятся деньги.';
+  return txt;
+}
 function whenText(sec){
   const d = new Date(sec * 1000), now = new Date();
   const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');

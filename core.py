@@ -231,6 +231,10 @@ DEFAULTS: dict = {
     "history": True,                 # сохранять разговоры в папку history
     "history_max_mb": 1000,          # больше этого старые разговоры удаляются сами
     "history_resume_hours": 3,       # если открыть репетитор раньше, прошлый разговор продолжится
+    "price_in": 0,                   # цена миллиона токенов на входе (из кабинета провайдера), 0: не задана
+    "price_out": 0,                  # цена миллиона токенов на выходе
+    "price_currency": "₽",
+    "show_cost": True,               # строчка «сколько стоил ответ» под каждым ответом
     "review_mode": "",               # кто сейчас отвечает: strict, soft, loving, fan или пусто
     "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
     "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
@@ -646,7 +650,41 @@ def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
         sys_msgs = [{"role": "system", "content": system_prompt}] if system_prompt else []
         body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
                 "messages": sys_msgs + msgs, "stream": stream}
+        if stream and cfg.get("stream_usage", True) and url not in NO_STREAM_USAGE:
+            body["stream_options"] = {"include_usage": True}  # в конце потока сервер скажет, сколько токенов ушло
     return url, headers, body
+
+
+# Адреса, которые не приняли stream_options: в этот запуск больше не просим.
+NO_STREAM_USAGE: set[str] = set()
+
+
+def norm_usage(u, fmt: str = "openai") -> dict:
+    """Счётчики токенов из ответа сервера -> {"in", "out", "cached", "cache_write"}.
+    "in" считает весь вход вместе с кэшем, "cached" из него прочитано из кэша."""
+    if not isinstance(u, dict):
+        return {}
+
+    def n(v) -> int:
+        try:
+            return max(0, int(v or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    if fmt == "anthropic" or "input_tokens" in u:
+        read, write = n(u.get("cache_read_input_tokens")), n(u.get("cache_creation_input_tokens"))
+        out = {"in": n(u.get("input_tokens")) + read + write, "out": n(u.get("output_tokens")),
+               "cached": read, "cache_write": write}
+    else:
+        det = u.get("prompt_tokens_details")
+        out = {"in": n(u.get("prompt_tokens")), "out": n(u.get("completion_tokens")),
+               "cached": n(det.get("cached_tokens")) if isinstance(det, dict) else 0, "cache_write": 0}
+    if u.get("cost") is not None:
+        try:
+            out["reported_cost"] = float(u["cost"])
+        except (TypeError, ValueError):
+            pass
+    return out if (out["in"] or out["out"]) else {}
 
 
 _HINTS = {
@@ -724,6 +762,12 @@ def _post(url: str, headers: dict, body: dict, stream: bool, fmt: str, retries: 
             resp = resp2
         else:
             resp2.close()
+    # Сервер не знает stream_options (просьбу прислать число токенов): спросим без неё.
+    if resp.status_code == 400 and "stream_options" in body:
+        NO_STREAM_USAGE.add(url)
+        body = {k: v for k, v in body.items() if k != "stream_options"}
+        resp.close()
+        resp = go(headers, body)
     # Новые модели OpenAI хотят max_completion_tokens вместо max_tokens.
     if resp.status_code == 400 and fmt == "openai" and "max_completion_tokens" in resp.text:
         b2 = dict(body)
@@ -767,8 +811,17 @@ def _err_message(err) -> str:
 
 
 def parse_stream(lines: Iterator[bytes], fmt: str, on_delta: Callable[[str], None],
-                 should_stop: Callable[[], bool]) -> tuple[str, bool]:
+                 should_stop: Callable[[], bool], usage: dict | None = None) -> tuple[str, bool]:
     parts: list[str] = []
+    raw_usage: dict = {}
+    try:
+        return _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage)
+    finally:
+        if usage is not None and raw_usage:
+            usage.update(norm_usage(raw_usage, fmt))
+
+
+def _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage) -> tuple[str, bool]:
     truncated = False
     for data in iter_sse_data(lines):
         if should_stop():
@@ -790,7 +843,13 @@ def parse_stream(lines: Iterator[bytes], fmt: str, on_delta: Callable[[str], Non
                 d = obj.get("delta") or {}
                 if d.get("type") == "text_delta":
                     delta = d.get("text") or ""
+            elif typ == "message_start":
+                u = (obj.get("message") or {}).get("usage")
+                if isinstance(u, dict):
+                    raw_usage.update(u)
             elif typ == "message_delta":
+                if isinstance(obj.get("usage"), dict):
+                    raw_usage.update({k: v for k, v in obj["usage"].items() if v is not None})
                 if (obj.get("delta") or {}).get("stop_reason") == "max_tokens":
                     truncated = True
             elif typ == "message_stop":
@@ -798,6 +857,9 @@ def parse_stream(lines: Iterator[bytes], fmt: str, on_delta: Callable[[str], Non
         else:
             if obj.get("error"):
                 raise ApiError("Модель вернула ошибку: " + _err_message(obj["error"]))
+            if isinstance(obj.get("usage"), dict):
+                raw_usage.clear()
+                raw_usage.update(obj["usage"])
             choices = obj.get("choices") or []
             if choices:
                 ch = choices[0] or {}
@@ -814,9 +876,11 @@ def parse_stream(lines: Iterator[bytes], fmt: str, on_delta: Callable[[str], Non
     return "".join(parts), truncated
 
 
-def parse_whole(data: dict, fmt: str) -> tuple[str, bool]:
+def parse_whole(data: dict, fmt: str, usage: dict | None = None) -> tuple[str, bool]:
     if not isinstance(data, dict):
         raise ApiError("Непонятный ответ сервера.")
+    if usage is not None and isinstance(data.get("usage"), dict):
+        usage.update(norm_usage(data["usage"], fmt))
     if data.get("error") or data.get("type") == "error":
         raise ApiError("Модель вернула ошибку: " + _err_message(data.get("error")))
     if fmt == "anthropic" or isinstance(data.get("content"), list):
@@ -834,9 +898,10 @@ def ask(cfg: dict, system_prompt: str, turns: list[Turn],
         on_delta: Callable[[str], None] = lambda d: None,
         should_stop: Callable[[], bool] = lambda: False,
         on_retry: Callable[[int, int], None] | None = None,
-        pin: set | None = None) -> tuple[str, bool]:
+        pin: set | None = None, usage: dict | None = None) -> tuple[str, bool]:
     """Отправляет разговор модели. Возвращает (текст ответа, обрезан_ли_ответ).
-    pin: старые картинки, которые всё равно нужно приложить (снимок последней оценки)."""
+    pin: старые картинки, которые всё равно нужно приложить (снимок последней оценки).
+    usage: словарь, куда положить, сколько токенов ушло (если сервер это сообщил)."""
     fmt = cfg.get("api_format", "openai")
     stream = bool(cfg.get("stream", True))
     url, headers, body = build_request(cfg, system_prompt, turns, stream, pin)
@@ -844,15 +909,15 @@ def ask(cfg: dict, system_prompt: str, turns: list[Turn],
     try:
         ctype = resp.headers.get("content-type", "").lower()
         if "event-stream" in ctype or (stream and "json" not in ctype):
-            return parse_stream(resp.iter_lines(), fmt, on_delta, should_stop)
+            return parse_stream(resp.iter_lines(), fmt, on_delta, should_stop, usage)
         raw = resp.content.decode("utf-8", "replace")
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
             if "data:" in raw:  # сервер прислал поток, хотя его не просили
-                return parse_stream(iter(raw.encode("utf-8").splitlines()), fmt, on_delta, should_stop)
+                return parse_stream(iter(raw.encode("utf-8").splitlines()), fmt, on_delta, should_stop, usage)
             raise ApiError("Сервер ответил не в том формате. Проверь формат API в настройках.")
-        text, truncated = parse_whole(data, fmt)
+        text, truncated = parse_whole(data, fmt, usage)
         if text:
             on_delta(text)
         return text, truncated

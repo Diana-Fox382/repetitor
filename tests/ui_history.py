@@ -48,7 +48,9 @@ with sync_playwright() as p:
                                       return {ok: true, current: id === 'a'}; },
         history_clear: async () => { CALLS.push(['clear']); window.__items = []; return {ok: true, removed: 2, current: true}; },
         new_chat: async () => true,
-        get_settings: async () => ({history: false, voice: {state: 'off'}, files: {models: [], indexes: []}}),
+        get_settings: async () => ({history: false, price_in: 300, price_out: 1500.5, price_currency: '₽', show_cost: true,
+          spend: {today: {tokens: 1234000, answers: 14, calls: 15, priced: 15, cost: 85.4}, month: {tokens: 9000000, calls: 90, priced: 90, cost: 1240.2},
+                  month_index: 12, currency: '₽'}, voice: {state: 'off'}, files: {models: [], indexes: []}}),
       }};""" % (str(ITEMS).replace("True", "true").replace("False", "false").replace("None", "null"),
                 str(CHAT_A).replace("None", "null"), str(CHAT_B).replace("None", "null")))
     pg.goto((UI / "index.html").as_uri())
@@ -107,6 +109,26 @@ with sync_playwright() as p:
     r["setting shows the config value"] = pg.evaluate("document.querySelector('#sHist').checked") is False
     r["setting goes into the form"] = pg.evaluate(
         "(() => { document.querySelector('#sHist').checked = true; return formData().history; })()") is True
+    r["prices shown with a comma, totals for today and the month"] = (
+        pg.input_value("#sPriceOut") == "1500,5" and pg.input_value("#sPriceIn") == "300"
+        and "Сегодня: 1,2 млн токенов, ≈ 85,40 ₽, 14 ответов" in pg.inner_text("#sSpend")
+        and "В декабре: 9 млн токенов, ≈ 1 240 ₽" in pg.inner_text("#sSpend").replace("\u00a0", " "))
+    fd = pg.evaluate("formData()")
+    r["prices and the switch go into the form"] = (fd.get("price_out") == "1500,5" and fd.get("price_currency") == "₽"
+                                                   and fd.get("show_cost") is True)
+    pg.click("#sClose")
+    pg.evaluate("S.info.show_cost = true; app.addUser('сколько?', []); app.startAi();")
+    pg.evaluate("app.onDone('<p>Вот.</p>', '', 9, {in: 12000, out: 400, cached: 2000, cost: 3.6, currency: '₽'})")
+    line = pg.inner_text(".msg.ai:last-child .cost") if pg.query_selector(".msg.ai:last-child .cost") else ""
+    tip = pg.get_attribute(".msg.ai:last-child .cost", "title") or ""
+    r["under the answer: money and tokens, details on hover"] = (line == "≈ 3,60 ₽ · 12 тыс. токенов"
+                                                                 and "из кэша 2" in tip.replace("\u00a0", " "), line + " | " + tip)
+    pg.evaluate("app.addUser('без цены', []); app.startAi(); app.onDone('<p>Ок.</p>', '', 11, {in: 900, out: 21, cached: 0, cost: null})")
+    r["no prices: only tokens"] = pg.inner_text(".msg.ai:last-child .cost") == "921 токен"
+    pg.evaluate("S.info.show_cost = false; app.addUser('тихо', []); app.startAi(); app.onDone('<p>Ок.</p>', '', 13, {in: 900, out: 20, cost: 0.2})")
+    r["switched off: no line"] = not pg.query_selector(".msg.ai:last-child .cost")
+    pg.evaluate("S.info.show_cost = true; app.addUser('без счёта', []); app.startAi(); app.onDone('<p>Ок.</p>', '', 15, null)")
+    r["server did not count: no line"] = not pg.query_selector(".msg.ai:last-child .cost")
     b.close()
 
 for k, v in r.items():

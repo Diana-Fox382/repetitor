@@ -17,6 +17,7 @@ shutil.copytree(SRC, WORK, ignore=shutil.ignore_patterns("__pycache__", "config.
 sys.path.insert(0, str(WORK))
 
 FAIL_NEXT = {"on": False}
+NO_STREAM_OPTIONS = {"on": False}   # сервер, который не знает stream_options
 LAST = {}
 
 
@@ -32,6 +33,11 @@ class H(BaseHTTPRequestHandler):
             self.send_response(429)
             self.end_headers()
             self.wfile.write(b'{"error":{"message":"rate limited"}}')
+            return
+        if NO_STREAM_OPTIONS["on"] and "stream_options" in body:
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(b'{"error":{"message":"unknown field"}}')
             return
         LAST["body"] = body
         last = body["messages"][-1]["content"]
@@ -53,6 +59,10 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b"data: " + json.dumps(ev, ensure_ascii=False).encode() + b"\n\n")
             self.wfile.flush()
             time.sleep(0.01)
+        if (body.get("stream_options") or {}).get("include_usage"):
+            ev = {"choices": [], "usage": {"prompt_tokens": 12000, "completion_tokens": 400,
+                                           "prompt_tokens_details": {"cached_tokens": 2000}}}
+            self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
 
 
@@ -213,7 +223,7 @@ u1 = api.send("Вопрос один", [])["turn"]
 wait_idle(api)
 done = [c for c in win.calls if "onDone" in c]
 a1 = api._conv.snapshot()[-1].id
-check("onDone gets the answer's turn", done and done[-1].rstrip(")").endswith(f", {a1}"), done[-1][-40:] if done else "")
+check("onDone gets the answer's turn (then its token count)", done and f", {a1}, " in done[-1], done[-1][-80:] if done else "")
 u2 = api.send("Вопрос два с ашыбкой", [])["turn"]
 wait_idle(api)
 r = api.edit(u2, "Вопрос два без ошибки", [])
@@ -589,6 +599,35 @@ check("history off in settings: nothing new is saved", len(api.history_list()["i
 api.save_settings({"history": True})
 r = api.history_clear()
 check("clear all", r["ok"] and api.history_list()["items"] == [])
+
+# ------------------------------------------------------------------ сколько стоит ответ
+r = api.save_settings({"price_in": "300", "price_out": "1 500,5", "price_currency": "₽", "show_cost": True})
+check("prices saved as numbers", r.get("show_cost") is True and api._cfg["price_in"] == 300.0 and api._cfg["price_out"] == 1500.5)
+win.calls.clear()
+api.send("Сколько стоит этот ответ?", [])
+wait_idle(api)
+done_calls = [c for c in win.calls if "onDone" in c]
+want_cost = round((10000 * 300 + 2000 * 300 + 400 * 1500.5) / 1e6, 6)
+check("the server counted tokens, the answer gets its cost", done_calls and '"in": 12000' in done_calls[-1]
+      and f'"cost": {want_cost}' in done_calls[-1], done_calls[-1][-200:] if done_calls else "")
+last_turn = api._conv.all_turns()[-1]
+check("the cost is kept with the answer (and goes to history)", last_turn.usage and last_turn.usage["out"] == 400
+      and json.loads((tutor.HISTORY_DIR / api._chat_id / "chat.json").read_text("utf-8"))["turns"][-1]["usage"]["in"] == 12000)
+sp = api.get_settings()["spend"]
+check("totals for today in the settings", sp["today"]["answers"] >= 1 and sp["today"]["priced"] >= 1
+      and sp["today"]["cost"] >= round(want_cost, 4) - 1e-4 and (tutor.USAGE_PATH).exists(), str(sp))
+NO_STREAM_OPTIONS["on"] = True
+win.calls.clear()
+api.send("А если сервер не знает stream_options?", [])
+wait_idle(api)
+done_calls = [c for c in win.calls if "onDone" in c]
+check("a server without stream_options still answers, just without the count", done_calls
+      and done_calls[-1].rstrip(")").endswith("null") and any(u.endswith("/chat/completions") for u in tutor.core.NO_STREAM_USAGE),
+      done_calls[-1][-80:] if done_calls else "")
+NO_STREAM_OPTIONS["on"] = False
+tutor.core.NO_STREAM_USAGE.clear()
+api.save_settings({"price_in": "", "price_out": "", "show_cost": False})
+check("prices cleared, the line can be hidden", api._cfg["price_in"] == 0 and api._info()["show_cost"] is False)
 
 api._on_closed()
 check("tmp cleaned on close", not tutor.TMP_DIR.exists())

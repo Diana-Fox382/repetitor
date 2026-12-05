@@ -27,10 +27,12 @@ PROMPT_PATH = APP_DIR / "prompt.txt"
 VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
 STATE_PATH = APP_DIR / "state.json"
 HISTORY_DIR = APP_DIR / "history"
+USAGE_PATH = APP_DIR / "usage.json"
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check", "capture", "window_frame", "friendly", "marks_animation", "history")
+                "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
+                "price_in", "price_out", "price_currency", "show_cost")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -73,6 +75,7 @@ try:
     import illustrator
     import mouse
     import overlay
+    import spend
     import speech_text
     import updates
     import viewwatch
@@ -133,6 +136,7 @@ class Api:
         self._chat_id: str | None = None
         self._chat_lock = threading.Lock()
         self._resumed = False
+        self._ledger = spend.Ledger(USAGE_PATH)  # сколько токенов и денег ушло, по дням
         self._busy = False
         self._cancel = threading.Event()
         self._started = threading.Event()
@@ -600,8 +604,10 @@ class Api:
                 prompt = (f"Задача: {task}\nСнимок окна «{label}», {rec.w}x{rec.h} пикселей.\n"
                           f"Уже сделано:\n{done_text}\n" + (f"Прошлый шаг не выполнен: {problem}\n" if problem else "")
                           + "Что дальше?")
+                mu: dict = {}
                 text, _ = core.ask(self._cfg, mouse.AGENT_PROMPT, [core.Turn("user", prompt, [rec])],
-                                   should_stop=self._mouse_stop.is_set)
+                                   should_stop=self._mouse_stop.is_set, usage=mu)
+                self._ledger.add(spend.record(mu, self._cfg), kind="mouse")
                 if self._mouse_stop.is_set():
                     raise mouse.Stopped(ex.stop_reason if ex else "остановлено")
                 problem = ""
@@ -750,6 +756,7 @@ class Api:
         out = {k: self._cfg.get(k, "") for k in SETTING_KEYS + VOICE_SETTING_KEYS}
         out["voice"] = self._voice_status()
         out["files"] = voice.list_voice_files()
+        out["spend"] = self._ledger.totals()
         return out
 
     def save_settings(self, data: dict) -> dict:
@@ -872,8 +879,13 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history"):
+            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
+                     "show_cost"):
                 new[k] = bool(v)
+            elif k in ("price_in", "price_out"):
+                new[k] = round(min(spend._num(v), 1_000_000.0), 4)
+            elif k == "price_currency":
+                new[k] = str(v or "").strip()[:4] or "₽"
             elif k == "marks_animation":
                 new[k] = core.marks_animation(v)
             elif k == "rvc_pitch":
@@ -948,6 +960,7 @@ class Api:
             "voice_gender": self._cfg.get("voice_gender", "auto"),
             "marks_animation": core.marks_animation(self._cfg.get("marks_animation")),
             "history": bool(self._cfg.get("history", True)),
+            "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
             "maxed": self._maxed,
         }
@@ -1168,7 +1181,11 @@ class Api:
             pin = core.pinned_images(turns) if review and core.program_of(self._cfg) == "illustrator" else None
             if self._warm(review):  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
-            text, truncated = core.ask(self._cfg, system, turns, on_delta, self._cancel.is_set, on_retry, pin=pin)
+            usage: dict = {}
+            text, truncated = core.ask(self._cfg, system, turns, on_delta, self._cancel.is_set, on_retry, pin=pin,
+                                       usage=usage)
+            spent = spend.record(usage, self._cfg)
+            self._ledger.add(spent)
             if buf:
                 self._js("onChunk", "".join(buf))
             stopped = self._cancel.is_set()
@@ -1182,7 +1199,7 @@ class Api:
                     done("onError", "Модель прислала пустой ответ. Попробуй ещё раз.", True)
                 self._save_chat()
                 return
-            turn = self._conv.add(core.Turn("assistant", text))
+            turn = self._conv.add(core.Turn("assistant", text, usage=spent))
             keys: list[str] = []
             steps: list[str] = []
             html = core.render_reply(text, self._conv.last_images(), keys, actions=self._actions(), next_out=steps)
@@ -1193,7 +1210,7 @@ class Api:
                 note = "Ответ остановлен."
             elif truncated:
                 note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
-            done("onDone", html, note, turn)
+            done("onDone", html, note, turn, spent)
             self._save_chat()
             if keys and self._cfg.get("screen_marks", True) and not stopped:
                 # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
