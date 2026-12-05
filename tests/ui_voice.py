@@ -127,7 +127,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(100)
     test_call = pg.evaluate("calls.filter(c => c[0] === 'voice_test').slice(-1)[0]")
     r["voice test sends form"] = bool(test_call) and test_call[1]["rvc_pitch"] == 3 and test_call[1]["rvc_index_rate"] == 0.5
-    pg.locator(".card").evaluate("e => e.scrollIntoView()")
+    pg.locator("#set .card").evaluate("e => e.scrollIntoView()")
     pg.evaluate("document.querySelector('#set').scrollTop = document.querySelector('#vStatus').offsetTop - 60")
     pg.screenshot(path=str(OUT / "voice_settings.png"))
     pg.click("#sSave")

@@ -234,6 +234,7 @@ check("before show: errors do not stop the start", api._own_hwnd == 4242)
 
 wc.window_normal_rect = lambda hwnd: (300, 200, 800, 1000) if hwnd == 4242 else None
 api._own = lambda: tutor.Api._own(api)
+api._save_chat = lambda: None  # история разговоров здесь не проверяется
 tutor.Api._on_closing(api)
 check("closing: saved in screen pixels", json.loads(state.read_text("utf-8")) == {"v": 2, "rect": [300, 200, 800, 1000]})
 wc.window_normal_rect = lambda hwnd: None  # свёрнуто или развёрнуто

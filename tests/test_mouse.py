@@ -184,8 +184,10 @@ replies = []
 asked = []
 
 
-def fake_ask(cfg, system, turns, on_delta=None, should_stop=None, on_retry=None):
+def fake_ask(cfg, system, turns, on_delta=None, should_stop=None, on_retry=None, pin=None, usage=None):
     asked.append((system, turns[0].text, turns[0].images[0].w))
+    if usage is not None:  # сервер сообщил, сколько токенов ушло
+        usage.update({"in": 1500, "out": 60, "cached": 0, "cache_write": 0})
     return replies.pop(0), False
 
 
@@ -201,6 +203,7 @@ tutor.wincapture.window_rect = lambda h: (1000, 500, 1800, 1100)
 tutor.wincapture.grab = lambda rect: Image.new("RGB", (rect[2] - rect[0], rect[3] - rect[1]), "white")
 tutor.time = types.SimpleNamespace(sleep=lambda s: None, monotonic=__import__("time").monotonic)
 js = []
+spent = []
 shown = {"hidden": 0, "shown": 0}
 api = tutor.Api.__new__(tutor.Api)
 api._cfg = {}
@@ -209,6 +212,8 @@ api._overlay = types.SimpleNamespace(show=lambda *a: None, hide=lambda wait=Fals
 api._window = types.SimpleNamespace(hide=lambda: shown.__setitem__("hidden", shown["hidden"] + 1),
                                     show=lambda: shown.__setitem__("shown", shown["shown"] + 1))
 api._js = lambda *a: js.append(a)
+api._view_watch = None                                       # сторож вида под пометками
+api._ledger = types.SimpleNamespace(add=lambda *a, **k: spent.append((a, k)))  # счётчик стоимости
 api._mouse_stop = __import__("threading").Event()
 api._mouse_running = True
 api._busy = False
@@ -228,6 +233,8 @@ check("worker: a bad step is refused and explained to the model",
 done = [a for a in js if a[0] == "mouseDone"][-1]
 check("worker: finished with the model's summary", done[1:] == ("k1", True, "Треугольник готов", 2), str(done))
 check("worker: steps shown in the card", [a[3] for a in js if a[0] == "mouseStep"] == ["Беру перо", "Ставлю три точки"])
+check("worker: every model call of the demo goes to the cost counter as a mouse step",
+      spent and all(k.get("kind") == "mouse" and a[0]["in"] == 1500 for a, k in spent), str(spent[:2]))
 clicks = [e[3] for e in fin.events if e[0] == "btn" and e[2]]
 check("worker: clicks at window position + snapshot point", clicks == [(1100, 600), (1200, 600)], str(clicks))
 check("worker: not running any more", api._mouse_running is False)
