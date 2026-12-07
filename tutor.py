@@ -32,11 +32,12 @@ STATE_PATH = APP_DIR / "state.json"
 HISTORY_DIR = APP_DIR / "history"
 JOURNALS_DIR = APP_DIR / "journals"
 USAGE_PATH = APP_DIR / "usage.json"
+CLEAN_LOG_PATH = APP_DIR / "cleanup_log.jsonl"  # журнал уборки: что, откуда, куда, когда
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
                 "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
-                "price_in", "price_out", "price_currency", "show_cost")
+                "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -79,6 +80,7 @@ try:
     import illustrator
     import mouse
     import overlay
+    import safety
     import spend
     import speech_text
     import updates
@@ -123,6 +125,8 @@ class Api:
         self._marks_sync = False    # на экране пометки, которые ждут голоса
         self._mouse_stop = threading.Event()
         self._mouse_running = False
+        self._answer_gen = 0        # номер последнего начатого ответа
+        self._cleaner = None        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
         self._cfg = core.load_config(CONFIG_PATH)
         self._prompt = ""
         self._voice_prompt = ""
@@ -194,6 +198,9 @@ class Api:
         chat = self._resume_chat()
         if chat:
             info["chat"] = chat
+        due = self._clean_due()
+        if due:
+            info["clean_due"] = due
         return info
 
     # ------------------------------------------------------------ история разговоров
@@ -742,7 +749,10 @@ class Api:
             self._voice.stop_speaking()
         self._busy = True
         self._cancel.clear()
-        threading.Thread(target=self._answer, daemon=True).start()
+        # у каждого ответа свой номер: прошлый ответ, дописывая историю и пометки уже после конца,
+        # не должен снять «занято» с нового (иначе новый вопрос пустили бы посреди ответа)
+        self._answer_gen += 1
+        threading.Thread(target=self._answer, args=(self._answer_gen,), daemon=True).start()
 
     def show_marks(self, key: str, anim: str = "fade", sync: bool = False) -> dict:
         """Показать пометки из ответа поверх настоящего окна. anim: fade (обычный ответ) или draw
@@ -841,6 +851,10 @@ class Api:
         code = core.SCRIPTS.get(str(key))
         if not code:
             return {"ok": False, "message": "Этот скрипт уже недоступен: он из старого ответа."}
+        danger = illustrator.file_danger(code)
+        if danger:
+            log.info("run_script %s refused: touches files on disk", key)
+            return {"ok": False, "message": danger}
         if self._overlay.visible:
             self._hide_overlay(wait=True)
             self._js("marksShown", False)
@@ -955,7 +969,8 @@ class Api:
                 self._mouse_caption(rect, f"Шаг {n}: {say} · Esc: стоп")
                 sx, sy = rect[2] - rect[0], rect[3] - rect[1]
                 ex = mouse.Executor(inp, lambda x, y: (rect[0] + x * sx / rec.w, rect[1] + y * sy / rec.h),
-                                    target_pid=pid, should_stop=self._mouse_stop.is_set)
+                                    target_pid=pid, should_stop=self._mouse_stop.is_set,
+                                    forbid_roots=(self._own(),))
                 ex_busy[0] = True
                 try:
                     ex.run(actions)
@@ -1087,6 +1102,8 @@ class Api:
         out["voice"] = self._voice_status()
         out["files"] = voice.list_voice_files()
         out["spend"] = self._ledger.totals()
+        out["cleanup_tools"] = self._cleanup_on()  # «авто» уже решено: в Illustrator включено, в 1С нет
+        out["quarantine_days"] = self._q_days()
         return out
 
     def save_settings(self, data: dict) -> dict:
@@ -1217,8 +1234,10 @@ class Api:
                 continue
             v = data[k]
             if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
-                     "show_cost"):
+                     "show_cost", "cleanup_tools"):
                 new[k] = bool(v)
+            elif k == "quarantine_days":
+                new[k] = _clamp(v, 1, 365, 7, int)
             elif k in ("price_in", "price_out"):
                 new[k] = round(min(spend._num(v), 1_000_000.0), 4)
             elif k == "price_currency":
@@ -1298,6 +1317,7 @@ class Api:
             "marks_animation": core.marks_animation(self._cfg.get("marks_animation")),
             "history": bool(self._cfg.get("history", True)),
             "journals": self._journals_on(),
+            "cleanup": self._cleanup_on(),
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
@@ -1414,6 +1434,189 @@ class Api:
                     log.info("update check: %s", e)
             time.sleep(12 * 3600)
 
+    # ------------------------------------------------------------ уборка диска: карантин и журнал (этап 1)
+    # Удаляет и переносит только safety.Cleaner: по кнопке, с подтверждением, после перепроверки.
+    # Пока работает «Проведи мышкой», всё это заблокировано.
+    def _cleanup_on(self) -> bool:
+        v = self._cfg.get("cleanup_tools")
+        return v if isinstance(v, bool) else core.program_of(self._cfg) == "illustrator"
+
+    def _q_days(self) -> int:
+        return _clamp(self._cfg.get("quarantine_days", 7), 1, 365, 7, int)
+
+    def _clean(self) -> "safety.Cleaner":
+        if self._cleaner is None:
+            if safety.IS_WINDOWS:
+                zones = safety.Zones.from_env(APP_DIR)
+            else:  # не Windows (разработка): всё, кроме домашней папки, под запретом
+                home = str(Path.home())
+                zones = safety.Zones(roots=["/"], system_root="/", windows=["/bin", "/boot", "/etc", "/lib", "/sbin",
+                                                                               "/usr", "/var", "/proc", "/sys", "/dev"],
+                                     programs=["/opt"], program_data=["/srv"], users=str(Path(home).parent),
+                                     profile=home, containers=[home], own=[str(APP_DIR)],
+                                     quarantine_home=os.path.join(home, ".local", "share", "repetitor-quarantine"))
+            self._cleaner = safety.Cleaner(zones, CLEAN_LOG_PATH)
+        return self._cleaner
+
+    def _clean_block(self) -> str:
+        if not self._cleanup_on():
+            return "Уборка выключена в настройках."
+        if self._mouse_running:
+            return "Пока работает «Проведи мышкой», уборка ничего не удаляет и не переносит."
+        return ""
+
+    @staticmethod
+    def _q_public(it: dict, days: int, now: float) -> dict:
+        left = max(0, days - int((now - it.get("time", now)) // 86400))
+        return {"id": it["id"], "name": it["name"], "original": it.get("original", ""),
+                "folder": os.path.dirname(it.get("original", "")), "size": it.get("size", 0),
+                "is_dir": bool(it.get("is_dir")), "files": it.get("files", 1), "time": it.get("time", 0),
+                "path": it["path"], "remind_in": left}
+
+    @staticmethod
+    def _log_public(e: dict) -> dict:
+        return {k: e.get(k) for k in ("id", "action", "name", "path", "size", "is_dir", "time", "ok", "error",
+                                      "undone", "undoable", "in_bin", "renamed", "from_quarantine")} | {
+            "folder": os.path.dirname(e.get("path") or "")}
+
+    @staticmethod
+    def _check_public(c: dict) -> dict:
+        return {k: c.get(k) for k in ("id", "name", "path", "real", "ok", "kind", "reason", "advice", "size", "is_dir",
+                                      "files", "warnings", "locked", "can_trash", "trash_reason", "trash_warn",
+                                      "can_quarantine", "cloud", "cloud_only")} | {
+            "folder": os.path.dirname(c.get("real") or c.get("path") or "")}
+
+    def clean_state(self) -> dict:
+        """Для панели «Карантин и журнал»: что в карантине и что было сделано."""
+        if not self._cleanup_on():
+            return {"enabled": False}
+        try:
+            c = self._clean()
+            now, days = time.time(), self._q_days()
+            items = [self._q_public(it, days, now) for it in c.quarantine()]
+            return {"enabled": True, "days": days, "items": items, "total": sum(i["size"] for i in items),
+                    "log": [self._log_public(e) for e in c.log(200)], "blocked": self._clean_block()}
+        except Exception as e:
+            log.exception("clean_state")
+            return {"enabled": True, "error": f"Не получилось прочитать карантин: {e}", "items": [], "log": []}
+
+    def clean_pick(self, kind: str = "file") -> dict:
+        """Выбрать файлы или папку в окне Windows: полные пути приходят только так."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        if not self._window:
+            return {"paths": []}
+        try:
+            fd = getattr(webview, "FileDialog", None)
+            if kind == "folder":
+                r = self._window.create_file_dialog(fd.FOLDER if fd else webview.FOLDER_DIALOG)
+            else:
+                r = self._window.create_file_dialog(fd.OPEN if fd else webview.OPEN_DIALOG, allow_multiple=True)
+        except Exception as e:
+            log.exception("clean_pick")
+            return {"error": f"Не открылось окно выбора: {e}"}
+        if isinstance(r, str):  # одни версии pywebview отдают строку, другие список
+            r = [r]
+        return {"paths": [str(x) for x in (r or [])]}
+
+    def clean_check(self, paths: list) -> dict:
+        """Проверить выбранное: что можно, что нельзя и почему. Ключ из ответа нужен для действия."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        paths = [str(x) for x in (paths or []) if str(x).strip()][:300]
+        if not paths:
+            return {"error": "Ничего не выбрано."}
+        try:
+            plan = self._clean().plan(paths)
+        except Exception as e:
+            log.exception("clean_check")
+            return {"error": f"Проверка не получилась: {e}"}
+        return {"token": plan["token"], "items": [self._check_public(c) for c in plan["items"]]}
+
+    def clean_do(self, token: str, ids: list, action: str) -> dict:
+        """В Корзину или в карантин то, что проверено и подтверждено (перед этим всё проверяется заново)."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        try:
+            r = self._clean().execute(token, ids, action, hwnd=self._own())
+        except Exception as e:
+            log.exception("clean_do")
+            return {"error": f"Не получилось: {e}"}
+        log.info("clean %s: done %s, failed %s", action, r.get("done"), r.get("failed"))
+        r["state"] = self.clean_state()
+        return r
+
+    def clean_restore(self, item_id: str) -> dict:
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        r = self._clean().restore(item_id)
+        r["state"] = self.clean_state()
+        return r
+
+    def clean_purge(self, item_ids: list) -> dict:
+        """Из карантина в Корзину (ничего не сломалось)."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        r = self._clean().purge(list(item_ids or []), hwnd=self._own())
+        r["state"] = self.clean_state()
+        return r
+
+    def clean_undo(self, entry_id: str) -> dict:
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        r = self._clean().undo(entry_id)
+        r["state"] = self.clean_state()
+        return r
+
+    def clean_snooze(self, item_ids: list) -> dict:
+        n = self._clean().snooze(list(item_ids or [])) if self._cleanup_on() else 0
+        return {"ok": True, "snoozed": n}
+
+    def clean_open_bin(self) -> dict:
+        try:
+            self._clean().backend.open_bin()
+        except Exception as e:
+            log.exception("open bin")
+            return {"error": f"Не открылась Корзина: {e}"}
+        return {"ok": True}
+
+    def clean_reveal(self, path: str) -> dict:
+        try:
+            self._clean().backend.reveal(str(path or ""))
+        except Exception as e:
+            log.exception("reveal")
+            return {"error": f"Не открылась папка: {e}"}
+        return {"ok": True}
+
+    def _clean_due(self) -> dict | None:
+        """Что в карантине дольше, чем просили ждать: окно спросит «ничего не сломалось?»."""
+        if not self._cleanup_on():
+            return None
+        try:
+            due = self._clean().due(self._q_days())
+        except Exception:
+            log.exception("clean due")
+            return None
+        if not due:
+            return None
+        return {"count": len(due), "size": sum(x.get("size", 0) for x in due), "ids": [x["id"] for x in due],
+                "days": self._q_days()}
+
+    def _clean_watch(self) -> None:
+        """Раз в шесть часов: не пора ли напомнить про карантин (окно бывает открыто сутками)."""
+        self._ui_ready.wait(120)
+        while True:
+            time.sleep(6 * 3600)
+            due = self._clean_due()
+            if due:
+                self._js("cleanDue", due)
+
     # ------------------------------------------------------------ чему учит репетитор
     def _load_prompts(self) -> None:
         """Подсказки для нейросети под выбранную программу (Illustrator или 1С)."""
@@ -1479,7 +1682,7 @@ class Api:
         ready = v is None or v.status().get("state") not in ("missing", "error")
         return core.gender_of(self._cfg, voice_ready=ready)
 
-    def _answer(self) -> None:
+    def _answer(self, gen: int | None = None) -> None:
         buf: list[str] = []
         last = [time.monotonic()]
         mode = self._speech_mode()
@@ -1508,8 +1711,12 @@ class Api:
                 buf.clear()
                 last[0] = now
 
+        def mine() -> bool:
+            return gen is None or gen == self._answer_gen
+
         def done(fn: str, *args) -> None:
-            self._busy = False  # раньше, чем интерфейс узнает о конце: он может сразу задать новый вопрос
+            if mine():
+                self._busy = False  # раньше, чем интерфейс узнает о конце: он может сразу задать новый вопрос
             self._js(fn, *args)
 
         try:
@@ -1578,7 +1785,8 @@ class Api:
             done("onError", f"Что-то пошло не так: {e}. Подробности в tutor.log.", True)
             self._save_chat(space)
         finally:
-            self._busy = False
+            if mine():
+                self._busy = False
 
     # ---------------------------------------------------------------- снимки
 
@@ -2016,6 +2224,7 @@ class Api:
             self._voice.start()
             if self._cfg.get("update_check", True):
                 threading.Thread(target=self._update_loop, daemon=True).start()
+            threading.Thread(target=self._clean_watch, daemon=True).start()
         except Exception:
             log.exception("start")
         finally:

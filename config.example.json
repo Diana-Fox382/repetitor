@@ -16,6 +16,8 @@
   "friendly": false,
   "history": true,
   "journals": true,
+  "cleanup_tools": null,
+  "quarantine_days": 7,
   "history_max_mb": 1000,
   "history_resume_hours": 3,
   "price_in": 0,

@@ -25,7 +25,8 @@ import time
 import traceback
 from pathlib import Path
 
-KEEP = {"config.json", "state.json", "usage.json", "tutor.log", "console.log", "update.log", "update_result.json"}
+KEEP = {"config.json", "state.json", "usage.json", "cleanup_log.jsonl", "tutor.log", "console.log",
+        "update.log", "update_result.json"}
 SKIP_DIRS = {".git", ".github", ".venv", "tests", "tools", "models", "history", "journals", "__pycache__",
              ".update_backup"}
 SKIP_FILES = {".gitignore", ".gitattributes"}

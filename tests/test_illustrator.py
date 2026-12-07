@@ -148,6 +148,25 @@ il.subprocess = types.SimpleNamespace(run=slow, TimeoutExpired=subprocess.Timeou
 check("hang explained (open dialog)", "диалог" in il.run("var a;")[1])
 check("document name: a hang gives no name, not an error", il.document_name() == "")
 
+# ------------------------------------------------------------------ сценарии, которые трогают файлы на диске
+danger = {
+    "REP.circle(1, 2, 3, {});": False,
+    "var s = REP.selection(); for (var i = 0; i < s.length; i++) s[i].remove();": False,
+    "var f = new File('~/a.txt'); f.open('r'); var t = f.read(); REP.say(t);": False,
+    "var f = new File('~/a.txt'); f.remove();": True,
+    "var d = Folder('~/Downloads'); var fs = d.getFiles(); for (var i = 0; i < fs.length; i++) fs[i].remove();": True,
+    "var f = new File('~/a.txt'); f.open('w'); f.write('x'); f.close();": True,
+    "File('~/a.txt').rename('b.txt');": True,
+    "File('~/x.bat').execute();": True,
+    "REP.doc.saveAs(new File('~/Desktop/old.ai'));": True,
+    "system.callSystem('del x');": True,
+    "$.evalFile('~/other.jsx');": True,
+}
+got = {k: bool(il.file_danger(k)) for k in danger}
+check("scripts that delete, rename, overwrite or run files on disk are refused, drawing ones are not", got == danger,
+      str({k: v for k, v in got.items() if v != danger[k]}))
+check("the refusal explains where files are cleaned instead", "уборк" in il.file_danger("File('a').remove()"))
+
 # ------------------------------------------------------------------ имя открытого файла (для журналов оценок)
 doc = {}
 

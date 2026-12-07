@@ -759,6 +759,117 @@ r = api.save_settings({"program": "illustrator"})
 check("settings saved in the questions do not send the conversation again", "chat" not in r)
 api.space_chat()
 
+# ------------------------------------------------------------------ прошлый ответ не освобождает новый
+api._busy = False
+r = api.send("Старый вопрос", [])
+api._answer_gen += 1          # как будто уже начался следующий ответ
+t0 = time.time()
+while time.time() - t0 < 5 and not any("Старый" in str(t.text) for t in api._conv.snapshot()[-1:]) and \
+        api._conv.snapshot()[-1].role != "assistant":
+    time.sleep(0.05)
+time.sleep(0.5)               # прошлый ответ успел дописать историю и закончиться
+check("an older answer finishing late does not mark the newer one as done", r.get("ok") and api._busy is True)
+api._busy = False
+
+# ------------------------------------------------------------------ уборка: карантин и журнал (этап 1)
+import safety  # noqa: E402
+
+CW = Path(tempfile.gettempdir()) / "rep_api_clean"  # не внутри папки программы: её саму уборка не трогает
+shutil.rmtree(CW, ignore_errors=True)
+CC, CD = CW / "C", CW / "D"
+for f, text in {CC / "Windows" / "kernel32.dll": "x", CC / "Users" / "di" / "Downloads" / "setup.exe": "s" * 3000,
+                CC / "Users" / "di" / "Downloads" / "old.zip": "z" * 500, CD / "Фото" / "a.jpg": "j" * 1200}.items():
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text, "utf-8")
+
+
+class CleanBackend(safety.DevBackend):
+    """Корзина как в Windows, только на временных папках ($I и $R)."""
+
+    def bin_limits(self, root):
+        return True, 10_000_000, 0
+
+    def recycle(self, path, hwnd=None):
+        d = Path(path).parents[len(Path(path).relative_to(CW).parts) - 2] / "$Recycle.Bin" / "S-1-5-21-t"
+        d.mkdir(parents=True, exist_ok=True)
+        tag = "X" + safety.secrets.token_hex(3) + Path(path).suffix
+        (d / ("$I" + tag)).write_bytes(safety.make_bin_info(str(path), Path(path).stat().st_size, time.time()))
+        Path(path).rename(d / ("$R" + tag))
+        return True, False, ""
+
+    def bin_find(self, original, since):
+        root = CC if str(original).startswith(str(CC)) else CD
+        return safety.scan_bin(str(root / "$Recycle.Bin"), original, since)
+
+    def bin_restore(self, found, target):
+        safety.restore_from_bin(found, target)
+
+
+czones = safety.Zones(roots=[str(CC), str(CD)], system_root=str(CC), windows=[str(CC / "Windows")], programs=[],
+                      program_data=[], users=str(CC / "Users"), profile=str(CC / "Users" / "di"),
+                      containers=[str(CC / "Users" / "di"), str(CC / "Users" / "di" / "Downloads")],
+                      own=[str(WORK)], quarantine_home=str(CC / "Users" / "di" / "AppData" / "Local" / "Q"))
+api._cleaner = safety.Cleaner(czones, CW / "cleanup_log.jsonl", backend=CleanBackend())
+api.save_settings({"program": "illustrator"})
+api._cfg.pop("cleanup_tools", None)
+check("cleanup: on by itself for Illustrator", api._cleanup_on() and api._info()["cleanup"] is True
+      and api.get_settings()["cleanup_tools"] is True and api.get_settings()["quarantine_days"] == 7)
+api._cfg["program"] = "1c"
+check("cleanup: off by itself for 1С", not api._cleanup_on() and api.clean_state() == {"enabled": False}
+      and "выключена" in api.clean_check([str(CD / "Фото" / "a.jpg")])["error"])
+api._cfg["cleanup_tools"] = True
+check("cleanup: in 1С only when switched on by hand", api._cleanup_on())
+api.save_settings({"program": "illustrator", "cleanup_tools": True, "quarantine_days": 1000})
+check("settings: the reminder period is kept sane", api._cfg["quarantine_days"] == 365 and api._q_days() == 365)
+api.save_settings({"quarantine_days": "abc"})
+check("settings: nonsense days fall back to a week", api._cfg["quarantine_days"] == 7)
+setup_p = CC / "Users" / "di" / "Downloads" / "setup.exe"
+plan = api.clean_check([str(setup_p), str(CC / "Windows" / "kernel32.dll")])
+check("check: a token and what is allowed with reasons", plan.get("token") and [i["ok"] for i in plan["items"]] == [True, False]
+      and plan["items"][1]["kind"] == "system" and plan["items"][0]["folder"].endswith("Downloads")
+      and plan["items"][0]["can_trash"], str(plan)[:300])
+api._mouse_running = True
+r = api.clean_do(plan["token"], ["0"], "quarantine")
+check("while «show with the mouse» runs, nothing is moved", "Проведи мышкой" in r.get("error", "") and setup_p.exists()
+      and "Проведи мышкой" in api.clean_check([str(setup_p)]).get("error", "")
+      and "Проведи мышкой" in api.clean_purge(["x"]).get("error", ""))
+api._mouse_running = False
+r = api.clean_do(plan["token"], ["0", "1"], "quarantine")
+check("to the quarantine: the allowed file moved, the system one refused", r.get("done") == 1 and r.get("failed") == 1
+      and not setup_p.exists() and r["state"]["items"][0]["name"] == "setup.exe"
+      and r["state"]["items"][0]["remind_in"] == 7, str(r)[:300])
+check("the journal shows it with the folder", r["state"]["log"][0]["action"] in ("quarantine",)
+      and any(e["action"] == "quarantine" and e["ok"] and e["folder"].endswith("Downloads") for e in r["state"]["log"]))
+iid = r["state"]["items"][0]["id"]
+r = api.clean_restore(iid)
+check("return from the quarantine", r.get("ok") and setup_p.exists() and r["state"]["items"] == [])
+old_zip = CC / "Users" / "di" / "Downloads" / "old.zip"
+plan = api.clean_check([str(old_zip)])
+r = api.clean_do(plan["token"], ["0"], "trash")
+check("to the Recycle Bin", r.get("done") == 1 and r.get("to_bin") and not old_zip.exists())
+eid = [e for e in r["state"]["log"] if e["action"] == "trash"][0]["id"]
+r = api.clean_undo(eid)
+check("undo: back from the Recycle Bin", r.get("ok") and old_zip.exists())
+photo = CD / "Фото" / "a.jpg"
+plan = api.clean_check([str(photo)])
+r = api.clean_do(plan["token"], ["0"], "quarantine")
+pid = r["state"]["items"][0]["id"]
+check("a photo on D goes to D's own quarantine", r["state"]["items"][0]["path"].startswith(str(CD)))
+api._cleaner.clock = lambda: time.time() + 400 * 86400  # прошло больше года
+info = api.ready()
+check("at start the window hears what waited too long", info.get("clean_due", {}).get("ids") == [pid]
+      and info["clean_due"]["count"] == 1)
+check("«later» snoozes it", api.clean_snooze([pid])["snoozed"] == 1 and "clean_due" not in api.ready())
+api._cleaner.clock = time.time
+r = api.clean_purge([pid])
+check("from the quarantine to the Recycle Bin", r.get("done") == 1 and r["state"]["items"] == [] and not photo.exists())
+tutor.core.SCRIPTS["danger"] = "var f = new File('~/Desktop/a.txt'); f.remove();"
+check("«do it for me» refuses a script that deletes files", "файлы на диске" in api.run_script("danger")["message"])
+api._cfg["cleanup_tools"] = False
+check("switched off: the panel says so", api.clean_state() == {"enabled": False}
+      and "выключена" in api.clean_undo("x").get("error", ""))
+api._cfg["cleanup_tools"] = True
+
 api._on_closed()
 check("tmp cleaned on close", not tutor.TMP_DIR.exists())
 

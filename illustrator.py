@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import sys
 import tempfile
@@ -197,6 +198,26 @@ try {
     exit 4
 }
 """
+
+
+# Сценарий Illustrator умеет удалять, переименовывать, перезаписывать и запускать файлы на
+# диске (объекты File и Folder). Такие сценарии кнопка «Сделай за меня» не запускает: файлы
+# на диске трогает только уборка, через свой модуль безопасности и с подтверждением.
+_FILE_OBJ = re.compile(r"\b(?:File|Folder)\b")
+_FILE_HARM = re.compile(r"\.(?:remove|rename|execute|changePath|copy|saveAs|exportFile)\s*\("
+                        r"|\.open\s*\(\s*[\"'][wae]", re.I)
+_ALWAYS_HARM = re.compile(r"\b(?:callSystem|evalFile)\b|\bapp\.system\s*\(")
+
+
+def file_danger(code: str) -> str:
+    """Почему этот сценарий нельзя запускать (он трогает файлы на диске), или пусто."""
+    code = str(code or "")
+    if _ALWAYS_HARM.search(code) or (_FILE_OBJ.search(code) and _FILE_HARM.search(code)):
+        return ("Этот скрипт трогает файлы на диске (удаляет, переименовывает, перезаписывает, сохраняет поверх "
+                "или запускает их). "
+                "Такие скрипты репетитор не запускает: файлы на диске убираются только через уборку, "
+                "с проверками и подтверждением.")
+    return ""
 
 
 def run(code: str, timeout: float = TIMEOUT) -> tuple[bool, str]:

@@ -152,6 +152,22 @@ try:
 except ms.Stopped as e:
     check("covered window: no click", "закрыто" in str(e) and not inp.events)
 inp = FakeInput()
+inp.root_at = lambda x, y: 555    # в этом месте окно самого Репетитора
+ex = ms.Executor(inp, to_screen, target_pid=42, sleep=lambda s: None, forbid_roots=(555,))
+try:
+    ex.run(ms.validate([{"click": [5, 5]}], 10, 10))
+    check("never clicks into the tutor's own window", False)
+except ms.Stopped as e:
+    check("never clicks into the tutor's own window", "Репетитора" in str(e) and not inp.events)
+try:
+    ex.run(ms.validate([{"drag": [[1, 1], [5, 5]]}], 10, 10))
+    check("never starts a drag in the tutor's own window", False)
+except ms.Stopped as e:
+    check("never starts a drag in the tutor's own window", "Репетитора" in str(e) and not inp.events)
+inp.root_at = lambda x, y: 777    # а здесь окно программы
+ex.run(ms.validate([{"click": [5, 5]}], 10, 10))
+check("clicks elsewhere still work", len([e for e in inp.events if e[0] == "btn"]) == 2)
+inp = FakeInput()
 ex = ms.Executor(inp, to_screen, sleep=lambda s: None)
 inp.pid_map = None
 
@@ -215,6 +231,7 @@ api._js = lambda *a: js.append(a)
 api._view_watch = None                                       # сторож вида под пометками
 api._ledger = types.SimpleNamespace(add=lambda *a, **k: spent.append((a, k)))  # счётчик стоимости
 api._mouse_stop = __import__("threading").Event()
+api._own = lambda: 4242                                      # окно самого Репетитора: туда мышь не нажимает
 api._mouse_running = True
 api._busy = False
 replies[:] = [

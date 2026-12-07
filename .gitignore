@@ -6,6 +6,8 @@ state.json
 history/
 journals/
 usage.json
+# журнал уборки: какие файлы куда ушли
+cleanup_log.jsonl
 
 # Логи
 *.log

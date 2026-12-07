@@ -142,8 +142,8 @@ textarea::placeholder{color:#7d767b}
 #lb .big{width:min(1700px,100%);max-height:100%;overflow:auto}
 #lb .big figure{margin:0;cursor:zoom-out}
 
-#set,#hist,#jour{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
-#set.open,#hist.open,#jour.open{display:flex}
+#set,#hist,#jour,#clean{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
+#set.open,#hist.open,#jour.open,#clean.open{display:flex}
 /* история разговоров */
 #hList{display:flex;flex-direction:column;gap:6px;margin:4px 0 2px}
 .hitem{display:flex;align-items:center;gap:8px;padding:9px 8px 9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);cursor:pointer}
@@ -184,6 +184,53 @@ textarea::placeholder{color:#7d767b}
 .msg.user.progress .bubble{border-color:var(--accent)}
 .rjour{margin:6px 2px 0;font-size:11.5px;color:var(--muted)}
 .rjour[hidden]{display:none}
+/* уборка диска: кнопка с метлой, меню, панель «Карантин и журнал», подтверждение */
+#bClean[hidden]{display:none!important}
+.cmenu{position:fixed;top:44px;right:10px;z-index:35;width:min(300px,calc(100vw - 20px));padding:6px;border-radius:12px;background:var(--panel);border:1px solid var(--line);box-shadow:0 14px 40px rgba(0,0,0,.45)}
+.cmenu[hidden]{display:none}
+.cmenu button{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--text);text-align:left;font-size:13.5px}
+.cmenu button:hover:not(:disabled){background:var(--panel2)}
+.cmenu button:disabled{opacity:.55;cursor:default}
+.cmenu button i{font-style:normal;font-size:17px;width:22px;text-align:center}
+.cmenu button span{flex:1}
+.cmenu button small{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.ctabs{display:flex;gap:6px;margin:2px 0 10px}
+.ctab{padding:6px 12px;border-radius:9px;border:1px solid var(--line);background:none;color:var(--muted);font-size:13px}
+.ctab.on{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.ctab span{font-size:11.5px;opacity:.8}
+.cpane[hidden]{display:none}
+.crow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.crow .btn{padding:6px 11px;font-size:12.5px}
+#cQList,#cLogList{display:flex;flex-direction:column;gap:6px}
+.citem{gap:10px;cursor:default}
+.citem .cic{flex:none;width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-size:17px;background:var(--panel3);border:1px solid var(--line)}
+.citem .ht{word-break:break-all}
+.citem .cerr{font-size:12px;color:#e8899f;margin-top:2px}
+.citem.undone .ht{text-decoration:line-through;opacity:.7}
+.citem .cbtn{flex:none;padding:4px 9px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:12px}
+.citem .cbtn:hover{border-color:var(--accent)}
+.cfoot{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--muted)}
+.cfoot[hidden]{display:none}
+.cfoot span{flex:1}
+.cnote{display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border-radius:10px;border:1px dashed var(--accent);font-size:12.5px}
+.cnote[hidden]{display:none}
+.cnote span{flex:1}
+#cAsk{position:fixed;inset:0;z-index:40;display:none;align-items:flex-start;justify-content:center;padding:40px 12px;overflow:auto;background:rgba(12,11,12,.55)}
+#cAsk.open{display:flex}
+#cAskList{display:flex;flex-direction:column;gap:6px;margin:6px 0 4px}
+.caitem{display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2)}
+.caitem input{margin-top:3px;flex:none}
+.caitem .cx{flex:1;min-width:0}
+.caitem .cn{font-size:13.5px;font-weight:600;word-break:break-all}
+.caitem .cm{font-size:12px;color:var(--muted);word-break:break-all}
+.caitem .cl{font-size:12px;margin-top:3px;line-height:1.4}
+.caitem .cl.bad{color:#e8899f}
+.caitem .cl.warn{color:#e2b35b}
+.caitem .cl.adv{color:var(--muted)}
+.caitem.no{opacity:.82}
+.caitem.no .cn{text-decoration:line-through;text-decoration-color:#e8899f}
+#cAsk .btn:disabled{opacity:.45;cursor:default}
+.mchip.cdue span{line-height:1.35}
 /* сколько стоил ответ */
 .cost{font-size:11px;color:var(--muted);margin-top:6px;text-align:right;opacity:.85;cursor:default}
 .f .trio{display:grid;grid-template-columns:1fr 1fr 64px;gap:6px}
@@ -316,6 +363,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="brand"><b></b><span>Репетитор</span></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
   <button class="ib" id="bJour" title="Журналы оценок: у каждой работы свой" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.2"/><path d="M8.6 3.5v17"/><path d="M11.2 15.2l2.2-2.6 1.8 1.6 2.3-3.4"/></svg></button>
+  <button class="ib" id="bClean" title="Уборка диска" hidden><svg class="i" viewBox="0 0 24 24"><path d="M16.2 3.2l-4.3 7.6"/><path d="M8.2 11h7.4l1.6 9.4H6.6z"/><path d="M10.4 14.6v5.6M13.4 14.6v5.6"/></svg></button>
   <button class="ib" id="bHist" title="История разговоров"><svg class="i" viewBox="0 0 24 24"><path d="M3.8 12.5A8.3 8.3 0 1 0 6.3 6"/><path d="M3.6 4.4v4.3h4.3"/><path d="M12 7.6V12l3 1.9"/></svg></button>
   <button class="ib" id="bNew" title="Новый разговор"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <button class="ib" id="bPin" title="Поверх всех окон"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8"/></svg></button>
@@ -325,6 +373,13 @@ body.voice .act[data-act=speak]{display:grid}
     <button class="wb" id="wMax" type="button" title="Развернуть"></button>
     <button class="wb close" id="wClose" type="button" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
   </div>
+</div>
+
+<div class="cmenu" id="cleanMenu" hidden>
+  <button type="button" data-clean="advisor" disabled><i>🔎</i><span>Что это за файл?</span><small>скоро</small></button>
+  <button type="button" data-clean="swipe" disabled><i>🖼️</i><span>Свайпалка для фото</span><small>скоро</small></button>
+  <button type="button" data-clean="mover" disabled><i>💾</i><span>Переселение на HDD</span><small>скоро</small></button>
+  <button type="button" data-clean="quarantine"><i>🧺</i><span>Карантин и журнал действий</span></button>
 </div>
 
 <div class="jbar" id="jbar" hidden>
@@ -348,6 +403,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="vbar" id="vbar"><span class="eq"><i></i><i></i><i></i></span><span class="txt" id="vtxt"></span><button id="vbtn"></button></div>
   <div id="atts"></div>
   <div class="mchip" id="mchip"><span>Пометки сейчас на экране, поверх окна</span><button id="mHide" type="button">Убрать</button></div>
+  <div class="mchip cdue" id="qchip"><span id="qText"></span><button id="qBin" type="button">В Корзину</button><button id="qLook" type="button">Посмотреть</button><button id="qLater" type="button" title="Напомнить позже">Позже</button></div>
   <div class="mchip upd" id="uchip"><span id="uText"></span><button id="uNotes" type="button">Что нового</button><button id="uGo" type="button">Обновить</button><button id="uLater" type="button" title="Скрыть до следующего запуска">✕</button></div>
   <div class="row">
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
@@ -396,6 +452,39 @@ body.voice .act[data-act=speak]{display:grid}
     <div id="jList"></div>
     <div class="btns">
       <button class="btn primary" id="jClose" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="clean">
+  <div class="card">
+    <h3>Уборка: карантин и журнал</h3>
+    <p class="sub">Безвозвратно отсюда ничего не удаляется: только в Корзину или в Карантин, папку на том же диске, откуда всё можно вернуть. Системное, программы, чужие профили и базы 1С не трогаются никогда.</p>
+    <div class="ctabs"><button class="ctab on" type="button" data-tab="q">Карантин <span id="cQn"></span></button><button class="ctab" type="button" data-tab="log">Журнал действий</button></div>
+    <div class="cpane" id="cQ">
+      <div class="crow">
+        <button class="btn" id="cAddFile" type="button">Выбрать файлы…</button>
+        <button class="btn" id="cAddDir" type="button">Выбрать папку…</button>
+        <button class="btn" id="cBin" type="button">Открыть Корзину</button>
+      </div>
+      <div id="cQList"></div>
+      <div class="cfoot" id="cQFoot" hidden><span id="cQTotal"></span><button class="btn" id="cPurgeAll" type="button">Всё в Корзину</button></div>
+    </div>
+    <div class="cpane" id="cLog" hidden><div id="cLogList"></div></div>
+    <div class="cnote" id="cNote" hidden><span id="cNoteText"></span><button class="btn" id="cNoteBin" type="button">Открыть Корзину</button></div>
+    <div class="btns"><button class="btn primary" id="cClose" type="button">Закрыть</button></div>
+  </div>
+</div>
+
+<div id="cAsk">
+  <div class="card">
+    <h3 id="cAskTitle">Что сделать с выбранным?</h3>
+    <div id="cAskList"></div>
+    <p class="sub" id="cAskHint"></p>
+    <div class="btns">
+      <button class="btn" id="cAskCancel" type="button">Отмена</button>
+      <button class="btn" id="cAskBin" type="button">В Корзину</button>
+      <button class="btn primary" id="cAskQ" type="button">В карантин</button>
     </div>
   </div>
 </div>
@@ -481,6 +570,12 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="vStt">Распознавание речи</label>
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
     <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="vTest">Проверить голос</button></div>
+
+    <h3 class="sec">Уборка диска</h3>
+    <div class="f chk"><label><input type="checkbox" id="sClean"> Кнопка с метлой: карантин и журнал уборки</label>
+      <small>Безвозвратно ничего не удаляется: только в Корзину или в Карантин, откуда можно вернуть. Системное, программы и базы 1С не трогаются никогда. Для 1С по умолчанию выключено.</small></div>
+    <div class="f"><label for="sQDays">Напомнить про карантин через, дней</label><input id="sQDays" inputmode="numeric" placeholder="7" spellcheck="false">
+      <small>Через столько дней репетитор спросит: ничего не сломалось, отправить в Корзину?</small></div>
 
     <h3 class="sec">Обновления</h3>
     <div class="f chk"><label><input type="checkbox" id="sUpd"> Проверять обновления при запуске</label></div>
@@ -574,6 +669,8 @@ const ACT_ICONS = {
   copy: '<svg class="i" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>',
   regen: '<svg class="i" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.6 4.6v4h-4"/></svg>',
   speak: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.5 7.5 0 0 1 0 10.4"/></svg>',
+  restore: '<svg class="i" viewBox="0 0 24 24"><path d="M9 6.5L4.5 11 9 15.5"/><path d="M5 11h9.5a5 5 0 0 1 0 10H11"/></svg>',
+  folder: '<svg class="i" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
   merge: '<svg class="i" viewBox="0 0 24 24"><path d="M6 4.5v3.8c0 2.2 1.8 4 4 4h8.5"/><path d="M6 19.5v-3.2c0-2.2 1.8-4 4-4"/><path d="M15.4 9.2l3.1 3.1-3.1 3.1"/></svg>',
 };
 const ACT_TITLES = {edit: 'Изменить вопрос и спросить заново', copy: 'Скопировать текст ответа',
@@ -1101,6 +1198,8 @@ const app = {
   },
   setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top);
     $('#bJour').hidden = !S.info.journals;
+    $('#bClean').hidden = !S.info.cleanup;
+    if (!S.info.cleanup){ closeCleanMenu(); $('#qchip').classList.remove('show'); }
     if (info && 'review_mode' in info) setStanding(info.review_mode, true);
     document.body.classList.toggle('frameless', !!S.info.frameless); setMaxed(S.info.maxed); applyHint(); renderVoice(); },
   winState(max){ setMaxed(max); },
@@ -1242,6 +1341,8 @@ async function openSettings(){
   const price = v => (v && Number(v) > 0) ? String(v).replace('.', ',') : '';
   $('#sPriceIn').value = price(s.price_in); $('#sPriceOut').value = price(s.price_out); $('#sCur').value = s.price_currency || '₽';
   $('#sShowCost').checked = s.show_cost !== false;
+  $('#sClean').checked = !!s.cleanup_tools; $('#sClean').dataset.touched = '';
+  $('#sQDays').value = s.quarantine_days || 7;
   $('#sSpend').textContent = spendText(s.spend, Number(s.price_in) > 0 || Number(s.price_out) > 0);
   syncEngine(); syncGender();
   if (s.voice) S.info.voice = s.voice;
@@ -1281,7 +1382,8 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value,
                           history: $('#sHist').checked, price_in: $('#sPriceIn').value.trim(),
                           price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽',
-                          show_cost: $('#sShowCost').checked}, voiceForm());
+                          show_cost: $('#sShowCost').checked, cleanup_tools: $('#sClean').checked,
+                          quarantine_days: parseInt($('#sQDays').value, 10) || 7}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1311,6 +1413,10 @@ $('#vRate').oninput = showRate;
 $('#vEngine').onchange = () => { syncEngine(); syncGender(); };
 ['#vGender', '#vSpk', '#vModel', '#vOn'].forEach(s => $(s).addEventListener('change', syncGender));
 $('#sTheme').onchange = () => applyTheme($('#sTheme').value);
+$('#sClean').onchange = () => { $('#sClean').dataset.touched = '1'; };
+$('#sProgram').addEventListener('change', () => {  // пока метлу не трогали руками, она следует за программой
+  if (!$('#sClean').dataset.touched) $('#sClean').checked = $('#sProgram').value === 'illustrator';
+});
 async function addVoiceFile(kind){
   if (!api()) return;
   const r = await api().pick_voice_file(kind);
@@ -1650,6 +1756,219 @@ $('#jAll').onclick = async () => {
   closeJournals();
   myProgress();
 };
+/* ---------- уборка диска: карантин и журнал ---------- */
+// Удаляет и переносит только программа (safety.py), по кнопке и после проверки. Безвозвратного
+// удаления нет: Корзина (если Windows точно не сотрёт мимо неё) или Карантин с возвратом.
+const CLEAN = {tab: 'q', state: null, plan: null, busy: false};
+const ACTION_NAMES = {quarantine: 'В карантин', trash: 'В Корзину', restore: 'Возвращено из карантина',
+                      purge: 'Из карантина в Корзину', undo: 'Отменено'};
+const ACTION_ICONS = {quarantine: '🧺', trash: '🗑️', restore: '↩️', purge: '🗑️', undo: '↶'};
+function bytesText(n){  // размер для уборки: от байтов до гигабайтов
+  n = Number(n) || 0;
+  if (n >= 1073741824){ const g = n / 1073741824; return (g < 10 ? g.toFixed(1) : Math.round(g)).toString().replace('.', ',') + ' ГБ'; }
+  if (n >= 1048576){ const m = n / 1048576; return (m < 10 ? m.toFixed(1) : Math.round(m)).toString().replace('.', ',') + ' МБ'; }
+  if (n >= 1024) return Math.round(n / 1024) + ' КБ';
+  return n + ' Б';
+}
+function closeCleanMenu(){ $('#cleanMenu').hidden = true; }
+$('#bClean').onclick = e => { e.stopPropagation(); $('#cleanMenu').hidden = !$('#cleanMenu').hidden; };
+document.addEventListener('click', e => { if (!$('#cleanMenu').hidden && !e.target.closest('#cleanMenu, #bClean')) closeCleanMenu(); });
+$('#cleanMenu').addEventListener('click', e => {
+  const b = e.target.closest('button[data-clean]');
+  if (!b || b.disabled) return;
+  closeCleanMenu();
+  if (b.dataset.clean === 'quarantine') openClean('q');
+});
+async function openClean(tab){
+  if (!api()) return;
+  if (tab) CLEAN.tab = tab;
+  $('#cNote').hidden = true;
+  renderClean(await api().clean_state());
+  $('#clean').classList.add('open');
+}
+function closeClean(){ $('#clean').classList.remove('open'); }
+function setCleanTab(tab){
+  CLEAN.tab = tab;
+  document.querySelectorAll('.ctab').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
+  $('#cQ').hidden = tab !== 'q'; $('#cLog').hidden = tab !== 'log';
+}
+function renderClean(st){
+  CLEAN.state = st = st || {};
+  setCleanTab(CLEAN.tab);
+  const items = st.items || [], list = $('#cQList'); list.innerHTML = '';
+  $('#cQn').textContent = items.length ? '(' + items.length + ')' : '';
+  if (st.error){ list.innerHTML = '<div class="hempty"></div>'; list.firstChild.textContent = st.error; }
+  else if (st.enabled === false) list.innerHTML = '<div class="hempty">Уборка выключена в настройках.</div>';
+  else if (!items.length) list.innerHTML = '<div class="hempty">В карантине пусто. Сюда попадает то, что ты решишь убрать, но пока не готова отправлять в Корзину: через ' + plural(st.days || 7, 'день', 'дня', 'дней') + ' репетитор спросит, ничего ли не сломалось.</div>';
+  items.forEach(it => list.appendChild(quarantineRow(it)));
+  $('#cQFoot').hidden = !items.length;
+  $('#cQTotal').textContent = items.length ? 'В карантине ' + plural(items.length, 'вещь', 'вещи', 'вещей') + ', ' + bytesText(st.total) : '';
+  const ll = $('#cLogList'); ll.innerHTML = '';
+  const entries = st.log || [];
+  if (!entries.length) ll.innerHTML = '<div class="hempty">Пока ничего не убрано. Здесь будет каждое действие: что, откуда, куда и когда, и его можно будет отменить.</div>';
+  entries.forEach(e => ll.appendChild(logRow(e)));
+}
+function quarantineRow(it){
+  const row = document.createElement('div'); row.className = 'hitem citem';
+  row.innerHTML = '<div class="cic"></div><div class="hx"><div class="ht"></div><div class="hm"></div></div><div class="jacts"></div>';
+  row.querySelector('.cic').textContent = it.is_dir ? '📁' : '📄';
+  row.querySelector('.ht').textContent = it.name;
+  row.querySelector('.hm').textContent = 'из ' + it.folder + ' · ' + bytesText(it.size) + ' · ' + whenText(it.time)
+    + (it.remind_in ? ' · спрошу через ' + plural(it.remind_in, 'день', 'дня', 'дней') : ' · пора решать');
+  const acts = row.querySelector('.jacts');
+  const back = actButton('restore', 'Вернуть на прежнее место');
+  back.onclick = async () => {
+    const r = await api().clean_restore(it.id);
+    if (r.error){ toast(r.error, 5000); return; }
+    toast(r.renamed ? 'Вернулось под новым именем: прежнее место занято' : 'Вернулось на прежнее место', 3500);
+    renderClean(r.state);
+  };
+  const bin = actButton('del', 'Отправить в Корзину: ничего не сломалось');
+  bin.onclick = async () => { if (confirmTap(bin, 'В Корзину?')) purgeItems([it.id]); };
+  const show = actButton('folder', 'Показать в папке карантина');
+  show.onclick = () => api().clean_reveal(it.path);
+  acts.append(back, bin, show);
+  return row;
+}
+function logRow(e){
+  const row = document.createElement('div'); row.className = 'hitem citem' + (e.undone ? ' undone' : '');
+  row.innerHTML = '<div class="cic"></div><div class="hx"><div class="ht"></div><div class="hm"></div></div>';
+  row.querySelector('.cic').textContent = e.ok ? (ACTION_ICONS[e.action] || '•') : '⚠️';
+  row.querySelector('.ht').textContent = (ACTION_NAMES[e.action] || e.action) + ': ' + (e.name || '');
+  row.querySelector('.hm').textContent = (e.folder ? 'из ' + e.folder + ' · ' : '') + (e.size ? bytesText(e.size) + ' · ' : '')
+    + whenText(e.time) + (e.undone ? ' · отменено' : '') + (e.ok && e.action === 'trash' && !e.in_bin ? ' · в Корзине не нашлось' : '');
+  if (!e.ok && e.error){ const d = document.createElement('div'); d.className = 'cerr'; d.textContent = 'Не получилось: ' + e.error; row.querySelector('.hx').appendChild(d); }
+  if (e.undoable){
+    const u = document.createElement('button'); u.type = 'button'; u.className = 'cbtn'; u.textContent = 'Отменить';
+    u.title = e.action === 'quarantine' ? 'Вернуть из карантина на прежнее место' : 'Достать из Корзины на прежнее место';
+    u.onclick = async () => {
+      u.disabled = true;
+      const r = await api().clean_undo(e.id);
+      if (r.error){ toast(r.error, 5000); u.disabled = false; return; }
+      toast(r.renamed ? 'Отменено: вернулось под новым именем, прежнее место занято' : 'Отменено: всё на прежнем месте', 3500);
+      renderClean(r.state);
+    };
+    row.appendChild(u);
+  }
+  return row;
+}
+async function purgeItems(ids){
+  const r = await api().clean_purge(ids);
+  if (r.error){ toast(r.error, 5000); return; }
+  const fails = (r.results || []).filter(x => !x.ok);
+  if (r.done) cleanNote('В Корзине: ' + plural(r.done, 'вещь', 'вещи', 'вещей') + ', ' + bytesText(r.freed)
+    + '. Место на диске освободится, когда Корзину очистят.', true);
+  if (fails.length) toast('Не получилось: ' + fails[0].error, 6000);
+  renderClean(r.state);
+}
+function cleanNote(text, bin){ $('#cNoteText').textContent = text; $('#cNoteBin').hidden = !bin; $('#cNote').hidden = false; }
+document.querySelectorAll('.ctab').forEach(t => t.onclick = () => setCleanTab(t.dataset.tab));
+$('#cClose').onclick = closeClean;
+$('#clean').addEventListener('click', e => { if (e.target.id === 'clean') closeClean(); });
+$('#cBin').onclick = $('#cNoteBin').onclick = () => api().clean_open_bin();
+$('#cPurgeAll').onclick = () => {
+  const b = $('#cPurgeAll');
+  if (b.dataset.armed){ delete b.dataset.armed; b.textContent = 'Всё в Корзину'; purgeItems((CLEAN.state.items || []).map(i => i.id)); return; }
+  b.dataset.armed = '1'; b.textContent = 'Точно всё в Корзину?';
+  setTimeout(() => { delete b.dataset.armed; b.textContent = 'Всё в Корзину'; }, 4000);
+};
+async function cleanPick(kind){
+  const r = await api().clean_pick(kind);
+  if (r.error){ toast(r.error, 5000); return; }
+  if (!r.paths || !r.paths.length) return;
+  await cleanCheck(r.paths);
+}
+$('#cAddFile').onclick = () => cleanPick('file');
+$('#cAddDir').onclick = () => cleanPick('folder');
+async function cleanCheck(paths){
+  const plan = await api().clean_check(paths);
+  if (plan.error){ toast(plan.error, 5000); return; }
+  showAsk(plan);
+}
+function askLines(it){  // что показать под файлом: почему нельзя, что тревожит, что в Корзину нельзя
+  const out = [];
+  if (!it.ok){ out.push(['bad', 'Нельзя: ' + it.reason]); if (it.advice) out.push(['adv', it.advice]); return out; }
+  (it.locked || []).length && out.push(['bad', 'Сейчас открыт: ' + it.locked.join(', ') + '. Закрой программу, иначе не получится.']);
+  (it.warnings || []).forEach(w => out.push(['warn', w]));
+  if (!it.can_trash && it.trash_reason) out.push(['adv', it.trash_reason]);
+  if (it.can_trash && it.trash_warn) out.push(['warn', it.trash_warn]);
+  return out;
+}
+function showAsk(plan){
+  CLEAN.plan = plan;
+  const list = $('#cAskList'); list.innerHTML = '';
+  plan.items.forEach(it => {
+    const row = document.createElement('label'); row.className = 'caitem' + (it.ok ? '' : ' no');
+    row.innerHTML = '<input type="checkbox"><div class="cx"><div class="cn"></div><div class="cm"></div></div>';
+    const cb = row.querySelector('input'); cb.checked = !!it.ok && !(it.locked || []).length; cb.disabled = !it.ok; cb.dataset.id = it.id;
+    row.querySelector('.cn').textContent = (it.is_dir ? '📁 ' : '📄 ') + it.name;
+    row.querySelector('.cm').textContent = [it.folder, it.ok ? bytesText(it.size)
+      + (it.is_dir ? ', ' + plural(it.files || 0, 'файл', 'файла', 'файлов') : '') : ''].filter(Boolean).join(' · ');
+    askLines(it).forEach(([cls, text]) => { const d = document.createElement('div'); d.className = 'cl ' + cls; d.textContent = text; row.querySelector('.cx').appendChild(d); });
+    cb.onchange = askButtons;
+    list.appendChild(row);
+  });
+  $('#cAskTitle').textContent = plan.items.length === 1 ? 'Что сделать с «' + plan.items[0].name + '»?' : 'Что сделать с выбранным?';
+  askButtons();
+  $('#cAsk').classList.add('open');
+}
+function askChosen(){
+  const ids = [...document.querySelectorAll('#cAskList input:checked')].map(c => c.dataset.id);
+  return CLEAN.plan.items.filter(it => ids.indexOf(it.id) >= 0);
+}
+function askButtons(){
+  const chosen = askChosen(), size = chosen.reduce((a, it) => a + (it.size || 0), 0);
+  const binOk = chosen.length && chosen.every(it => it.can_trash);
+  $('#cAskQ').disabled = !chosen.length; $('#cAskBin').disabled = !binOk;
+  $('#cAskHint').textContent = !CLEAN.plan.items.some(it => it.ok) ? 'Здесь нет ничего, что можно трогать.'
+    : !chosen.length ? 'Отметь, что убрать.'
+    : (binOk ? 'В Корзине место освободится, только когда её очистят. ' : 'В Корзину выбранное целиком нельзя (причина под файлом), только в карантин. ')
+      + 'Карантин: ' + bytesText(size) + ' переедут в папку на том же диске, вернуть можно в любой момент.';
+}
+function closeAsk(){ $('#cAsk').classList.remove('open'); CLEAN.plan = null; }
+$('#cAskCancel').onclick = closeAsk;
+$('#cAsk').addEventListener('click', e => { if (e.target.id === 'cAsk') closeAsk(); });
+async function askDo(action){
+  if (!CLEAN.plan || CLEAN.busy) return;
+  const ids = askChosen().map(it => it.id), token = CLEAN.plan.token;
+  CLEAN.busy = true; $('#cAskQ').disabled = $('#cAskBin').disabled = true;
+  try {
+    const r = await api().clean_do(token, ids, action);
+    closeAsk();
+    if (r.error){ toast(r.error, 5000); return; }
+    const fails = (r.results || []).filter(x => !x.ok);
+    if (r.done) cleanNote((action === 'trash' ? 'В Корзине: ' : 'В карантине: ') + plural(r.done, 'вещь', 'вещи', 'вещей') + ', '
+      + bytesText(r.freed) + (action === 'trash' ? '. Место освободится, когда Корзину очистят.' : '. Вернуть можно здесь же, кнопкой со стрелкой.'),
+      action === 'trash');
+    if (fails.length) toast((r.done ? 'Не всё получилось. ' : 'Не получилось. ') + fails[0].name + ': ' + fails[0].error, 7000);
+    renderClean(r.state);
+    $('#clean').classList.add('open');
+  } finally { CLEAN.busy = false; }
+}
+$('#cAskQ').onclick = () => askDo('quarantine');
+$('#cAskBin').onclick = () => askDo('trash');
+// напоминание: что лежит в карантине дольше, чем просили ждать
+app.cleanDue = due => {
+  if (!due || !due.count || !S.info.cleanup) return;
+  S.cleanDue = due;
+  $('#qText').textContent = 'В карантине ' + plural(due.count, 'вещь', 'вещи', 'вещей') + ' (' + bytesText(due.size) + ') уже '
+    + plural(due.days || 7, 'день', 'дня', 'дней') + ' и больше. Ничего не сломалось?';
+  $('#qchip').classList.add('show');
+};
+$('#qLater').onclick = async () => {
+  $('#qchip').classList.remove('show');
+  if (S.cleanDue && api()) await api().clean_snooze(S.cleanDue.ids);
+  toast('Спрошу ещё раз через ' + plural((S.cleanDue && S.cleanDue.days) || 7, 'день', 'дня', 'дней'));
+};
+$('#qLook').onclick = () => { $('#qchip').classList.remove('show'); openClean('q'); };
+$('#qBin').onclick = async () => {
+  const b = $('#qBin');
+  if (!b.dataset.armed){ b.dataset.armed = '1'; b.textContent = 'Точно в Корзину?'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'В Корзину'; }, 4000); return; }
+  delete b.dataset.armed; b.textContent = 'В Корзину';
+  $('#qchip').classList.remove('show');
+  if (S.cleanDue) { await purgeItems(S.cleanDue.ids); toast('Отправлено в Корзину. Место освободится, когда её очистят.', 4000); }
+};
+
 $('#bPin').onclick = async () => {
   const v = !S.info.on_top; S.info.on_top = v; $('#bPin').classList.toggle('on', v);
   if (api()) await api().set_on_top(v);
@@ -1680,9 +1999,10 @@ $('#bVoice').onclick = async () => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#ratePop').hidden){ closeRate(); return; }
   if (e.key === 'Escape'){
+    if ($('#cAsk').classList.contains('open')){ closeAsk(); return; }
     const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open') || $('#hist').classList.contains('open')
-      || $('#jour').classList.contains('open');
-    $('#lb').classList.remove('open'); closeSettings(); closeHistory(); closeJournals();
+      || $('#jour').classList.contains('open') || $('#clean').classList.contains('open') || !$('#cleanMenu').hidden;
+    $('#lb').classList.remove('open'); closeSettings(); closeHistory(); closeJournals(); closeClean(); closeCleanMenu();
     if (!open && S.speaking && api()) api().stop_speaking();
   }
 });
@@ -1910,6 +2230,7 @@ window.addEventListener('pywebviewready', async () => {
     app.setInfo(info);
     if (info.chat && info.chat.messages && info.chat.messages.length){ renderChat(info.chat); toast('Продолжаем прошлый разговор', 2600); }
     if (info.updated) updated(info.updated);
+    if (info.clean_due) app.cleanDue(info.clean_due);
     if (info.needs_setup) openSettings();
   } catch (e) { toast('Не получилось связаться с программой: ' + e, 5000); }
   input.focus();

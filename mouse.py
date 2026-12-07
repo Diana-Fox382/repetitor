@@ -231,6 +231,8 @@ if IS_WINDOWS:
     user32.WindowFromPoint.argtypes = [wintypes.POINT]
     user32.WindowFromPoint.restype = wintypes.HWND
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
 
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
 MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
@@ -293,14 +295,21 @@ class WinInput:
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         return pid.value
 
+    def root_at(self, x: int, y: int) -> int:
+        """Главное окно, которому принадлежит точка (кнопка внутри окна даёт само окно)."""
+        h = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+        return int(user32.GetAncestor(h, 2) or 0) if h else 0  # GA_ROOT
+
 
 class Executor:
     """Выполняет проверенные действия: медленно, видимо, с проверкой на стоп."""
 
     def __init__(self, inp, to_screen, target_pid: int | None = None, should_stop=lambda: False,
-                 sleep=time.sleep, move_ms: int = MOVE_MS):
+                 sleep=time.sleep, move_ms: int = MOVE_MS, forbid_roots=()):
         self.inp, self.to_screen, self.target_pid = inp, to_screen, target_pid
         self.should_stop, self.sleep, self.move_ms = should_stop, sleep, move_ms
+        # окна, куда мышь не нажимает никогда: само окно Репетитора (там кнопки уборки)
+        self.forbid_roots = {int(h) for h in forbid_roots or () if h}
         self.expected: tuple[int, int] | None = None
         self.stop_reason = ""
 
@@ -329,6 +338,11 @@ class Executor:
         return int(round(sx)), int(round(sy))
 
     def guard_target(self, x: int, y: int) -> None:
+        # окно Репетитора: туда мышь не нажимает, даже если его вдруг показали посреди показа
+        root_at = getattr(self.inp, "root_at", None)
+        if self.forbid_roots and root_at and root_at(x, y) in self.forbid_roots:
+            self.stop_reason = "в этом месте окно Репетитора, в нём мышь не нажимает"
+            raise Stopped(self.stop_reason)
         # своё окно с подписью пропускает мышь насквозь, его не считаем помехой
         if self.target_pid and self.inp.pid_at(x, y) not in (self.target_pid, os.getpid()):
             self.stop_reason = "в этом месте окно программы чем-то закрыто"

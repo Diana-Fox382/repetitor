@@ -176,7 +176,16 @@ html[data-theme="glass"] #lb{background:rgba(14,10,30,.78);backdrop-filter:blur(
 html[data-theme="glass"] #lb>img{border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.2)}
 
 /* настройки */
-html[data-theme="glass"] #set,html[data-theme="glass"] #hist,html[data-theme="glass"] #jour{background:rgba(10,6,24,.45);backdrop-filter:blur(10px)}
+html[data-theme="glass"] #set,html[data-theme="glass"] #hist,html[data-theme="glass"] #jour,html[data-theme="glass"] #clean,html[data-theme="glass"] #cAsk{background:rgba(10,6,24,.45);backdrop-filter:blur(10px)}
+/* уборка: меню и панель в стекле */
+html[data-theme="glass"] .cmenu{background:rgba(36,26,76,.72);backdrop-filter:blur(24px) saturate(170%);border-color:var(--edge);border-radius:16px}
+html[data-theme="glass"] .cmenu button{border-radius:11px}
+html[data-theme="glass"] .cmenu button:hover:not(:disabled){background:rgba(255,255,255,.09)}
+html[data-theme="glass"] .ctab{border-radius:999px;border-color:rgba(255,255,255,.2)}
+html[data-theme="glass"] .ctab.on{border-color:rgba(205,185,255,.6);background:rgba(140,110,255,.18)}
+html[data-theme="glass"] .caitem{border-radius:14px;border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.06)}
+html[data-theme="glass"] .citem .cic{border-radius:11px;border-color:rgba(255,255,255,.16);background:rgba(255,255,255,.08)}
+html[data-theme="glass"] .cnote{border-radius:14px;border-color:rgba(205,185,255,.5)}
 /* журналы оценок: стеклянная полоска над лентой */
 html[data-theme="glass"] .jbar{background:rgba(30,22,60,.34);backdrop-filter:blur(20px) saturate(160%);border-color:var(--edge)}
 html[data-theme="glass"] .jtitle b{color:#fff}
@@ -444,7 +453,19 @@ html[data-theme^="soft"] #lb{background:var(--veil);backdrop-filter:blur(4px)}
 html[data-theme^="soft"] #lb>img{border-radius:16px;box-shadow:var(--out-l)}
 
 /* настройки */
-html[data-theme^="soft"] #set,html[data-theme^="soft"] #hist,html[data-theme^="soft"] #jour{background:var(--veil2);backdrop-filter:blur(6px)}
+html[data-theme^="soft"] #set,html[data-theme^="soft"] #hist,html[data-theme^="soft"] #jour,html[data-theme^="soft"] #clean,html[data-theme^="soft"] #cAsk{background:var(--veil2);backdrop-filter:blur(6px)}
+/* уборка: выпуклое меню, вкладки-таблетки */
+html[data-theme^="soft"] .cmenu{border:0;border-radius:20px;background:var(--surface);box-shadow:var(--out-s),0 18px 40px -16px var(--lo2)}
+html[data-theme^="soft"] .cmenu button{border-radius:14px}
+html[data-theme^="soft"] .cmenu button:hover:not(:disabled){background:var(--well)}
+html[data-theme^="soft"] .cmenu button small{border:0;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .ctab{border:0;border-radius:999px;background:var(--surface);box-shadow:var(--out-xs)}
+html[data-theme^="soft"] .ctab.on{background:var(--well);box-shadow:var(--in-s);color:var(--strong);font-weight:700}
+html[data-theme^="soft"] .caitem{border:0;border-radius:16px;background:var(--surface);box-shadow:var(--out-s)}
+html[data-theme^="soft"] .citem .cic{border:0;border-radius:12px;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .citem .cbtn{border:0;border-radius:999px;background:var(--surface);box-shadow:var(--out-xs)}
+html[data-theme^="soft"] .cnote{border:0;border-radius:16px;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .caitem .cl.warn{color:#a8701c} html[data-theme^="soft"] .caitem .cl.bad,html[data-theme^="soft"] .citem .cerr{color:#c23f5d}
 /* журналы оценок: полоска-углубление под шапкой, строки списка выпуклые */
 html[data-theme^="soft"] .jbar{margin:10px 12px 0;padding:6px 8px 6px 10px;border:0;border-radius:18px;background:var(--well);box-shadow:var(--in-s)}
 html[data-theme^="soft"] .jtitle b{color:var(--strong);font-weight:800}
@@ -584,7 +605,7 @@ html[data-theme="clay"] .ib:hover{color:#fff;filter:brightness(1.07)}
 html[data-theme="clay"] .ib:active,html[data-theme="clay"] .ib.on{transform:translateY(3px);box-shadow:var(--clay-down)}
 html[data-theme="clay"] .ib.on{color:#fff}
 html[data-theme="clay"] #bVoice{--c:var(--sage)} html[data-theme="clay"] #bNew{--c:var(--terra)}
-html[data-theme="clay"] #bPin{--c:var(--lav)} html[data-theme="clay"] #bSet{--c:var(--mustard)} html[data-theme="clay"] #bJour{--c:var(--teal)}
+html[data-theme="clay"] #bPin{--c:var(--lav)} html[data-theme="clay"] #bSet{--c:var(--mustard)} html[data-theme="clay"] #bJour{--c:var(--teal)} html[data-theme="clay"] #bClean{--c:var(--terra)}
 html[data-theme="clay"] #bSnap{--c:var(--teal)} html[data-theme="clay"] #bMic{--c:var(--terra)}
 html[data-theme="clay"] .ib.muted{filter:saturate(.3) brightness(.97);color:#f3ede4}
 html[data-theme="clay"] .ib.mic.listening{--c:#c2405f;animation:claypulse 1.3s infinite}
@@ -715,7 +736,19 @@ html[data-theme="clay"] #lb{background:rgba(32,48,99,.92)}
 html[data-theme="clay"] #lb>img{border:4px solid var(--cream);border-radius:16px}
 
 /* настройки */
-html[data-theme="clay"] #set,html[data-theme="clay"] #hist,html[data-theme="clay"] #jour{background:rgba(32,48,99,.55);backdrop-filter:blur(4px)}
+html[data-theme="clay"] #set,html[data-theme="clay"] #hist,html[data-theme="clay"] #jour,html[data-theme="clay"] #clean,html[data-theme="clay"] #cAsk{background:rgba(32,48,99,.55);backdrop-filter:blur(4px)}
+/* уборка: кремовое меню, войлочные вкладки */
+html[data-theme="clay"] .cmenu{border:0;border-radius:20px;background:var(--cream);color:#3c3326;box-shadow:0 4px 0 #e2d6c6,0 18px 36px rgba(32,48,99,.25)}
+html[data-theme="clay"] .cmenu button{color:#3c3326;border-radius:14px;font-weight:700}
+html[data-theme="clay"] .cmenu button:hover:not(:disabled){background:#fbf0d6}
+html[data-theme="clay"] .cmenu button small{border:1.5px dashed #d9c9b2;color:#7a6a4e}
+html[data-theme="clay"] .ctab{border:0;border-radius:999px;background:#efe7dc;color:#6b5d48;font-weight:700}
+html[data-theme="clay"] .ctab.on{background:#fbf0d6;color:#4a3a22;box-shadow:inset 0 -3px 0 rgba(217,161,59,.3)}
+html[data-theme="clay"] .caitem{border:0;border-radius:16px;background:var(--cream);box-shadow:0 3px 0 #e2d6c6}
+html[data-theme="clay"] .citem .cic{border:2px solid var(--cream);border-radius:12px;background:#fbf0d6;box-shadow:0 2px 0 #e2d6c6}
+html[data-theme="clay"] .citem .cbtn{border:0;border-radius:999px;background:#fbf0d6;color:#4a3a22;font-weight:700;box-shadow:0 2px 0 #e2d6c6}
+html[data-theme="clay"] .cnote{border:2px dashed #e0d3c1;border-radius:16px}
+html[data-theme="clay"] .caitem .cl.warn{color:#a8742a} html[data-theme="clay"] .caitem .cl.bad,html[data-theme="clay"] .citem .cerr{color:#b5455f}
 /* журналы оценок: горчичная полоска со строчкой под войлочной шапкой */
 html[data-theme="clay"] .jbar{padding:7px 12px 7px 14px;border:0;background:#fbf0d6;box-shadow:inset 0 -3px 0 rgba(217,161,59,.22)}
 html[data-theme="clay"] .jtitle b{color:#5b4a2e;font-weight:900}
