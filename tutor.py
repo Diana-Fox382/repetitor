@@ -151,6 +151,7 @@ class Api:
         self._review_common = ""    # кнопка «Оценить работу»: общие правила (review_common.txt)
         self._review_subject = ""   # что оценивать в этой программе (review_illustrator.txt, review_1c.txt)
         self._review_roles = {}     # роли: review_strict.txt и так далее
+        self._chat_roles = {}       # свободный режим: роли как стиль общения (chat_roles.txt по разделам)
         self._load_prompts()
         self._store = core.ImageStore(TMP_DIR, int(self._cfg["max_image_side"]),
                                       int(self._cfg["max_image_pixels"]))
@@ -1158,7 +1159,7 @@ class Api:
         out["voice"] = self._voice_status()
         out["files"] = voice.list_voice_files()
         out["spend"] = self._ledger.totals()
-        out["cleanup_tools"] = self._cleanup_on()  # «авто» уже решено: в Illustrator включено, в 1С нет
+        out["cleanup_tools"] = self._cleanup_on()  # «авто» уже решено: в 1С выключено, в остальных режимах нет
         out["quarantine_days"] = self._q_days()
         return out
 
@@ -1168,7 +1169,7 @@ class Api:
             return {"error": err}
         leave_journal = self._space == "journal" and core.program_of(new) != "illustrator"
         if leave_journal and self._busy:  # журналы есть только в Illustrator, а ответ ещё пишется в журнал
-            return {"error": "Подожди, пока я договорю: сейчас открыт журнал оценок, а в 1С журналов нет."}
+            return {"error": "Подожди, пока я договорю: сейчас открыт журнал оценок, а журналы есть только в Illustrator."}
         hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
         voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
                                 or new["voice_enabled"] != self._cfg.get("voice_enabled"))
@@ -1183,7 +1184,7 @@ class Api:
             self._voice.apply(self._cfg)
         self._chrome_theme = None
         self._apply_chrome()
-        if leave_journal:  # в 1С оценки живут в обычном разговоре: возвращаемся к нему
+        if leave_journal:  # журналы есть только в Illustrator: возвращаемся к обычному разговору
             self._switch_space("chat")
         info = self._info()
         if leave_journal:
@@ -1361,6 +1362,7 @@ class Api:
             "needs_setup": core.needs_setup(self._cfg),
             "default_question": self._default_question(),
             "program": core.program_of(self._cfg),
+            "rate_work": self._rates(),  # кнопка со звёздочками оценивает работу или только выбирает роль
             "version": updates.local_info(APP_DIR)["version"],
             "update_check": bool(self._cfg.get("update_check", True)),
             "app_dir": str(APP_DIR),
@@ -1500,7 +1502,7 @@ class Api:
     # Пока работает «Проведи мышкой», всё это заблокировано.
     def _cleanup_on(self) -> bool:
         v = self._cfg.get("cleanup_tools")
-        return v if isinstance(v, bool) else core.program_of(self._cfg) == "illustrator"
+        return v if isinstance(v, bool) else core.program_of(self._cfg) != "1c"  # 1С у мамы на работе
 
     def _q_days(self) -> int:
         return _clamp(self._cfg.get("quarantine_days", 7), 1, 365, 7, int)
@@ -1952,12 +1954,12 @@ class Api:
 
     # ------------------------------------------------------------ чему учит репетитор
     def _load_prompts(self) -> None:
-        """Подсказки для нейросети под выбранную программу (Illustrator или 1С)."""
+        """Подсказки для нейросети под выбранную программу (Illustrator, 1С или свободный режим)."""
         prog = core.PROGRAMS[core.program_of(self._cfg)]
 
         def read(name: str) -> str:
-            path = APP_DIR / name
-            return path.read_text("utf-8") if path.exists() else ""
+            path = APP_DIR / name if name else None
+            return path.read_text("utf-8") if path and path.is_file() else ""
 
         self._prompt = read(prog["prompt"])
         self._voice_prompt = read(prog["voice_prompt"])
@@ -1966,10 +1968,15 @@ class Api:
         self._review_common = read(core.REVIEW_COMMON)
         self._review_subject = read(prog["review_subject"])
         self._review_roles = {mode: read(name) for mode, name in core.REVIEW_ROLE_FILES.items()}
+        self._chat_roles = core.split_sections(read(prog.get("roles", "")))[1]
         self._journal_prompts = core.split_sections(read("journal_prompt.txt"))[1]
 
     def _actions(self) -> tuple:
         return core.PROGRAMS[core.program_of(self._cfg)]["actions"]
+
+    def _rates(self) -> bool:
+        """Оценивает ли кнопка со звёздочками работу. В свободном режиме она только выбирает роль."""
+        return bool(core.PROGRAMS[core.program_of(self._cfg)].get("rate", True))
 
     def _default_question(self) -> str:
         """Вопрос, если отправили только снимок. Свой текст из config.json важнее."""
@@ -1993,13 +2000,18 @@ class Api:
             parts.append(about)
         if mode in ("short", "detail"):
             if self._voice_prompt.strip():  # одна строка о длине устной части, у роли и у «подробно» своя
-                parts.append(core.voice_block(self._voice_prompt, review, detail=mode == "detail"))
+                # длина «при полной оценке» нужна только там, где роли оценивают работу
+                parts.append(core.voice_block(self._voice_prompt, review if self._rates() else None,
+                                              detail=mode == "detail"))
         else:
             parts.append(core.NO_SPEAK)
         if self._warm(review) and self._friend_prompt.strip():
             parts.append(self._friend_prompt.strip())
         if review:  # роль в конце: тон и подача, остальные правила от неё не меняются
-            block = core.review_block(self._review_common, self._review_subject, self._review_roles.get(review, ""))
+            if not self._rates():  # свободный режим: роль это стиль общения, оценки работы нет
+                block = core.chat_role_block(self._chat_roles, review)
+            else:
+                block = core.review_block(self._review_common, self._review_subject, self._review_roles.get(review, ""))
             if block:
                 parts.append(block)
         parts += [b for b in (extra or []) if b]  # журнал оценок и «Мой прогресс»
@@ -2223,7 +2235,7 @@ class Api:
             was_speaking = v.speaking
             v.stop_speaking()
             rec = None
-            if snapshot and self._cfg.get("voice_snapshot", True):
+            if snapshot and self._cfg.get("voice_snapshot", True) and self._voice_snaps():
                 try:
                     rec = self._capture(*self._work_target())
                 except Exception:
@@ -2253,6 +2265,11 @@ class Api:
             self._js("notice", f"Микрофон: {e}")
         finally:
             self._listen_lock.release()
+
+    def _voice_snaps(self) -> bool:
+        """Снимает ли голосовая клавиша окно. В свободном режиме нет: там просто разговор,
+        а экран показывают клавишей снимка, когда он правда нужен."""
+        return bool(core.PROGRAMS[core.program_of(self._cfg)].get("voice_snapshot", True))
 
     def _say_when_ready(self, text: str, timeout: float = 900) -> None:
         end = time.monotonic() + timeout

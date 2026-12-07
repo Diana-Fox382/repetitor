@@ -314,11 +314,34 @@ busy.shutdown()
 srv.shutdown()
 # ------------------------------------------------------------------ программы: Illustrator и 1С
 ROOT = Path(__file__).resolve().parents[1]
-check("programs known", set(core.PROGRAMS) == {"illustrator", "1c"})
+check("programs known", set(core.PROGRAMS) == {"illustrator", "1c", "free"})
+check("free mode is a program of its own", core.program_of({"program": "free"}) == "free")
 check("unknown program is illustrator", core.program_of({"program": "photoshop"}) == "illustrator" and core.program_of(None) == "illustrator")
 check("default config is illustrator", core.program_of(core.DEFAULTS) == "illustrator")
 for key, prog in core.PROGRAMS.items():
-    check(f"{key}: prompt files exist", (ROOT / prog["prompt"]).exists() and (ROOT / prog["voice_prompt"]).exists())
+    check(f"{key}: prompt files exist", (ROOT / prog["prompt"]).exists() and (ROOT / prog["voice_prompt"]).exists()
+          and (ROOT / prog["friend_prompt"]).exists() and (not prog.get("roles") or (ROOT / prog["roles"]).exists()))
+pfree = (ROOT / "prompt_free.txt").read_text("utf-8")
+check("free prompt: marks, diagrams and steps; no script or mouse blocks; honest about facts",
+      "```overlay" in pfree and "```svg" in pfree and "```next" in pfree and "```illustrator" not in pfree
+      and "```mouse" not in pfree and "Не выдумывай факты" in pfree and "Интернета у тебя нет" in pfree
+      and "Illustrator" not in pfree)
+free = core.PROGRAMS["free"]
+check("free mode: no actions, no rating, voice key does not snap", free["actions"] == () and free["rate"] is False
+      and free["voice_snapshot"] is False and free["review_subject"] == ""
+      and core.PROGRAMS["illustrator"].get("rate", True) and core.PROGRAMS["1c"].get("rate", True))
+roles_text = (ROOT / free["roles"]).read_text("utf-8")
+intro, roles = core.split_sections(roles_text)
+check("chat roles: common rules and every role", set(roles) == {"common", *core.REVIEW_MODES}
+      and all(roles[m].startswith("Роль: ") for m in core.REVIEW_MODES), str(set(roles)))
+fan = core.chat_role_block(roles, "fan")
+check("chat role block: common first, then the role; not an evaluation", fan.startswith("Выбранная роль")
+      and "Роль: фанат" in fan and "стиль общения" in fan and "Полная оценка" not in fan and intro.split()[0] not in fan
+      and "Роль: строгий" not in fan)
+check("chat role block: unknown or empty role gives nothing", core.chat_role_block(roles, "boss") == ""
+      and core.chat_role_block({}, "fan") == "" and core.chat_role_block(roles, None) == "")
+check("chat roles: honest choice and no romance kept", "честный выбор" in roles["common"].lower()
+      and "без романтики" in roles["loving"] and "выдумывать факты нельзя" in roles["fan"])
 p1c = (ROOT / "prompt_1c.txt").read_text("utf-8")
 check("1c prompt: marks and diagrams, no script or mouse blocks",
       "```overlay" in p1c and "```svg" in p1c and "```illustrator" not in p1c and "```mouse" not in p1c)
@@ -338,7 +361,7 @@ check("next block becomes a step card", steps == ["Открой меню <File>"
       and "&lt;File&gt;" in html_next and "<File>" not in html_next, html_next[-300:])
 check("empty next block ignored", "ainext" not in core.render_reply("```next\n   \n```", [], [], next_out=[]))
 check("next card works in 1C too", "ainext" in core.render_reply("```next\nНажми «Создать»\n```", [], [], actions=()))
-for name in ("prompt.txt", "prompt_1c.txt"):
+for name in ("prompt.txt", "prompt_1c.txt", "prompt_free.txt"):
     check(f"{name}: explains step-by-step", "```next" in (ROOT / name).read_text("utf-8"))
 
 # ---------------- разговор: номера реплик, правка с середины, удаление, склейка
@@ -375,6 +398,7 @@ ROOT = Path(__file__).resolve().parents[1]
 read = lambda name: (ROOT / name).read_text("utf-8")  # noqa: E731
 texts = [core.REVIEW_COMMON, "review_illustrator.txt", "review_1c.txt", core.GENDER_PROMPT, "friend_prompt.txt",
          "friend_prompt_1c.txt", "prompt.txt", "prompt_1c.txt", "voice_prompt.txt", "voice_prompt_1c.txt",
+         "prompt_free.txt", "voice_prompt_free.txt", "friend_prompt_free.txt", "chat_roles.txt",
          *core.REVIEW_ROLE_FILES.values()]
 for fname in texts:
     text = read(fname)

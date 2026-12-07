@@ -432,6 +432,42 @@ check("standing persona saved", r == {"ok": True, "review_mode": "fan"} and api.
 check("unknown persona is none", api.set_review("evil")["review_mode"] is None and api._info()["review_mode"] is None)
 api.set_review(None)
 
+# ------------------------------------------------------------------ свободный режим: просто общаться
+was_clean = api._cfg.get("cleanup_tools", None)
+r = api.save_settings({"program": "free"})
+check("free mode saved: the star only chooses who answers", r.get("program") == "free" and r.get("rate_work") is False
+      and r["journals"] is False and api._actions() == ())
+api.new_chat()
+api.send("Привет! Как дела?", [], "fan")
+wait_idle(api)
+sp = system_text()
+check("free mode: own instruction, the role as a chat style, no evaluation rules",
+      "собеседник и помощник" in sp and "Роль: фанат" in sp and "стиль общения" in sp
+      and "Через кнопку «Оценить работу»" not in sp and "Полная оценка" not in sp and "Предмет:" not in sp
+      and "```illustrator" not in sp and "```mouse" not in sp, sp[-600:])
+check("free mode: the role block comes last", sp.rstrip().endswith(api._chat_roles["fan"].strip()))
+api.send("А ещё вопрос", [])
+wait_idle(api)
+check("free mode without a role: no role block", "Выбранная роль" not in system_text()
+      and "собеседник и помощник" in system_text())
+short = api._system_prompt("short", "fan")
+check("free mode voice: the usual speak length, no «full evaluation» line", "от одной до четырёх" in short
+      and "при полной оценке" not in short and "{speak_length}" not in short)
+check("free mode: picture-only question of its own", "картинку" in api._info()["default_question"])
+check("free mode: the voice key does not take a snapshot", not api._voice_snaps())
+api._cfg.pop("cleanup_tools", None)
+check("free mode: the broom is on by itself", api._cleanup_on() and api.get_settings()["cleanup_tools"] is True)
+api.save_settings({"program": "1c"})
+api._cfg.pop("cleanup_tools", None)
+check("1С: the broom stays off by itself", not api._cleanup_on())
+r = api.save_settings({"program": "illustrator"})
+check("back to Illustrator: the star rates again, the voice key snaps", r.get("rate_work") is True and api._voice_snaps()
+      and api._cleanup_on())
+if was_clean is None:
+    api._cfg.pop("cleanup_tools", None)
+else:
+    api._cfg["cleanup_tools"] = was_clean
+
 # ------------------------------------------------------------------ род, анимация, снимок последней оценки
 check("gender by default: auto, here without gender", api._info()["voice_gender"] == "auto"
       and api._info()["gender"] == "none" and "О себе говори без указания рода" in api._system_prompt("off"))

@@ -133,6 +133,8 @@ textarea::placeholder{color:#7d767b}
 .hint{margin-top:8px;font-size:12px;color:var(--muted)}
 .hint.warn{color:#f3c27f}
 .dropping #log{outline:2px dashed var(--accent);outline-offset:-8px}
+body:not(.free) .onlyfree,body.free .nofree{display:none!important}
+.nowrap{white-space:nowrap}
 
 #toast{position:fixed;left:50%;bottom:118px;transform:translateX(-50%);background:var(--panel3);border:1px solid var(--line);padding:7px 12px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;width:max-content;max-width:88%;text-align:center;z-index:40}
 #toast.show{opacity:1}
@@ -506,11 +508,14 @@ body.voice .act[data-act=speak]{display:grid}
 <main id="log">
   <div class="empty" id="empty">
     <div class="hero" aria-hidden="true"><i></i></div>
-    <h2>Покажи, что у тебя на экране</h2>
-    <p>Нажми <span class="kbd" data-hotkey>F9</span> в любой программе, и я сделаю снимок её окна.</p>
+    <h2 class="nofree">Покажи, что у тебя на экране</h2>
+    <h2 class="onlyfree">О чём поговорим?</h2>
+    <p class="onlyfree">Просто напиши, что хочешь: вопрос, идею, текст на проверку или что угодно ещё, и нажми <span class="nowrap"><span class="kbd">Enter</span>.</span></p>
+    <p><span class="onlyfree">Если нужно показать экран, нажми</span><span class="nofree">Нажми</span> <span class="kbd" data-hotkey>F9</span> в любой программе, и я сделаю снимок её окна.</p>
     <p>Ещё можно вставить картинку через <span class="kbd">Ctrl</span>+<span class="kbd">V</span>, перетащить файл сюда или нажать кнопку с камерой.</p>
-    <p>Потом напиши вопрос и нажми <span class="kbd">Enter</span>.</p>
-    <p class="vonly">Или нажми <span class="kbd" data-vhotkey>F10</span> и спроси голосом: я сниму окно, выслушаю вопрос и отвечу вслух.</p>
+    <p class="nofree">Потом напиши вопрос и нажми <span class="nowrap"><span class="kbd">Enter</span>.</span></p>
+    <p class="vonly nofree">Или нажми <span class="kbd" data-vhotkey>F10</span> и спроси голосом: я сниму окно, выслушаю вопрос и отвечу вслух.</p>
+    <p class="vonly onlyfree">Или нажми <span class="kbd" data-vhotkey>F10</span> и просто скажи: я выслушаю и отвечу вслух.</p>
   </div>
 </main>
 
@@ -531,14 +536,14 @@ body.voice .act[data-act=speak]{display:grid}
 </div>
 
 <div class="ratepop" id="ratePop" role="dialog" aria-label="Оценить работу" hidden>
-  <div class="rhead"><b>Оценить работу</b><span id="rateHint"></span></div>
+  <div class="rhead"><b id="rateTitle">Оценить работу</b><span id="rateHint"></span></div>
   <div class="rgrid">
     <button class="rmode" type="button" data-mode="strict"><i>🧐</i><b>Строгий учитель</b><span></span></button>
     <button class="rmode" type="button" data-mode="soft"><i>🌿</i><b>Мягкий учитель</b><span></span></button>
     <button class="rmode" type="button" data-mode="loving"><i>💗</i><b>Любящий учитель</b><span></span></button>
     <button class="rmode" type="button" data-mode="fan"><i>🤩</i><b>Фанат</b><span></span></button>
   </div>
-  <div class="rfoot">Можно сначала написать в поле внизу, на что посмотреть, например «брови». Кто выбран, тот и отвечает дальше, можно спросить «как лучше?».</div>
+  <div class="rfoot" id="rateFoot">Можно сначала написать в поле внизу, на что посмотреть, например «брови». Кто выбран, тот и отвечает дальше, можно спросить «как лучше?».</div>
   <div class="rjour" id="rateJour" hidden>Оценка ляжет в журнал этой работы: в следующий раз начну с того, что изменилось.</div>
   <button class="rstop" id="rateOff" type="button" hidden>Убрать, пусть дальше отвечает обычный репетитор</button>
 </div>
@@ -670,8 +675,8 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="card">
     <h3>Программа</h3>
     <div class="f"><label for="sProgram">Чему учит репетитор</label>
-      <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="1c">1С: Зарплата и управление персоналом</option></select>
-      <small>От этого зависит, как он объясняет и какие кнопки под ответами. В 1С нет кнопок «Сделать за меня» и «Показать мышкой»: там легко задеть настоящий учёт, поэтому репетитор только объясняет и показывает пометками.</small></div>
+      <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="1c">1С: Зарплата и управление персоналом</option><option value="free">Свободный режим: просто общаться</option></select>
+      <small>От этого зависит, как он объясняет и какие кнопки под ответами. В 1С нет кнопок «Сделать за меня» и «Показать мышкой»: там легко задеть настоящий учёт, поэтому репетитор только объясняет и показывает пометками. В свободном режиме можно говорить о чём угодно, а кнопка со звёздочками просто выбирает, кто отвечает: строгий, мягкий, любящий учитель или фанат.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sFriendly"> Общаться нежно, как близкий друг</label>
       <small>Тёплые слова и иногда немного приятной отсебятины к месту: заметит, как быстро ты продвинулась, или какой милый получился персонаж. Объяснения остаются такими же точными.</small></div>
 
@@ -1388,10 +1393,11 @@ const app = {
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
   setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top);
+    document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
     $('#bJour').hidden = !S.info.journals;
     $('#bClean').hidden = !S.info.cleanup;
     if (!S.info.cleanup){ closeCleanMenu(); $('#qchip').classList.remove('show'); }
-    if (info && 'review_mode' in info) setStanding(info.review_mode, true);
+    if (info && 'review_mode' in info) setStanding(info.review_mode, true); else renderStanding();
     document.body.classList.toggle('frameless', !!S.info.frameless); setMaxed(S.info.maxed); applyHint(); renderVoice(); },
   winState(max){ setMaxed(max); },
   setVoice(st){ S.info.voice = st || {state: 'off'}; applyHint(); renderVoice(); if ($('#set').classList.contains('open')) renderVoiceStatus(); },
@@ -1548,7 +1554,7 @@ async function openSettings(){
   $('#set').classList.add('open'); setTimeout(() => (s.base_url ? $('#sModel') : $('#sUrl')).focus(), 50);
 }
 const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay'];
-const PROGRAMS = ['illustrator', '1c'];
+const PROGRAMS = ['illustrator', '1c', 'free'];
 function applyTheme(t){
   if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
@@ -1619,7 +1625,7 @@ $('#vEngine').onchange = () => { syncEngine(); syncGender(); };
 $('#sTheme').onchange = () => applyTheme($('#sTheme').value);
 $('#sClean').onchange = () => { $('#sClean').dataset.touched = '1'; };
 $('#sProgram').addEventListener('change', () => {  // пока метлу не трогали руками, она следует за программой
-  if (!$('#sClean').dataset.touched) $('#sClean').checked = $('#sProgram').value === 'illustrator';
+  if (!$('#sClean').dataset.touched) $('#sClean').checked = $('#sProgram').value !== '1c';
 });
 async function addVoiceFile(kind){
   if (!api()) return;
@@ -1745,7 +1751,7 @@ async function openHistory(){
     const row = document.createElement('div'); row.className = 'hitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
     row.innerHTML = '<div class="hx"><div class="ht"></div><div class="hm"></div></div>';
     row.querySelector('.ht').textContent = it.title || 'Разговор';
-    const prog = it.program === '1c' ? '1С' : 'Illustrator';
+    const prog = {'1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
     row.querySelector('.hm').textContent = whenText(it.updated) + ' · ' + plural(it.count, 'сообщение', 'сообщения', 'сообщений')
       + (it.images ? ' · ' + plural(it.images, 'снимок', 'снимка', 'снимков') : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
     const del = actsEl(['del'], false).firstChild; del.title = 'Удалить этот разговор'; row.appendChild(del);
@@ -2690,21 +2696,32 @@ const RATE = {
     illustrator: 'Восторг от каждой детали, чтобы хотелось рисовать дальше.',
     '1c': 'Замечает удачные детали и поддерживает. Скажет, если увидит важную ошибку.'},
 };
+// свободный режим: роли как стиль общения в чате, без оценки работы
+RATE.strict.free = 'Прямо и по делу: сначала ответ, без лишних слов. Честно скажет, где слабое место.';
+RATE.soft.free = 'Спокойно и бережно: отметит хорошее и мягко подскажет, что улучшить.';
+RATE.loving.free = 'Ласково и с заботой, с тёплыми словами и верой в тебя.';
+RATE.fan.free = 'С восторгом от твоих идей, но сначала полезный ответ.';
+const rateWorks = () => S.info.rate_work !== false;  // false: кнопка только выбирает, кто отвечает
 // названия ролей в роде, в котором репетитор говорит о себе
 const roleTitle = mode => { const r = RATE[mode]; return r ? (S.info.gender === 'female' && r.title_f) || r.title : ''; };
 function openRate(){
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
-  const pop = $('#ratePop'), prog = S.info.program === '1c' ? '1c' : 'illustrator';
+  const pop = $('#ratePop'), works = rateWorks(), prog = !works ? 'free' : S.info.program === '1c' ? '1c' : 'illustrator';
   pop.querySelectorAll('.rmode').forEach(b => {
     b.querySelector('b').textContent = roleTitle(b.dataset.mode);
     b.querySelector('span').textContent = RATE[b.dataset.mode][prog];
     b.classList.toggle('last', b.dataset.mode === (S.review || S.rateLast));
   });
   const cur = S.review && RATE[S.review];
-  $('#rateHint').textContent = (cur ? 'сейчас отвечает ' + cur.emoji + ' ' + roleTitle(S.review) + ' · ' : '')
-    + (S.atts.length ? 'оценю прикреплённую картинку' : 'сниму окно, где ты работаешь');
+  $('#rateTitle').textContent = works ? 'Оценить работу' : 'Кто отвечает';
+  pop.setAttribute('aria-label', works ? 'Оценить работу' : 'Кто отвечает');
+  $('#rateHint').textContent = (cur ? 'сейчас отвечает ' + cur.emoji + ' ' + roleTitle(S.review) + (works ? ' · ' : '') : '')
+    + (!works ? (cur ? '' : 'стиль общения в чате') : S.atts.length ? 'оценю прикреплённую картинку' : 'сниму окно, где ты работаешь');
+  $('#rateFoot').textContent = works ? 'Можно сначала написать в поле внизу, на что посмотреть, например «брови». Кто выбран, тот и отвечает дальше, можно спросить «как лучше?».'
+    : 'Кто выбран, тот и отвечает на все вопросы в чате, пока его не убрать. Без выбора отвечаю обычно.';
+  $('#rateOff').textContent = works ? 'Убрать, пусть дальше отвечает обычный репетитор' : 'Убрать роль: дальше отвечаю обычно';
   $('#rateOff').hidden = !cur;
-  $('#rateJour').hidden = !S.info.journals;
+  $('#rateJour').hidden = !S.info.journals || !works;
   const c = $('.composer'); pop.style.bottom = ((c && c.offsetHeight) || 100) + 8 + 'px';
   pop.hidden = false; $('#bRate').classList.add('on'); $('#bRate').setAttribute('aria-expanded', 'true');
   (pop.querySelector('.rmode.last') || pop.querySelector('.rmode')).focus();
@@ -2712,7 +2729,15 @@ function openRate(){
 function closeRate(){
   $('#ratePop').hidden = true; $('#bRate').classList.remove('on'); $('#bRate').setAttribute('aria-expanded', 'false');
 }
+function chooseRole(mode){  // свободный режим: без снимка и оценки, просто кто дальше отвечает
+  closeRate();
+  setStanding(mode);
+  const r = RATE[mode];
+  toast(r ? 'Дальше отвечает ' + r.emoji + ' ' + roleTitle(mode) : 'Дальше отвечаю обычно', 2600);
+  input.focus();
+}
 async function rateWork(mode){
+  if (!rateWorks()){ chooseRole(mode); return; }
   closeRate();
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
@@ -2750,9 +2775,14 @@ function renderStanding(){  // кто отвечает, видно прямо н
   const r = S.review && RATE[S.review], b = $('#bRate');
   b.classList.toggle('standing', !!r);
   b.querySelector('.remo').textContent = r ? r.emoji : '';
-  b.title = r ? 'Сейчас отвечает: ' + roleTitle(S.review) + '. Можно спросить «как лучше?». Нажми, чтобы оценить ещё раз или сменить' : 'Оценить работу';
+  const works = rateWorks();
+  b.title = r ? 'Сейчас отвечает: ' + roleTitle(S.review) + (works ? '. Можно спросить «как лучше?». Нажми, чтобы оценить ещё раз или сменить'
+                                                                    : '. Нажми, чтобы сменить')
+              : (works ? 'Оценить работу' : 'Кто отвечает: выбрать стиль общения');
+  b.setAttribute('aria-label', works ? 'Оценить работу' : 'Кто отвечает');
+  b.querySelector('.roff').title = works ? 'Убрать: дальше отвечает обычный репетитор' : 'Убрать роль: дальше отвечаю обычно';
 }
-function dropStanding(){ setStanding(null); closeRate(); toast('Дальше отвечает обычный репетитор'); }
+function dropStanding(){ setStanding(null); closeRate(); toast(rateWorks() ? 'Дальше отвечает обычный репетитор' : 'Дальше отвечаю обычно, без роли'); }
 $('#rateOff').onclick = dropStanding;
 $('#bRate').onclick = e => {
   if (e.target.closest('.roff')){ dropStanding(); return; }  // крестик в уголке

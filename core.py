@@ -29,6 +29,8 @@ from PIL import Image, ImageDraw
 
 # Чему учит репетитор. У каждой программы своя подсказка для нейросети, свой голосовой словарик
 # и свои кнопки действий: скрипты и показ мышкой есть только там, где они ничего не испортят.
+# rate: кнопка со звёздочками оценивает работу (снимок, оценка, журнал). В свободном режиме её нет:
+# та же кнопка только выбирает, кто отвечает (роли из chat_roles.txt как стиль общения).
 PROGRAMS: dict = {
     "illustrator": {
         "title": "Adobe Illustrator",
@@ -44,7 +46,18 @@ PROGRAMS: dict = {
         "actions": (),  # в 1С настоящий учёт: только объяснения и пометки на экране
         "question": "Посмотри на мой экран: что здесь происходит и что мне делать дальше?",
     },
+    "free": {
+        "title": "Свободный режим: просто общаться",
+        "prompt": "prompt_free.txt", "voice_prompt": "voice_prompt_free.txt",
+        "friend_prompt": "friend_prompt_free.txt", "review_subject": "",
+        "roles": "chat_roles.txt",
+        "rate": False,
+        "voice_snapshot": False,  # голосовая клавиша только слушает: экран показывают через F9, когда нужно
+        "actions": (),
+        "question": "Посмотри на картинку: что здесь и чем ты можешь помочь?",
+    },
 }
+CHAT_ROLE_COMMON = "common"  # раздел chat_roles.txt с общими правилами ролей в свободном разговоре
 
 
 # Кнопка «Оценить работу»: роли. Инструкция для модели собирается из трёх файлов:
@@ -106,6 +119,15 @@ def review_block(common: str, subject: str, role: str) -> str:
     if not (role or "").strip():
         return ""
     return "\n\n".join(p.strip() for p in (common, subject, role) if (p or "").strip())
+
+
+def chat_role_block(sections: dict, mode) -> str:
+    """Роль как стиль общения (свободный режим): общие правила и сама роль, без оценки работы."""
+    mode = review_mode(mode)
+    role = (sections or {}).get(mode or "", "").strip()
+    if not role:
+        return ""
+    return "\n\n".join(p for p in ((sections or {}).get(CHAT_ROLE_COMMON, "").strip(), role) if p)
 
 
 def gender_of(cfg: dict, voice_ready: bool = True) -> str:
@@ -241,7 +263,7 @@ DEFAULTS: dict = {
     "friendly": False,               # тёплый режим: общаться нежно, как близкий друг
     "history": True,                 # сохранять разговоры в папку history
     "journals": True,                # Illustrator: оценки складываются в журналы работ (папка journals)
-    "cleanup_tools": None,           # уборка диска (кнопка с метлой): None = в Illustrator да, в 1С нет
+    "cleanup_tools": None,           # уборка диска (кнопка с метлой): None = в 1С нет, в остальных режимах да
     "quarantine_days": 7,            # через сколько дней спросить про карантин: ничего не сломалось?
     "swipe_undo_seconds": 5,         # Свайпалка: сколько секунд висит плашка «Удалено · Отменить»
     "swipe_subfolders": False,       # Свайпалка: брать ли фото из подпапок
@@ -265,7 +287,7 @@ DEFAULTS: dict = {
     "price_currency": "₽",
     "show_cost": True,               # строчка «сколько стоил ответ» под каждым ответом
     "review_mode": "",               # кто сейчас отвечает: strict, soft, loving, fan или пусто
-    "program": "illustrator",        # чему учит: illustrator или 1c (1С: Зарплата и управление персоналом)
+    "program": "illustrator",        # чему учит: illustrator, 1c (1С: Зарплата и управление персоналом) или free
     "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
     "update_repo": "Diana-Fox382/repetitor",  # откуда брать обновления
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
