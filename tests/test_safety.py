@@ -137,8 +137,10 @@ class FakeBackend:
         safety.restore_from_bin(found, target)
 
 
+(C / "Documents and Settings").symlink_to(C / "Users", target_is_directory=True)  # как в настоящей Windows
 zones = safety.Zones(
-    roots=[str(C), str(D)], system_root=str(C), windows=[str(C / "Windows"), str(C / "Windows.old")],
+    roots=[str(C), str(D)], system_root=str(C),
+    windows=[str(C / "Windows"), str(C / "Windows.old"), str(C / "Documents and Settings")],
     programs=[str(C / "Program Files"), str(C / "Program Files (x86)")], program_data=[str(C / "ProgramData")],
     users=str(C / "Users"), profile=str(PROFILE),
     containers=[str(PROFILE), str(PROFILE / "AppData"), str(LOCAL), str(PROFILE / "AppData" / "Roaming"),

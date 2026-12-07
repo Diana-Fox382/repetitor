@@ -40,8 +40,9 @@ BIN_MARGIN = 0.9                              # в Корзину только �
 SPECIAL_NAMES = {"$recycle.bin", "system volume information", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
                  "dumpstack.log.tmp", "dumpstack.log"}
 # служебные папки в корне системного диска: их содержимое под запретом целиком
+# («Documents and Settings» сюда нельзя: это ссылка на C:\Users, и весь профиль стал бы «системным»)
 WINDOWS_ROOT_DIRS = ("Windows", "Windows.old", "$WINDOWS.~BT", "$Windows.~WS", "$WinREAgent", "$SysReset",
-                     "$GetCurrent", "Recovery", "Boot", "Config.Msi", "Documents and Settings", "EFI")
+                     "$GetCurrent", "Recovery", "Boot", "Config.Msi", "EFI")
 SERVICE_PROFILES = {"default", "default user", "all users", "defaultappool"}
 ONE_C_EXT = (".1cd", ".dt", ".cf", ".cfu", ".cfe", ".cfl", ".epf", ".erf", ".v8i")
 ONE_C_NAMES = {"1cestart.cfg", "1cv8log"}
@@ -151,6 +152,10 @@ class Zones:
         self.windows, self.programs, self.program_data = n(self.windows), n(self.programs), n(self.program_data)
         self.users, self.profile = norm(self.users), norm(self.profile)
         self.containers, self.own, self.one_c, self.cloud = n(self.containers), n(self.own), n(self.one_c), n(self.cloud)
+        # если запретная зона на деле ссылка, ведущая в профиль (как «Documents and Settings»),
+        # она закрыла бы весь профиль: такие зоны отбрасываем
+        keep = lambda xs: [x for x in xs if not inside(self.profile, x)]  # noqa: E731
+        self.windows, self.programs, self.program_data = keep(self.windows), keep(self.programs), keep(self.program_data)
 
     def root_of(self, path: str) -> str:
         """Корень диска, на котором лежит путь (как на диске, не в нижнем регистре). Путь сюда
