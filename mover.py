@@ -1,0 +1,630 @@
+"""Переселение на HDD (этап 4): только советы. Сам ничего не переносит.
+
+Код собирает: диски и их тип (SSD или HDD), установленные программы с размером и последним
+запуском, приложения Microsoft Store, игры Steam и Epic, службы и драйверы, папку ComfyUI.
+ИИ делит список на «оставить на SSD», «можно на HDD» и «не трогать» и подсказывает способ,
+подстраховщик проверяет весь список, итог по каждой программе самый осторожный.
+
+Жёсткие правила кода (их ИИ не отменит): программа со службой или драйвером только «не трогать»;
+способ переноса зависит от того, откуда программа (Steam переносит сам Steam, Store сами Параметры);
+то, что уже на HDD, модели не отправляется.
+"""
+from __future__ import annotations
+
+import codecs
+import json
+import logging
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import advisor
+
+log = logging.getLogger("tutor")
+IS_WINDOWS = sys.platform == "win32"
+VERDICTS = ("move_hdd", "keep_ssd", "dont_touch")          # от смелого к осторожному
+CAUTION = {v: i for i, v in enumerate(VERDICTS)}
+METHODS = ("steam_move", "store_move", "epic_move", "reinstall", "junction", "comfy_models", "none")
+RISKS = ("low", "medium", "high")
+BATCH = 40
+SIZE_BUDGET = 90.0       # секунд на подсчёт размеров папок всего
+ANTICHEAT = ("easyanticheat", "battleye", "eac", "vanguard", "nprotect", "xigncode")
+NO_SIZE = -1
+
+
+# ------------------------------------------------------------------ разбор форматов
+def parse_vdf(text: str) -> dict:
+    """Формат Valve (libraryfolders.vdf, appmanifest_*.acf): "ключ" "значение" и "ключ" { … }."""
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    pos = 0
+
+    def block():
+        nonlocal pos
+        out = {}
+        while pos < len(tokens):
+            s, br = tokens[pos]
+            if br == "}":
+                pos += 1
+                return out
+            if br == "{":  # скобка без ключа: пропускаем
+                pos += 1
+                block()
+                continue
+            key = s
+            pos += 1
+            if pos >= len(tokens):
+                break
+            s2, br2 = tokens[pos]
+            if br2 == "{":
+                pos += 1
+                out[key] = block()
+            else:
+                out[key] = s2.replace("\\\\", "\\")
+                pos += 1
+        return out
+    return block()
+
+
+def rot13(s: str) -> str:
+    return codecs.decode(s, "rot13")
+
+
+KNOWN_GUIDS = {
+    "{6D809377-6AF0-444B-8957-A3773F02200E}": "ProgramW6432",
+    "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}": "ProgramFiles(x86)",
+    "{905E63B6-C1BF-494E-B29C-65B732D3D21A}": "ProgramFiles",
+    "{F38BF404-1D43-42F2-9305-67DE0B28FC23}": "SystemRoot",
+    "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}": "SystemRoot\\System32",
+}
+
+
+def userassist_path(name: str, env=None) -> str:
+    """Имя из UserAssist (уже без ROT13): {GUID}\\App\\x.exe → настоящий путь."""
+    env = env if env is not None else os.environ
+    m = re.match(r"(\{[0-9A-Fa-f-]{36}\})(.*)", name)
+    if m:
+        var = KNOWN_GUIDS.get(m.group(1).upper())
+        if not var:
+            return ""
+        if "\\" in var:
+            v, rest = var.split("\\", 1)
+            base = env.get(v, "") + "\\" + rest
+        else:
+            base = env.get(var) or (env.get("ProgramFiles", "") if var == "ProgramW6432" else "")
+        return (base + m.group(2)) if base else ""
+    return name if re.match(r"[A-Za-z]:\\", name) else ""
+
+
+def filetime_to_unix(ft: int) -> float:
+    return (ft - 116444736000000000) / 10_000_000 if ft > 116444736000000000 else 0.0
+
+
+def parse_userassist_value(data: bytes) -> float:
+    """Время последнего запуска из 72-байтной записи UserAssist (Windows 7 и новее)."""
+    if len(data) >= 68:
+        return filetime_to_unix(struct.unpack_from("<Q", data, 60)[0])
+    return 0.0
+
+
+def service_path(cmd: str) -> str:
+    """Путь к файлу из командной строки службы или драйвера."""
+    s = (cmd or "").strip()
+    if not s:
+        return ""
+    if s.startswith('"'):
+        s = s[1:].split('"', 1)[0]
+    else:
+        m = re.match(r"(.+?\.(?:exe|sys|dll))\b", s, re.I)
+        s = m.group(1) if m else s.split(" ")[0]
+    root = os.environ.get("SystemRoot", "C:\\Windows")
+    s = re.sub(r"^\\\?\?\\", "", s)
+    s = re.sub(r"^\\SystemRoot\\", lambda m: root + "\\", s, flags=re.I)
+    if re.match(r"^system32\\", s, re.I):
+        s = root + "\\" + s
+    return s
+
+
+def inside(path: str, folder: str) -> bool:
+    if not path or not folder or len(folder) < 4:
+        return False
+    p = os.path.normcase(os.path.normpath(path))
+    f = os.path.normcase(os.path.normpath(folder)).rstrip("\\/")
+    return p == f or p.startswith(f + os.sep)
+
+
+def drive_of(path: str) -> str:
+    m = re.match(r"([A-Za-z]:)", path or "")
+    return m.group(1).upper() if m else ""
+
+
+def tree_size(path: str, deadline: float) -> int:
+    """Размер папки без перехода по ссылкам. Не успели: NO_SIZE."""
+    total, stack = 0, [path]
+    while stack:
+        if time.monotonic() > deadline:
+            return NO_SIZE
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    try:
+                        if e.is_symlink():
+                            continue
+                        if e.is_dir(follow_symlinks=False):
+                            if IS_WINDOWS and e.stat(follow_symlinks=False).st_file_attributes & 0x400:
+                                continue  # точка соединения
+                            stack.append(e.path)
+                        else:
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def has_anticheat(path: str) -> bool:
+    try:
+        names = [n.lower() for n in os.listdir(path)]
+    except OSError:
+        return False
+    return any(any(a in n for a in ANTICHEAT) for n in names)
+
+
+# ------------------------------------------------------------------ сбор (Windows)
+def _ps_json(script: str, timeout: float = 60):
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                            "[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script],
+                           capture_output=True, timeout=timeout, creationflags=0x08000000)
+        out = r.stdout.decode("utf-8", "replace").strip()
+        if not out:
+            return []
+        data = json.loads(out)
+        return data if isinstance(data, list) else [data]
+    except Exception:
+        log.exception("powershell")
+        return []
+
+
+PS_DISKS = ("Get-Partition | Where-Object DriveLetter | ForEach-Object { $p=$_; "
+            "$d=Get-PhysicalDisk | Where-Object { $_.DeviceId -eq [string]$p.DiskNumber }; "
+            "[pscustomobject]@{letter=[string]$p.DriveLetter; media=[string]$d.MediaType; bus=[string]$d.BusType; "
+            "model=[string]$d.FriendlyName} } | ConvertTo-Json -Compress")
+
+
+def disks() -> list[dict]:
+    out = []
+    raw = _ps_json(PS_DISKS) if IS_WINDOWS else []
+    for d in raw:
+        letter = (d.get("letter") or "").strip().upper()
+        if not letter:
+            continue
+        media = (d.get("media") or "").upper()
+        kind = "SSD" if media == "SSD" or (d.get("bus") or "").upper() == "NVME" else "HDD" if media == "HDD" else "?"
+        try:
+            u = shutil.disk_usage(letter + ":\\")
+            total, free = u.total, u.free
+        except OSError:
+            total = free = 0
+        out.append({"letter": letter + ":", "kind": kind, "model": d.get("model") or "", "total": total, "free": free})
+    return out
+
+
+def registry_programs() -> list[dict]:
+    if not IS_WINDOWS:
+        return []
+    import winreg
+    out, seen = [], set()
+    roots = [(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+             (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+             (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall")]
+    for hive, key in roots:
+        try:
+            k = winreg.OpenKey(hive, key)
+        except OSError:
+            continue
+        with k:
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                try:
+                    sub = winreg.EnumKey(k, i)
+                    with winreg.OpenKey(k, sub) as s:
+                        def g(name, default=""):
+                            try:
+                                return winreg.QueryValueEx(s, name)[0]
+                            except OSError:
+                                return default
+                        name = str(g("DisplayName") or "").strip()
+                        if not name or g("SystemComponent", 0) == 1 or g("ParentKeyName") \
+                                or str(g("ReleaseType")) in ("Update", "Hotfix", "Security Update") \
+                                or sub.startswith("Steam App "):
+                            continue
+                        loc = str(g("InstallLocation") or "").strip().strip('"')
+                        if not loc:
+                            icon = str(g("DisplayIcon") or "").split(",")[0].strip().strip('"')
+                            loc = os.path.dirname(icon) if icon.lower().endswith(".exe") else ""
+                        key_ = (name.lower(), os.path.normcase(loc))
+                        if key_ in seen:
+                            continue
+                        seen.add(key_)
+                        est = g("EstimatedSize", 0)
+                        out.append({"kind": "program", "name": name, "publisher": str(g("Publisher") or ""),
+                                    "version": str(g("DisplayVersion") or ""), "location": loc,
+                                    "installed": str(g("InstallDate") or ""),
+                                    "est_size": int(est) * 1024 if isinstance(est, int) else 0})
+                except OSError:
+                    continue
+    return out
+
+
+PS_STORE = ("Get-AppxPackage | Where-Object { -not $_.IsFramework -and $_.SignatureKind -eq 'Store' } | "
+            "Select-Object Name,PackageFamilyName,InstallLocation,Version | ConvertTo-Json -Compress")
+
+
+def store_apps() -> list[dict]:
+    out = []
+    for a in _ps_json(PS_STORE) if IS_WINDOWS else []:
+        name = str(a.get("Name") or "")
+        if not name:
+            continue
+        pretty = re.sub(r"^[A-Za-z0-9]+\.", "", name).replace(".", " ")
+        out.append({"kind": "store", "name": pretty, "publisher": name.split(".")[0], "version": str(a.get("Version") or ""),
+                    "location": str(a.get("InstallLocation") or ""), "installed": ""})
+    return out
+
+
+def steam_root() -> str:
+    if not IS_WINDOWS:
+        return ""
+    import winreg
+    for hive, key in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Valve\Steam")):
+        try:
+            with winreg.OpenKey(hive, key) as k:
+                for v in ("SteamPath", "InstallPath"):
+                    try:
+                        p = winreg.QueryValueEx(k, v)[0]
+                        if p and os.path.isdir(p):
+                            return os.path.normpath(p)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return ""
+
+
+def steam_games(root: str) -> list[dict]:
+    """Игры из всех библиотек Steam. Последний запуск из appmanifest (LastPlayed), а если нет, из localconfig.vdf."""
+    if not root:
+        return []
+    libs = [root]
+    try:
+        with open(os.path.join(root, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+            lf = parse_vdf(f.read()).get("libraryfolders", {})
+        for v in lf.values():
+            p = v.get("path") if isinstance(v, dict) else v if isinstance(v, str) and ":" in v else ""
+            if p and os.path.normcase(p) not in map(os.path.normcase, libs):
+                libs.append(os.path.normpath(p))
+    except OSError:
+        pass
+    played = {}
+    try:
+        for uid in os.listdir(os.path.join(root, "userdata")):
+            try:
+                with open(os.path.join(root, "userdata", uid, "config", "localconfig.vdf"), encoding="utf-8",
+                          errors="replace") as f:
+                    cfg = parse_vdf(f.read())
+            except OSError:
+                continue
+            apps = (cfg.get("UserLocalConfigStore", {}).get("Software", {}).get("Valve", {}).get("Steam", {})
+                    .get("apps", {}))
+            for appid, a in apps.items():
+                if isinstance(a, dict) and str(a.get("LastPlayed", "")).isdigit():
+                    played[appid] = max(played.get(appid, 0), int(a["LastPlayed"]))
+    except OSError:
+        pass
+    out = []
+    for lib in libs:
+        sa = os.path.join(lib, "steamapps")
+        try:
+            names = os.listdir(sa)
+        except OSError:
+            continue
+        for n in names:
+            if not (n.startswith("appmanifest_") and n.endswith(".acf")):
+                continue
+            try:
+                with open(os.path.join(sa, n), encoding="utf-8", errors="replace") as f:
+                    st = parse_vdf(f.read()).get("AppState", {})
+            except OSError:
+                continue
+            appid, name = st.get("appid", ""), st.get("name", "")
+            if not name or appid == "228980":  # Steamworks Common Redistributables
+                continue
+            last = int(st.get("LastPlayed") or 0) or played.get(appid, 0)
+            size = int(st.get("SizeOnDisk") or 0)
+            out.append({"kind": "steam", "name": name, "publisher": "Steam", "version": "",
+                        "location": os.path.join(sa, "common", st.get("installdir", "")), "installed": "",
+                        "size": size or None, "last_used": float(last) if last else 0.0, "appid": appid})
+    return out
+
+
+def epic_games(env=None) -> list[dict]:
+    env = env if env is not None else os.environ
+    d = os.path.join(env.get("ProgramData", "C:\\ProgramData"), "Epic", "EpicGamesLauncher", "Data", "Manifests")
+    out = []
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    for n in names:
+        if not n.endswith(".item"):
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not m.get("DisplayName") or not m.get("InstallLocation"):
+            continue
+        out.append({"kind": "epic", "name": m["DisplayName"], "publisher": "Epic Games", "version": m.get("AppVersionString", ""),
+                    "location": m["InstallLocation"], "installed": "", "size": int(m.get("InstallSize") or 0) or None})
+    return out
+
+
+def userassist() -> dict[str, float]:
+    """Путь к .exe → время последнего запуска (из реестра пользователя, без прав администратора)."""
+    if not IS_WINDOWS:
+        return {}
+    import winreg
+    out = {}
+    base = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as k:
+            guids = [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+    except OSError:
+        return {}
+    for g in guids:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + "\\" + g + "\\Count") as c:
+                for i in range(winreg.QueryInfoKey(c)[1]):
+                    name, data, _ = winreg.EnumValue(c, i)
+                    path = userassist_path(rot13(name))
+                    t = parse_userassist_value(data) if isinstance(data, bytes) else 0.0
+                    if path and t:
+                        key = os.path.normcase(path)
+                        out[key] = max(out.get(key, 0.0), t)
+        except OSError:
+            continue
+    return out
+
+
+PS_SERVICES = ("$s=Get-CimInstance Win32_Service | Select-Object Name,DisplayName,PathName,@{n='kind';e={'service'}};"
+               "$d=Get-CimInstance Win32_SystemDriver | Select-Object Name,DisplayName,PathName,@{n='kind';e={'driver'}};"
+               "@($s)+@($d) | ConvertTo-Json -Compress")
+
+
+def services() -> list[dict]:
+    out = []
+    for s in _ps_json(PS_SERVICES, 90) if IS_WINDOWS else []:
+        p = service_path(str(s.get("PathName") or ""))
+        if p:
+            out.append({"name": str(s.get("DisplayName") or s.get("Name") or ""), "kind": s.get("kind", "service"), "path": p})
+    return out
+
+
+def find_comfyui(env=None, roots=None) -> list[str]:
+    """Папки ComfyUI с моделями: в корнях дисков и в профиле, не глубже двух уровней."""
+    env = env if env is not None else os.environ
+    if roots is None:
+        roots = [f"{chr(c)}:\\" for c in range(ord("C"), ord("Z") + 1) if os.path.isdir(f"{chr(c)}:\\")] if IS_WINDOWS else []
+        prof = env.get("USERPROFILE")
+        if prof:
+            roots += [prof, os.path.join(prof, "Desktop"), os.path.join(prof, "Documents"), os.path.join(prof, "Downloads")]
+    found = []
+
+    def look(d, depth):
+        try:
+            with os.scandir(d) as it:
+                subs = [e for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith(("$", "."))]
+        except OSError:
+            return
+        for e in subs:
+            if e.name.lower() == "comfyui" and os.path.isdir(os.path.join(e.path, "models")):
+                found.append(e.path)
+            elif depth < 2 and e.name.lower() not in ("windows", "program files", "program files (x86)", "programdata",
+                                                       "appdata", "system volume information"):
+                look(e.path, depth + 1)
+    for r in roots:
+        look(r, 0)
+    return list(dict.fromkeys(os.path.normpath(p) for p in found))
+
+
+# ------------------------------------------------------------------ сборка списка
+def collect(progress=lambda text: None, should_stop=lambda: False, size_budget: float = SIZE_BUDGET) -> dict:
+    progress("Смотрю диски…")
+    ds = disks()
+    kinds = {d["letter"]: d["kind"] for d in ds}
+    progress("Читаю список программ…")
+    items = registry_programs()
+    progress("Смотрю Steam, Epic и Microsoft Store…")
+    items += steam_games(steam_root()) + epic_games() + store_apps()
+    for p in find_comfyui():
+        items.append({"kind": "comfyui", "name": "ComfyUI (модели)", "publisher": "", "version": "",
+                      "location": os.path.join(p, "models"), "installed": ""})
+    progress("Смотрю службы и драйверы…")
+    svc = services()
+    ua = userassist()
+    return finish(items, ds, kinds, svc, ua, progress, should_stop, size_budget)
+
+
+def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambda: False, size_budget=SIZE_BUDGET) -> dict:
+    """Досчитать размеры, последний запуск, службы; разобрать, что уже на HDD."""
+    # вложенные дубликаты: одна папка у двух записей реестра (бывает у наборов программ)
+    seen = {}
+    uniq = []
+    for it in items:
+        loc = it.get("location") or ""
+        key = (it["kind"], os.path.normcase(os.path.normpath(loc))) if loc else (it["kind"], it["name"].lower())
+        if key in seen:
+            continue
+        seen[key] = it
+        uniq.append(it)
+    items = uniq
+    need = [it for it in items if it.get("size") is None and it.get("location") and os.path.isdir(it["location"])
+            and it["kind"] != "store"]
+    progress(f"Считаю размеры ({len(need)} папок)…")
+    deadline = time.monotonic() + size_budget
+    with ThreadPoolExecutor(6) as ex:
+        sizes = list(ex.map(lambda it: NO_SIZE if should_stop() else tree_size(it["location"], deadline), need))
+    for it, s in zip(need, sizes):
+        it["size"] = s if s != NO_SIZE else (it.get("est_size") or None)
+    for i, it in enumerate(items):
+        it["id"] = str(i)
+        loc = it.get("location") or ""
+        if it.get("size") is None:
+            it["size"] = it.get("est_size") or None
+        it["drive"] = drive_of(loc)
+        it["media"] = kinds.get(it["drive"], "?") if it["drive"] else "?"
+        if not it.get("last_used"):
+            t = max((v for p, v in ua.items() if inside(p, loc)), default=0.0) if loc else 0.0
+            it["last_used"] = t
+        tied = [s for s in svc if loc and inside(s["path"], loc)]
+        it["services"] = sorted({s["name"] for s in tied if s["kind"] == "service"})[:5]
+        it["drivers"] = sorted({s["name"] for s in tied if s["kind"] == "driver"})[:5]
+        it["anticheat"] = bool(loc) and it["kind"] in ("steam", "epic", "program") and has_anticheat(loc)
+        it.pop("est_size", None)
+    return {"disks": ds, "items": items, "has_hdd": any(d["kind"] == "HDD" for d in ds),
+            "has_ssd": any(d["kind"] == "SSD" for d in ds)}
+
+
+def fmt_date(t: float) -> str:
+    return time.strftime("%d.%m.%Y", time.localtime(t)) if t else "неизвестно"
+
+
+def candidates(items: list[dict]) -> list[dict]:
+    """Что отправить модели: всё, что не на HDD (на SSD или где диск неизвестен)."""
+    return [it for it in items if it.get("media") != "HDD"]
+
+
+def for_model(it: dict) -> dict:
+    gb = lambda n: round(n / 1024 ** 3, 2) if n else None
+    d = {"id": it["id"], "name": it["name"], "kind": it["kind"], "publisher": it.get("publisher") or None,
+         "location": it.get("location") or None, "disk": it.get("drive") or None, "disk_type": it.get("media"),
+         "size_gb": gb(it.get("size")), "last_used": fmt_date(it.get("last_used") or 0),
+         "installed": it.get("installed") or None, "services": it.get("services") or None,
+         "drivers": it.get("drivers") or None, "anticheat": it.get("anticheat") or None}
+    return {k: v for k, v in d.items() if v is not None}
+
+
+# ------------------------------------------------------------------ ответы моделей
+def _items_of(d: dict | None, guard: bool) -> list[dict] | None:
+    if not d or not isinstance(d.get("items"), list):
+        return None
+    out = []
+    for x in d["items"]:
+        if not isinstance(x, dict) or x.get("verdict") not in VERDICTS:
+            continue
+        rec = {"id": str(x.get("id", "")), "verdict": x["verdict"],
+               "reason": str(x.get("reason") or x.get("issue") or "").strip()[:500]}
+        if not guard:
+            rec["method"] = x.get("method") if x.get("method") in METHODS else "none"
+            rec["risk"] = x.get("risk") if x.get("risk") in RISKS else "medium"
+        out.append(rec)
+    return out
+
+
+def fixed_method(it: dict, method: str) -> str:
+    """Способ, который на самом деле подходит программе (его ИИ не выбирает)."""
+    k = it["kind"]
+    if k == "steam":
+        return "steam_move"
+    if k == "store":
+        return "store_move"
+    if k == "epic":
+        return "epic_move"
+    if k == "comfyui":
+        return "comfy_models"
+    return method if method in ("reinstall", "junction") else "reinstall"
+
+
+def merge(it: dict, adv: dict | None, grd: dict | None, guard_on: bool, guard_failed: bool) -> dict:
+    """Итог по одной программе: самый осторожный вердикт и жёсткие правила."""
+    notes = []
+    if adv is None:
+        verdict, method, risk, reason = "keep_ssd", "none", "medium", "Советчик про неё ничего не сказал."
+    else:
+        verdict, method, risk, reason = adv["verdict"], adv["method"], adv["risk"], adv["reason"]
+    if grd and CAUTION[grd["verdict"]] > CAUTION[verdict]:
+        verdict = grd["verdict"]
+    if guard_on and guard_failed and verdict == "move_hdd":
+        verdict = "keep_ssd"
+        notes.append("Подстраховщик не смог проверить список, поэтому переносить не советую.")
+    if it.get("services") or it.get("drivers"):
+        verdict = "dont_touch"
+        notes.append("У программы есть " + ", ".join(filter(None, [
+            ("службы: " + ", ".join(it["services"])) if it.get("services") else "",
+            ("драйверы: " + ", ".join(it["drivers"])) if it.get("drivers") else ""])) + ". Такие не переносят.")
+    if verdict == "move_hdd":
+        method = fixed_method(it, method)
+        if it.get("anticheat") and method == "junction":
+            method = "reinstall"
+    else:
+        method = "none"
+    freed = (it.get("size") or 0) if verdict == "move_hdd" else 0
+    return {"verdict": verdict, "method": method, "risk": risk, "reason": reason, "notes": notes,
+            "guard": grd, "advisor_verdict": adv["verdict"] if adv else None, "freed": freed}
+
+
+def advise(cfg: dict, prompts: dict, items: list[dict], progress=lambda t: None, should_stop=lambda: False) -> dict:
+    """Пачками по BATCH: советчик, потом подстраховщик на ту же пачку."""
+    usage = {"advisor": [], "guard": []}
+    mode = str(cfg.get("guard_mode") or "risky")
+    mode = mode if mode in advisor.GUARD_MODES else "risky"
+    acfg = advisor.role_cfg(cfg, "advisor") | {"max_tokens": 8000}
+    gcfg = advisor.role_cfg(cfg, "guard") | {"max_tokens": 8000}
+    ctx = "Диски: " + json.dumps(cfg.get("_disks", []), ensure_ascii=False) + \
+        "\nКуда переносить на HDD: " + (cfg.get("_target") or "не задано")
+    adv_all, grd_all, errors, guard_failed_ids = {}, {}, [], set()
+    batches = [items[i:i + BATCH] for i in range(0, len(items), BATCH)]
+    for n, batch in enumerate(batches, 1):
+        if should_stop():
+            break
+        progress(f"Советчик смотрит программы: часть {n} из {len(batches)}…")
+        text = ctx + "\n\nПрограммы:\n" + json.dumps([for_model(it) for it in batch], ensure_ascii=False)
+        got = advisor._ask_json(acfg, prompts["mover"], text, None, lambda d: _items_of(d, False) or None,
+                                usage["advisor"], should_stop)
+        if got is None:
+            errors.append(f"Часть {n}: советчик ответил не по формату.")
+            continue
+        for x in got:
+            adv_all[x["id"]] = x
+        bold = any(x["verdict"] == "move_hdd" for x in got)
+        if mode == "off" or (mode == "risky" and not bold) or should_stop():
+            continue
+        progress(f"Подстраховщик проверяет: часть {n} из {len(batches)}…")
+        gtext = text + "\n\nМнение советчика:\n" + json.dumps(got, ensure_ascii=False)
+        g = advisor._ask_json(gcfg, prompts["mover_guard"], gtext, None, lambda d: _items_of(d, True) or None,
+                              usage["guard"], should_stop)
+        if g is None:
+            guard_failed_ids.update(it["id"] for it in batch)
+            errors.append(f"Часть {n}: подстраховщик не ответил, переносить из неё ничего не советую.")
+            continue
+        for x in g:
+            grd_all[x["id"]] = x
+    results = {}
+    for it in items:
+        results[it["id"]] = merge(it, adv_all.get(it["id"]), grd_all.get(it["id"]), mode != "off",
+                                  it["id"] in guard_failed_ids)
+    return {"results": results, "errors": errors, "usage": usage}
+
+
+def default_target(disks_: list[dict]) -> str:
+    hdd = sorted((d for d in disks_ if d["kind"] == "HDD"), key=lambda d: -d["free"])
+    return hdd[0]["letter"] + "\\Программы" if hdd else ""

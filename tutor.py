@@ -40,7 +40,8 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
-                "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out")
+                "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
+                "hdd_target_dir")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -85,6 +86,7 @@ try:
     import illustrator
     import instance
     import mouse
+    import mover
     import overlay
     import safety
     import shellmenu
@@ -137,6 +139,7 @@ class Api:
         self._cleaner = None
         self._drop_hooked = False
         self._pending_ask: list[str] = []  # пути из меню правой кнопки, пока окно не готово
+        self._mover = {"running": False, "stop": threading.Event(), "last": None}  # переселение на HDD
         self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы)
         self._adv_lock = threading.Lock()
         self._swiper = None         # Свайпалка: открытая папка с фото        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
@@ -1774,6 +1777,84 @@ class Api:
         j = self._adv.get(str(job))
         if j:
             j["stop"].set()
+        return {"ok": True}
+
+    # ------------------------------------------------------------ переселение на HDD (этап 4): только советы
+    def mover_state(self) -> dict:
+        """Последний разбор (он живёт, пока открыт Репетитор) и идёт ли новый."""
+        return {"running": self._mover["running"], "last": self._mover["last"]}
+
+    def mover_start(self) -> dict:
+        if not self._cleanup_on():
+            return {"error": "Уборка выключена в настройках."}
+        if core.needs_setup(self._cfg):
+            return {"error": "Сначала укажи модель и ключ в настройках."}
+        if self._mover["running"]:
+            return {"error": "Уже смотрю, подожди немного."}
+        self._mover["running"] = True
+        self._mover["stop"].clear()
+        threading.Thread(target=self._mover_worker, daemon=True).start()
+        return {"ok": True}
+
+    def mover_stop(self) -> dict:
+        self._mover["stop"].set()
+        return {"ok": True}
+
+    def _mover_worker(self) -> None:
+        stop = self._mover["stop"].is_set
+        progress = lambda text: self._js("moverProgress", text)
+        try:
+            data = mover.collect(progress, stop)
+            target = str(self._cfg.get("hdd_target_dir") or "").strip() or mover.default_target(data["disks"])
+            cands = mover.candidates(data["items"])
+            res = {"results": {}, "errors": [], "usage": {}}
+            if not data["has_hdd"]:
+                res["errors"].append("HDD не нашёлся: переносить некуда. Если он есть, проверь, что у него есть буква диска.")
+            elif cands and not stop():
+                prompts = {k: (APP_DIR / f).read_text("utf-8") for k, f in
+                           (("mover", "mover_prompt.txt"), ("mover_guard", "mover_guard_prompt.txt"))}
+                cfg = self._cfg | {"_disks": [{k: d[k] for k in ("letter", "kind")} | {"free_gb": round(d["free"] / 1024 ** 3)}
+                                              for d in data["disks"]], "_target": target}
+                res = mover.advise(cfg, prompts, cands, progress, stop)
+            spent = self._adv_spent(res.pop("usage", {}) or {})
+            rows = []
+            for it in data["items"]:
+                r = res["results"].get(it["id"])
+                if it.get("media") == "HDD":
+                    r = {"verdict": "on_hdd", "method": "none", "risk": "", "reason": "Уже на HDD.", "notes": [],
+                         "guard": None, "advisor_verdict": None, "freed": 0}
+                elif r is None:
+                    r = {"verdict": "unknown", "method": "none", "risk": "", "reason": "Не разобрано.", "notes": [],
+                         "guard": None, "advisor_verdict": None, "freed": 0}
+                rows.append({k: it.get(k) for k in ("id", "name", "publisher", "kind", "location", "drive", "media",
+                                                     "size", "last_used", "services", "drivers", "anticheat", "appid")}
+                            | {"last_text": mover.fmt_date(it.get("last_used") or 0)} | r)
+            rows.sort(key=lambda r: (-(r["freed"] or 0), -(r["size"] or 0)))
+            sent = [mover.for_model(it) for it in cands] if data["has_hdd"] else []
+            last = {"disks": data["disks"], "rows": rows, "target": target, "errors": res["errors"], "spent": spent,
+                    "freed": sum(r["freed"] or 0 for r in rows), "time": time.time(), "stopped": stop(), "sent": sent}
+            self._mover["last"] = last
+            self._js("moverDone", last)
+        except core.ApiError as e:
+            self._js("moverDone", {"error": str(e)})
+        except Exception as e:
+            log.exception("mover")
+            self._js("moverDone", {"error": f"Не получилось: {e}"})
+        finally:
+            self._mover["running"] = False
+
+    OPEN_URIS = {"store": "ms-settings:appsfeatures", "apps": "ms-settings:appsfeatures",
+                 "steam": "steam://open/games", "epic": "com.epicgames.launcher://"}
+
+    def mover_open(self, what: str) -> dict:
+        """Открыть нужное место: Параметры → Приложения, Steam или Epic. Только из списка."""
+        uri = self.OPEN_URIS.get(str(what))
+        if not uri:
+            return {"error": "Неизвестно, что открыть."}
+        try:
+            os.startfile(uri)  # type: ignore[attr-defined]
+        except Exception as e:
+            return {"error": f"Не открылось: {e}"}
         return {"ok": True}
 
     def shell_menu(self, on=None) -> dict:

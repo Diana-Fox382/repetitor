@@ -268,6 +268,34 @@ textarea::placeholder{color:#7d767b}
 .acard.done{opacity:.7}
 .athink{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid var(--muted);border-top-color:transparent;animation:spin 1s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
+/* Переселение на HDD */
+#mover{position:fixed;inset:0;z-index:34;display:none;align-items:flex-start;justify-content:center;padding:28px 12px;overflow:auto;background:rgba(12,11,12,.6)}
+#mover.open{display:flex}
+#mover .card{max-width:720px}
+#mvDisks{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.mvdisk{padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:12.5px}
+.mvdisk b{margin-right:4px}
+.mvdisk .k{font-size:11px;padding:1px 6px;border-radius:999px;margin-left:4px;background:var(--panel3)}
+#mvProg{font-size:13px;color:var(--muted);margin:8px 0}
+#mvProg[hidden],#mvBody[hidden]{display:none}
+#mvTotal{font-size:14px;font-weight:700;margin:4px 0 8px}
+#mvList{display:flex;flex-direction:column;gap:5px}
+.mvrow{border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:12.5px}
+.mvhead{display:grid;grid-template-columns:1fr 72px 84px auto;gap:8px;align-items:center;padding:7px 10px;cursor:pointer}
+.mvhead b{font-weight:600;word-break:break-word}
+.mvhead small{display:block;color:var(--muted);font-size:11px;word-break:break-all}
+.mvhead .num{text-align:right;color:var(--muted)}
+.mvmore{padding:0 10px 10px;line-height:1.5}
+.mvmore[hidden]{display:none}
+.mvmore .how{margin-top:6px;padding:8px 10px;border-radius:9px;border:1px dashed var(--accent);white-space:pre-wrap}
+.mvmore pre{white-space:pre-wrap;font-size:11.5px;background:var(--panel3);padding:8px;border-radius:8px;margin:6px 0}
+.mvmore .btn{margin-top:6px;padding:5px 10px;font-size:12.5px}
+.vtag.move_hdd{background:rgba(88,190,120,.16);color:#6fd394;border-color:rgba(88,190,120,.45)}
+.vtag.keep_ssd{background:rgba(120,160,230,.15);color:#8fb2ee;border-color:rgba(120,160,230,.45)}
+.vtag.dont_touch{background:rgba(232,137,159,.15);color:#ec93a8;border-color:rgba(232,137,159,.5)}
+.vtag.on_hdd,.vtag.unknown{background:var(--panel3);color:var(--muted)}
+#mover details{margin-top:10px;font-size:12px;color:var(--muted)}
+#mover details pre{white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto;font-size:11px;background:var(--panel3);padding:8px;border-radius:8px}
 /* куда бросить файл: к вопросу или советчику */
 #dropZones{position:fixed;inset:0;z-index:60;display:none;gap:10px;padding:14px;pointer-events:none}
 .dropping.advdrop #dropZones{display:flex}
@@ -465,7 +493,7 @@ body.voice .act[data-act=speak]{display:grid}
 <div class="cmenu" id="cleanMenu" hidden>
   <button type="button" data-clean="advisor"><i>🔎</i><span>Что это за файл?</span></button>
   <button type="button" data-clean="swipe"><i>🖼️</i><span>Свайпалка для фото</span></button>
-  <button type="button" data-clean="mover" disabled><i>💾</i><span>Переселение на HDD</span><small>скоро</small></button>
+  <button type="button" data-clean="mover"><i>💾</i><span>Переселение на HDD</span></button>
   <button type="button" data-clean="quarantine"><i>🧺</i><span>Карантин и журнал действий</span></button>
 </div>
 
@@ -574,6 +602,25 @@ body.voice .act[data-act=speak]{display:grid}
     <div id="advSum" hidden></div>
     <div id="advList"></div>
     <div class="btns"><button class="btn primary" id="advClose" type="button">Закрыть</button></div>
+  </div>
+</div>
+
+<div id="mover">
+  <div class="card">
+    <h3>Переселение на HDD</h3>
+    <p class="sub">Репетитор соберёт список программ и игр с размерами и датами запуска, советчик разделит их на «оставить на SSD», «можно на HDD» и «не трогать», а подстраховщик проверит. Сам Репетитор ничего не переносит: только подсказывает, как это сделать. Модели уходит список программ (названия, папки, размеры, даты запуска, службы), без содержимого файлов.</p>
+    <div id="mvDisks"></div>
+    <div class="crow"><button class="btn primary" id="mvGo" type="button">Посмотреть программы</button><button class="btn" id="mvStop" type="button" hidden>Остановить</button></div>
+    <div id="mvProg" hidden></div>
+    <div id="mvBody" hidden>
+      <div id="mvTotal"></div>
+      <div class="ctabs" id="mvTabs"></div>
+      <div id="mvList"></div>
+      <div class="cnote" id="mvErr" hidden><span id="mvErrText"></span></div>
+      <div class="aspent" id="mvSpent"></div>
+      <details><summary>Что отправлено</summary><pre id="mvSent"></pre></details>
+    </div>
+    <div class="btns"><button class="btn primary" id="mvClose" type="button">Закрыть</button></div>
   </div>
 </div>
 
@@ -715,6 +762,8 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="sGuardMode">Подстраховщик (второе мнение)</label>
       <select id="sGuardMode"><option value="risky">когда предлагают удалить или не уверены</option><option value="always">всегда</option><option value="off">не звать</option></select>
       <small>Вторая модель ищет, где первая могла ошибиться. Итог берётся самый осторожный из двух. Лучше, если это другая модель.</small></div>
+    <div class="f"><label for="sHddDir">Переселение: куда ставить программы на HDD</label><input id="sHddDir" placeholder="пусто: самый свободный HDD, папка «Программы»" spellcheck="false">
+      <small>Эта папка подставляется в подсказки «как перенести».</small></div>
     <div class="f"><label for="sGuardModel">Подстраховщик: своя модель</label><input id="sGuardModel" placeholder="пусто: та же, что у репетитора" spellcheck="false"></div>
     <div class="f"><label for="sGuardUrl">Подстраховщик: адрес и ключ</label><div class="trio"><input id="sGuardUrl" placeholder="адрес (пусто: общий)" spellcheck="false"><input id="sGuardKey" type="password" placeholder="ключ (пусто: общий)" spellcheck="false" autocomplete="off"></div></div>
     <div class="f"><label for="sGuardPin">Подстраховщик: цена за миллион токенов, вход и выход</label><div class="trio"><input id="sGuardPin" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sGuardPout" inputmode="decimal" placeholder="выход" spellcheck="false"></div></div>
@@ -1490,6 +1539,7 @@ async function openSettings(){
   $('#sGuardMode').value = ['risky', 'always', 'off'].indexOf(s.guard_mode) >= 0 ? s.guard_mode : 'risky';
   $('#sGuardModel').value = s.guard_model || ''; $('#sGuardUrl').value = s.guard_base_url || ''; $('#sGuardKey').value = s.guard_api_key || '';
   $('#sGuardPin').value = price(s.guard_price_in); $('#sGuardPout').value = price(s.guard_price_out);
+  $('#sHddDir').value = s.hdd_target_dir || '';
   shellSync();
   $('#sSpend').textContent = spendText(s.spend, Number(s.price_in) > 0 || Number(s.price_out) > 0);
   syncEngine(); syncGender();
@@ -1537,7 +1587,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           advisor_price_out: $('#sAdvPout').value.trim(), guard_mode: $('#sGuardMode').value,
                           guard_model: $('#sGuardModel').value.trim(), guard_base_url: $('#sGuardUrl').value.trim(),
                           guard_api_key: $('#sGuardKey').value.trim(), guard_price_in: $('#sGuardPin').value.trim(),
-                          guard_price_out: $('#sGuardPout').value.trim()}, voiceForm());
+                          guard_price_out: $('#sGuardPout').value.trim(), hdd_target_dir: $('#sHddDir').value.trim()}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1934,6 +1984,7 @@ $('#cleanMenu').addEventListener('click', e => {
   if (b.dataset.clean === 'quarantine') openClean('q');
   if (b.dataset.clean === 'swipe') openSwipeStart();
   if (b.dataset.clean === 'advisor') openAdv();
+  if (b.dataset.clean === 'mover') openMover();
 });
 async function openClean(tab){
   if (!api()) return;
@@ -2262,6 +2313,106 @@ async function shellSync(on){
 }
 $('#sShell').onchange = () => shellSync($('#sShell').checked);
 
+/* ---------- Переселение на HDD ---------- */
+// Только советы: кнопки открывают нужное место (Steam, Параметры), а переносит человек сам.
+const MV = {tab: 'move_hdd', last: null};
+const MV_TITLE = {move_hdd: 'Можно на HDD', keep_ssd: 'Оставить на SSD', dont_touch: 'Не трогать', on_hdd: 'Уже на HDD', unknown: 'Не разобрано'};
+const MV_KIND = {program: '', steam: 'Steam', epic: 'Epic', store: 'Microsoft Store', comfyui: 'ComfyUI'};
+const MV_RISK = {low: 'риск низкий', medium: 'риск средний', high: 'риск высокий'};
+function mvHow(r, target){
+  const dir = (target || 'D:\\Программы') + '\\' + r.name.replace(/[\\/:*?"<>|]/g, '');
+  const T = {
+    steam_move: ['Steam → Библиотека → правой кнопкой по игре → Свойства → Установленные файлы → «Переместить папку установки» и выбери библиотеку на HDD.\nЕсли её ещё нет: Steam → Настройки → Хранилище → «Добавить диск».', 'steam', 'Открыть Steam'],
+    epic_move: ['Epic Games Launcher → Библиотека → «⋯» у игры → Управление → «Переместить» и выбери папку на HDD.', 'epic', 'Открыть Epic'],
+    store_move: ['Параметры → Приложения → Установленные приложения → «⋯» у приложения → «Переместить» и выбери диск HDD.', 'store', 'Открыть Параметры'],
+    reinstall: ['1. Проверь, где программа хранит твои файлы и настройки (проекты, пресеты), и сохрани их.\n2. Параметры → Приложения → удалить программу.\n3. Скачай установщик с сайта программы и при установке выбери папку на HDD, например:\n' + dir, 'apps', 'Открыть Параметры'],
+    junction: ['Перенос «со ссылкой» (программа переезжает, а на старом месте остаётся указатель) Репетитор научится делать сам позже. Пока надёжнее переустановить:\n1. Сохрани свои файлы и настройки.\n2. Параметры → Приложения → удалить.\n3. Установи заново в ' + dir, 'apps', 'Открыть Параметры'],
+    comfy_models: ['Модели можно держать в двух местах: частые на SSD, редкие на HDD. Создай на HDD папку ' + (target || 'D:').slice(0, 2) + '\\ComfyUI-models с подпапками checkpoints, loras и vae, перенеси туда редкие модели и рядом с ComfyUI создай файл extra_model_paths.yaml (образец лежит там же: extra_model_paths.yaml.example):', '', ''],
+  };
+  return T[r.method] || null;
+}
+function openMover(){
+  closeCleanMenu(); $('#mover').classList.add('open');
+  api().mover_state().then(st => { if (st.last) mvShow(st.last); mvBusy(st.running); });
+}
+function closeMover(){ $('#mover').classList.remove('open'); }
+$('#mvClose').onclick = closeMover;
+$('#mover').addEventListener('click', e => { if (e.target.id === 'mover') closeMover(); });
+function mvBusy(on){ $('#mvGo').disabled = !!on; $('#mvStop').hidden = !on; $('#mvProg').hidden = !on; if (on && !$('#mvProg').textContent) $('#mvProg').textContent = 'Начинаю…'; }
+$('#mvGo').onclick = async () => {
+  const r = await api().mover_start();
+  if (r.error){ toast(r.error, 5000); return; }
+  $('#mvProg').textContent = 'Начинаю…'; mvBusy(true);
+};
+$('#mvStop').onclick = () => { api().mover_stop(); $('#mvProg').textContent = 'Останавливаю…'; };
+app.moverProgress = text => { $('#mvProg').textContent = text; $('#mvProg').hidden = false; };
+app.moverDone = last => {
+  mvBusy(false); $('#mvProg').textContent = '';
+  if (last.error){ toast(last.error, 6000); return; }
+  mvShow(last);
+};
+function mvShow(last){
+  MV.last = last;
+  const dk = $('#mvDisks'); dk.innerHTML = '';
+  (last.disks || []).forEach(d => {
+    const e = el('div', 'mvdisk'); e.appendChild(el('b', '', d.letter));
+    e.appendChild(document.createTextNode('свободно ' + bytesText(d.free) + ' из ' + bytesText(d.total)));
+    e.appendChild(el('span', 'k', d.kind === '?' ? 'тип неизвестен' : d.kind)); dk.appendChild(e);
+  });
+  $('#mvBody').hidden = false;
+  $('#mvTotal').textContent = last.freed ? 'Если перенести всё из «Можно на HDD», на SSD освободится примерно ' + bytesText(last.freed)
+    : 'Переносить на HDD ничего не советую.';
+  const errs = (last.errors || []).concat(last.stopped ? ['Остановлено: разобрано не всё.'] : []);
+  $('#mvErr').hidden = !errs.length; $('#mvErrText').textContent = errs.join(' ');
+  const sp = last.spent || {};
+  $('#mvSpent').textContent = (sp.in || sp.out) ? 'Ушло токенов: ' + (sp.in + sp.out) + (sp.cost != null ? ', примерно '
+    + String(sp.cost.toFixed(sp.cost < 1 ? 3 : 2)).replace('.', ',') + ' ' + sp.currency : '') : '';
+  $('#mvSent').textContent = JSON.stringify(last.sent || [], null, 1);
+  const order = ['move_hdd', 'keep_ssd', 'dont_touch', 'on_hdd', 'unknown'];
+  const counts = {}; last.rows.forEach(r => { counts[r.verdict] = (counts[r.verdict] || 0) + 1; });
+  if (!counts[MV.tab]) MV.tab = order.find(v => counts[v]) || 'move_hdd';
+  const tabs = $('#mvTabs'); tabs.innerHTML = '';
+  order.filter(v => counts[v]).forEach(v => {
+    const t = el('button', 'ctab' + (v === MV.tab ? ' on' : ''), MV_TITLE[v] + ' '); t.type = 'button'; t.dataset.mv = v;
+    t.appendChild(el('span', '', '(' + counts[v] + ')')); t.onclick = () => { MV.tab = v; mvShow(MV.last); }; tabs.appendChild(t);
+  });
+  const list = $('#mvList'); list.innerHTML = '';
+  last.rows.filter(r => r.verdict === MV.tab).forEach(r => list.appendChild(mvRow(r, last.target)));
+}
+function mvRow(r, target){
+  const row = el('div', 'mvrow'), head = el('div', 'mvhead'), name = el('div');
+  name.appendChild(el('b', '', r.name));
+  name.appendChild(el('small', '', [MV_KIND[r.kind], r.publisher && r.kind === 'program' ? r.publisher : '', r.drive].filter(Boolean).join(' · ')));
+  head.appendChild(name);
+  head.appendChild(el('span', 'num', r.size ? bytesText(r.size) : 'размер ?'));
+  head.appendChild(el('span', 'num', r.last_text === 'неизвестно' ? 'запуск ?' : r.last_text));
+  head.appendChild(el('span', 'vtag ' + r.verdict, MV_TITLE[r.verdict]));
+  row.appendChild(head);
+  const more = el('div', 'mvmore'); more.hidden = true;
+  more.appendChild(el('div', '', r.reason + (r.risk && r.verdict === 'move_hdd' ? ' (' + MV_RISK[r.risk] + ')' : '')));
+  (r.notes || []).forEach(n => more.appendChild(el('div', 'awarn', n)));
+  if (r.guard && r.advisor_verdict && r.guard.verdict !== r.advisor_verdict)
+    more.appendChild(el('div', 'awarn', 'Советчик думал «' + MV_TITLE[r.advisor_verdict] + '», подстраховщик: «' + MV_TITLE[r.guard.verdict] + '»'
+      + (r.guard.reason ? ': ' + r.guard.reason : '') + '. Итог по более осторожному.'));
+  if (r.anticheat) more.appendChild(el('div', 'awarn', 'В папке игры есть античит: переносить её только средствами лаунчера.'));
+  if (r.location) more.appendChild(el('div', 'am', r.location));
+  if (r.verdict === 'move_hdd'){
+    if (r.method !== 'steam_move' && r.method !== 'epic_move' && r.method !== 'comfy_models')
+      more.appendChild(el('div', 'am', 'С HDD программа будет запускаться заметно медленнее.'));
+    const h = mvHow(r, target);
+    if (h){
+      more.appendChild(el('div', 'how', h[0]));
+      if (r.method === 'comfy_models') more.appendChild(el('pre', '', 'hdd:\n    base_path: ' + (target || 'D:\\').slice(0, 2).replace('\\', '') + '/ComfyUI-models/\n    checkpoints: checkpoints/\n    loras: loras/\n    vae: vae/'));
+      if (h[1]){ const b = el('button', 'btn', h[2]); b.type = 'button'; b.onclick = () => api().mover_open(h[1]).then(x => x && x.error && toast(x.error, 4000)); more.appendChild(b); }
+    }
+    if (r.kind === 'comfyui' || r.kind === 'program'){ const b = el('button', 'btn', 'Открыть папку'); b.type = 'button'; b.style.marginLeft = '6px';
+      b.onclick = () => api().clean_reveal(r.location); more.appendChild(b); }
+  }
+  row.appendChild(more);
+  head.onclick = () => { more.hidden = !more.hidden; };
+  return row;
+}
+
 /* ---------- Свайпалка ---------- */
 // Пока свайпаешь, только пометки (сохраняются по папке). Удаление в конце, пакетом, через уборку.
 const SW = {items: [], pos: 0, hist: [], views: {}, tab: 'del', busy: false, undoT: null};
@@ -2486,6 +2637,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape'){
     if ($('#cAsk').classList.contains('open')){ cancelAsk(); return; }
     if ($('#adv').classList.contains('open')){ closeAdv(); return; }
+    if ($('#mover').classList.contains('open')){ closeMover(); return; }
     if ($('#swipe').classList.contains('open')){ if ($('#swipe').classList.contains('full')) swFull(false); else closeSwipe(); return; }
     if ($('#swStart').classList.contains('open')){ $('#swStart').classList.remove('open'); return; }
     const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open') || $('#hist').classList.contains('open')

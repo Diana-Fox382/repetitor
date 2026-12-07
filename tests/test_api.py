@@ -919,6 +919,51 @@ check("a path from the context menu opens the advisor", any("advOpen" in c and "
 check("from the command line", tutor.ask_args(["--ask", "a b.exe", "c"]) == ["a b.exe", "c"]
       and tutor.ask_args([]) is None)
 
+# ---- переселение на HDD (этап 4)
+DS = [{"letter": "C:", "kind": "SSD", "free": 10 * 1024 ** 3, "total": 500 * 1024 ** 3, "model": ""},
+      {"letter": "D:", "kind": "HDD", "free": 900 * 1024 ** 3, "total": 2000 * 1024 ** 3, "model": ""}]
+ITEMS = [{"id": "0", "name": "Big Game", "kind": "steam", "location": "C:\\S\\g", "drive": "C:", "media": "SSD",
+          "size": 60 * 1024 ** 3, "last_used": 0, "services": [], "drivers": [], "anticheat": False},
+         {"id": "1", "name": "Old", "kind": "program", "location": "D:\\Old", "drive": "D:", "media": "HDD", "size": 5,
+          "last_used": 0, "services": [], "drivers": [], "anticheat": False},
+         {"id": "2", "name": "Krita", "kind": "program", "location": "C:\\K", "drive": "C:", "media": "SSD",
+          "size": 1024 ** 3, "last_used": 0, "services": [], "drivers": [], "anticheat": False}]
+got_items = []
+tutor.mover.collect = lambda progress, stop: (progress("Смотрю диски…"), {"disks": DS, "items": [dict(i) for i in ITEMS],
+                                                                          "has_hdd": True, "has_ssd": True})[1]
+
+
+def fake_mover_advise(cfg, prompts, items, progress, stop):
+    got_items.append(([i["id"] for i in items], cfg["_target"], bool(prompts["mover"]) and bool(prompts["mover_guard"])))
+    return {"results": {"0": tutor.mover.merge(items[0], {"verdict": "move_hdd", "method": "none", "risk": "low",
+                                                          "reason": "давно не играла"}, None, False, False),
+                        "2": tutor.mover.merge(items[1], {"verdict": "keep_ssd", "method": "none", "risk": "low",
+                                                          "reason": "рисуешь каждый день"}, None, False, False)},
+            "errors": [], "usage": {"advisor": [{"in": 100, "out": 10}]}}
+
+
+tutor.mover.advise = fake_mover_advise
+api._cfg["hdd_target_dir"] = ""
+win.calls.clear()
+first = api.mover_start()
+second = api.mover_start()
+check("mover: started, a second start waits", first.get("ok") and "Уже" in second.get("error", ""), str((first, second)))
+t0 = time.time()
+while not any("moverDone" in c for c in win.calls) and time.time() - t0 < 10:
+    time.sleep(0.05)
+done = [c for c in win.calls if "moverDone" in c]
+last = api.mover_state()["last"]
+check("mover: only what is not on HDD goes to the model, target is the HDD", got_items and got_items[0][0] == ["0", "2"]
+      and got_items[0][1] == "D:\\Программы" and got_items[0][2], str(got_items))
+check("mover: rows sorted by freed space, HDD ones marked", last and [r["name"] for r in last["rows"]][0] == "Big Game"
+      and last["rows"][0]["method"] == "steam_move" and {r["name"]: r["verdict"] for r in last["rows"]}["Old"] == "on_hdd"
+      and last["freed"] == 60 * 1024 ** 3, str(last)[:400])
+check("mover: what was sent is kept, progress reached the window", len(last["sent"]) == 2
+      and any("moverProgress" in c for c in win.calls) and not api.mover_state()["running"])
+check("mover: open only known places", "Неизвестно" in api.mover_open("cmd.exe").get("error", ""))
+api.save_settings({"hdd_target_dir": "  E:\\Games  "})
+check("settings: target folder kept", api._cfg["hdd_target_dir"] == "E:\\Games")
+
 api._cfg["cleanup_tools"] = False
 check("switched off: the panel says so", api.clean_state() == {"enabled": False}
       and "выключена" in api.clean_undo("x").get("error", ""))

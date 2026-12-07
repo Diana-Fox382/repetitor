@@ -69,5 +69,6 @@
   "guard_base_url": "",
   "guard_api_key": "",
   "guard_price_in": 0,
-  "guard_price_out": 0
+  "guard_price_out": 0,
+  "hdd_target_dir": ""
 }
