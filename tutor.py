@@ -38,7 +38,9 @@ LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
                 "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
-                "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days")
+                "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
+                "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
+                "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -76,12 +78,16 @@ log = logging.getLogger("tutor")
 try:
     import wincapture
     wincapture.set_dpi_awareness()
+    import advisor
     import core
+    import dossier
     import history
     import illustrator
+    import instance
     import mouse
     import overlay
     import safety
+    import shellmenu
     import spend
     import swipe
     import speech_text
@@ -129,6 +135,10 @@ class Api:
         self._mouse_running = False
         self._answer_gen = 0        # номер последнего начатого ответа
         self._cleaner = None
+        self._drop_hooked = False
+        self._pending_ask: list[str] = []  # пути из меню правой кнопки, пока окно не готово
+        self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы)
+        self._adv_lock = threading.Lock()
         self._swiper = None         # Свайпалка: открытая папка с фото        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
         self._cfg = core.load_config(CONFIG_PATH)
         self._prompt = ""
@@ -204,7 +214,47 @@ class Api:
         due = self._clean_due()
         if due:
             info["clean_due"] = due
+        if not self._drop_hooked:
+            self._drop_hooked = True
+            threading.Thread(target=self._hook_drop, daemon=True).start()
+        if self._pending_ask:  # запустили из меню правой кнопки: сразу открыть советчика
+            info["ask"], self._pending_ask = self._pending_ask, []
         return info
+
+    def _hook_drop(self) -> None:
+        """Файл, брошенный на зону «Что это за файл?»: полный путь виден только в обработчике из Python."""
+        try:
+            from webview.dom import DOMEventHandler
+            el = self._window.dom.get_element("#advDrop")
+            if el is None:
+                return
+            el.events.drop += DOMEventHandler(self._adv_drop, True, True)
+        except Exception:
+            log.exception("hook drop")
+
+    def _adv_drop(self, event) -> None:
+        files = ((event or {}).get("dataTransfer") or {}).get("files") or []
+        paths = [f.get("pywebviewFullPath") for f in files if isinstance(f, dict) and f.get("pywebviewFullPath")]
+        self._js("dropDone")
+        if paths:
+            self._js("advOpen", paths[:15])
+        elif files:
+            self._js("toast", "Полный путь к файлу не пришёл. Перетащи его из Проводника или выбери кнопкой.", 5000)
+
+    def _ipc(self, msg: dict) -> None:
+        """Сообщение от второго запуска: показать окно и, если есть пути, открыть советчика."""
+        try:
+            if self._window:
+                self._window.restore()
+                self._window.show()
+            wincapture.focus_window(self._own())
+        except Exception:
+            log.exception("ipc show")
+        if msg.get("ask"):
+            if self._ui_ready.is_set():
+                self._js("advOpen", msg["ask"])
+            else:
+                self._pending_ask.extend(msg["ask"])
 
     # ------------------------------------------------------------ история разговоров
     def _default_questions(self) -> list:
@@ -1241,7 +1291,10 @@ class Api:
                 new[k] = bool(v)
             elif k == "quarantine_days":
                 new[k] = _clamp(v, 1, 365, 7, int)
-            elif k in ("price_in", "price_out"):
+            elif k == "guard_mode":
+                new[k] = v if v in advisor.GUARD_MODES else "risky"
+            elif k in ("price_in", "price_out", "advisor_price_in", "advisor_price_out", "guard_price_in",
+                       "guard_price_out"):
                 new[k] = round(min(spend._num(v), 1_000_000.0), 4)
             elif k == "price_currency":
                 new[k] = str(v or "").strip()[:4] or "₽"
@@ -1597,6 +1650,151 @@ class Api:
         except Exception as e:
             log.exception("reveal")
             return {"error": f"Не открылась папка: {e}"}
+        return {"ok": True}
+
+    # ------------------------------------------------------------ советчик по файлам и подстраховщик (этап 3)
+    # ИИ только советует. Кнопки «В Корзину» и «В карантин» идут через clean_do: с перепроверкой.
+    def _adv_prompts(self) -> dict:
+        def read(name):
+            path = APP_DIR / name
+            return path.read_text("utf-8") if path.exists() else ""
+        return {"advisor": read("advisor_prompt.txt"), "guard": read("guard_prompt.txt")}
+
+    def _adv_spent(self, usage: dict) -> dict:
+        """Записать расход по ролям и вернуть сумму для карточки."""
+        total = {"in": 0, "out": 0, "cost": None, "currency": ""}
+        for role, lst in usage.items():
+            rcfg = advisor.role_cfg(self._cfg, role)
+            for u in lst:
+                rec = spend.record(u, rcfg)
+                if not rec:
+                    continue
+                self._ledger.add(rec, kind=role)
+                total["in"] += rec["in"]
+                total["out"] += rec["out"]
+                total["currency"] = rec["currency"]
+                if rec["cost"] is not None:
+                    total["cost"] = round((total["cost"] or 0) + rec["cost"], 6)
+        return total
+
+    def adv_start(self, paths: list) -> dict:
+        """Начать разбор: сразу отдаёт проверку безопасности, а мнения моделей приходят потом в app.advItem."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        if core.needs_setup(self._cfg):
+            return {"error": "Сначала укажи модель и ключ в настройках."}
+        paths = [str(x) for x in (paths or []) if str(x).strip()][:15]
+        if not paths:
+            return {"error": "Ничего не выбрано."}
+        try:
+            plan = self._clean().plan(paths)
+        except Exception as e:
+            log.exception("adv_start")
+            return {"error": f"Проверка не получилась: {e}"}
+        job = os.urandom(6).hex()
+        items = plan["items"]
+        with self._adv_lock:
+            if len(self._adv) > 20:
+                self._adv.pop(next(iter(self._adv)))
+            self._adv[job] = {"token": plan["token"], "items": items, "dossiers": [None] * len(items),
+                              "results": [None] * len(items), "stop": threading.Event()}
+        threading.Thread(target=self._adv_worker, args=(job,), daemon=True).start()
+        return {"job": job, "token": plan["token"], "items": [self._check_public(c) for c in items]}
+
+    def _adv_worker(self, job: str) -> None:
+        j = self._adv.get(job)
+        if not j:
+            return
+        checks = {c["path"]: c for c in j["items"]}
+        try:
+            ds = dossier.build([c["path"] for c in j["items"]], checks.__getitem__)
+        except Exception as e:
+            log.exception("dossier")
+            for i in range(len(j["items"])):
+                self._js("advItem", job, i, {"error": f"Досье не собралось: {e}"})
+            return
+        j["dossiers"] = ds
+        for i, d in enumerate(ds):
+            if j["stop"].is_set():
+                break
+            self._js("advItem", job, i, {"state": "thinking", "dossier": dossier.for_model(d)})
+            self._adv_run(job, i)
+
+    def _adv_run(self, job: str, i: int, content=None, images=None, question: str = "") -> dict:
+        j = self._adv.get(job)
+        if not j:
+            return {}
+        d = j["dossiers"][i]
+        try:
+            r = advisor.advise(self._cfg, self._adv_prompts(), d, content, images, question, j["stop"].is_set)
+        except core.ApiError as e:
+            r = {"error": str(e), "usage": {}}
+        except Exception as e:
+            log.exception("advise")
+            r = {"error": f"Не получилось спросить: {e}", "usage": {}}
+        r["spent"] = self._adv_spent(r.pop("usage", {}) or {})
+        r["sent"] = {"dossier": dossier.for_model(d), "content": (content or {}).get("kind", ""),
+                     "content_text": (content or {}).get("text", ""), "question": question}
+        j["results"][i] = r
+        self._js("advItem", job, i, r)
+        return r
+
+    def adv_more(self, job: str, idx: int, question: str = "", show_content: bool = False) -> dict:
+        """«Спросить ещё» и «Показать ИИ содержимое»: новый разбор того же файла в фоне."""
+        j = self._adv.get(str(job))
+        try:
+            idx = int(idx)
+            d = j["dossiers"][idx]
+        except Exception:
+            return {"error": "Этот разбор уже закрыт, начни заново."}
+        if d is None:
+            return {"error": "Досье ещё собирается, подожди немного."}
+        content, images = None, None
+        if show_content:
+            if d.get("is_dir"):
+                return {"error": "Содержимое папки не показываю: только её досье."}
+            content = dossier.read_content(d["path"])
+            if content.get("error"):
+                return {"error": content["error"]}
+            if content["kind"] == "image":
+                try:
+                    from PIL import Image
+                    with Image.open(d["path"]) as im:
+                        images = [core.make_image_rec(im.convert("RGB"), d["name"])]
+                except Exception as e:
+                    return {"error": f"Картинка не открылась: {e}"}
+        j["stop"].clear()
+        self._js("advItem", job, idx, {"state": "thinking"})
+        threading.Thread(target=self._adv_run, args=(str(job), idx, content, images, str(question or "")),
+                         daemon=True).start()
+        return {"ok": True}
+
+    def adv_stop(self, job: str) -> dict:
+        j = self._adv.get(str(job))
+        if j:
+            j["stop"].set()
+        return {"ok": True}
+
+    def shell_menu(self, on=None) -> dict:
+        """Пункт «Спросить Репетитора: что это?» в меню правой кнопки: узнать, добавить, убрать."""
+        if on is not None:
+            err = shellmenu.install(APP_DIR) if on else shellmenu.remove()
+            if err:
+                return {"error": err, "on": shellmenu.installed()}
+        return {"on": shellmenu.installed(), "windows": shellmenu.IS_WINDOWS}
+
+    def adv_speak(self, text: str) -> dict:
+        problem = self._voice_problem(listen=False)
+        if problem:
+            return {"error": problem}
+        v = self._voice
+        if not v.can_speak():
+            return {"error": "Голос пока не готов."}
+        feeder = speech_text.SpeechFeeder("full")
+        v.stop_speaking()
+        for s in feeder.feed(str(text or "")[:3000]) + feeder.finish():
+            v.say(s)
         return {"ok": True}
 
     # ------------------------------------------------------------ Свайпалка (этап 2)
@@ -2393,10 +2591,28 @@ def initial_geometry(cfg: dict) -> tuple:
     return 100, 100, int(cfg.get("width", 480)), int(cfg.get("height", 800))
 
 
+def ask_args(argv: list[str]) -> list[str] | None:
+    """tutor.py --ask путь [путь…]: запуск из меню правой кнопки или «Отправить»."""
+    if "--ask" not in argv:
+        return None
+    return [a for a in argv[argv.index("--ask") + 1:] if a.strip()]
+
+
 def main() -> None:
+    ask = ask_args(sys.argv[1:])
+    lock = instance.Lock(APP_DIR / "instance.lock")
+    deadline = time.monotonic() + 20
+    while not lock.acquire():  # Репетитор уже открыт: передаём ему пути (или просто просим показаться)
+        if instance.hand_over(APP_DIR, {"ask": ask} if ask else {"show": True}, wait=2):
+            return
+        if time.monotonic() > deadline:  # открыт, но молчит; а если он как раз закрывался, замок уже свободен
+            fatal_box("Репетитор уже запущен, но не отвечает. Закрой его в диспетчере задач и открой снова.")
+            return
     shutil.rmtree(TMP_DIR, ignore_errors=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     api = Api()
+    api._pending_ask = list(ask or [])[:15]
+    server = instance.Server(APP_DIR, api._ipc)
     set_app_id()
     x, y, w, h = initial_geometry(api._cfg)
     theme = api._cfg.get("theme") if api._cfg.get("theme") in THEMES else "classic"
@@ -2418,6 +2634,7 @@ def main() -> None:
     log.info("page port: %s", port or "pywebview chooses")
     webview.start(api._on_start, debug=bool(api._cfg.get("debug", False)), icon=str(icon) if icon else None,
                   http_port=port)
+    server.close()
     logging.shutdown()
     os._exit(0)  # фоновые потоки голоса не должны держать процесс после закрытия окна
 

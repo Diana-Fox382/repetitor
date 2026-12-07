@@ -231,6 +231,50 @@ textarea::placeholder{color:#7d767b}
 .caitem.no .cn{text-decoration:line-through;text-decoration-color:#e8899f}
 #cAsk .btn:disabled{opacity:.45;cursor:default}
 .mchip.cdue span{line-height:1.35}
+/* Советчик по файлам */
+#adv{position:fixed;inset:0;z-index:34;display:none;align-items:flex-start;justify-content:center;padding:28px 12px;overflow:auto;background:rgba(12,11,12,.6)}
+#adv.open{display:flex}
+#adv .card{max-width:640px}
+#advSum{display:flex;flex-direction:column;gap:4px;margin:6px 0 10px}
+#advSum[hidden]{display:none}
+.asrow{display:flex;gap:8px;align-items:center;padding:5px 9px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);font-size:12.5px;cursor:pointer;text-align:left;color:var(--text)}
+.asrow b{flex:1;font-weight:600;word-break:break-all}
+#advList{display:flex;flex-direction:column;gap:12px}
+.acard{padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2)}
+.acard .an{font-size:14.5px;font-weight:700;word-break:break-all}
+.acard .am{font-size:12px;color:var(--muted);word-break:break-all;margin-top:2px}
+.vplate{display:inline-block;margin:9px 0 4px;padding:5px 11px;border-radius:999px;font-weight:700;font-size:13px;border:1px solid transparent}
+.vplate.delete_ok,.vtag.delete_ok{background:rgba(88,190,120,.16);color:#6fd394;border-color:rgba(88,190,120,.45)}
+.vplate.quarantine,.vtag.quarantine{background:rgba(226,179,91,.15);color:#e8bd6a;border-color:rgba(226,179,91,.45)}
+.vplate.keep,.vtag.keep{background:rgba(120,160,230,.15);color:#8fb2ee;border-color:rgba(120,160,230,.45)}
+.vplate.never,.vtag.never{background:rgba(232,137,159,.15);color:#ec93a8;border-color:rgba(232,137,159,.5)}
+.vplate.wait{background:var(--panel3);color:var(--muted)}
+.vtag{flex:none;padding:2px 8px;border-radius:999px;font-size:11.5px;border:1px solid transparent}
+.acard p{margin:6px 0;font-size:13.5px;line-height:1.5}
+.acard p b{display:block;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:1px}
+.acard .ag{margin-top:8px;padding:8px 10px;border-radius:9px;border:1px dashed var(--line);font-size:12.5px;line-height:1.45}
+.acard .ag ul{margin:4px 0 0 18px;padding:0}
+.acard .awarn{margin-top:8px;font-size:12.5px;color:#e2b35b;line-height:1.45}
+.acard .abad{margin-top:8px;font-size:12.5px;color:#e8899f;line-height:1.45}
+.acard .aacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.acard .aacts .btn{padding:5px 10px;font-size:12.5px}
+.acard .aacts .btn.hl{border-color:var(--accent)}
+.acard .amore{display:flex;gap:6px;margin-top:8px}
+.acard .amore[hidden]{display:none}
+.acard .amore input{flex:1;min-width:0}
+.acard .aspent{margin-top:8px;font-size:11.5px;color:var(--muted)}
+.acard details{margin-top:6px;font-size:12px;color:var(--muted)}
+.acard details pre{white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;font-size:11.5px;background:var(--panel3);padding:8px;border-radius:8px}
+.acard.done{opacity:.7}
+.athink{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid var(--muted);border-top-color:transparent;animation:spin 1s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* куда бросить файл: к вопросу или советчику */
+#dropZones{position:fixed;inset:0;z-index:60;display:none;gap:10px;padding:14px;pointer-events:none}
+.dropping.advdrop #dropZones{display:flex}
+.dropping.advdrop #log{outline:none}
+.dz{flex:1;display:grid;place-items:center;text-align:center;border-radius:16px;border:2px dashed var(--accent);background:rgba(12,11,12,.72);color:#fff;font-size:15px;font-weight:600;padding:16px;pointer-events:auto}
+.dz small{display:block;font-weight:400;font-size:12px;opacity:.8;margin-top:6px}
+.dz.hot{background:rgba(40,36,60,.9)}
 /* Свайпалка */
 #swipe,#swStart{position:fixed;inset:0;z-index:36;display:none;background:var(--bg)}
 #swipe.open{display:flex;flex-direction:column}
@@ -419,7 +463,7 @@ body.voice .act[data-act=speak]{display:grid}
 </div>
 
 <div class="cmenu" id="cleanMenu" hidden>
-  <button type="button" data-clean="advisor" disabled><i>🔎</i><span>Что это за файл?</span><small>скоро</small></button>
+  <button type="button" data-clean="advisor"><i>🔎</i><span>Что это за файл?</span></button>
   <button type="button" data-clean="swipe"><i>🖼️</i><span>Свайпалка для фото</span></button>
   <button type="button" data-clean="mover" disabled><i>💾</i><span>Переселение на HDD</span><small>скоро</small></button>
   <button type="button" data-clean="quarantine"><i>🧺</i><span>Карантин и журнал действий</span></button>
@@ -518,6 +562,22 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="btns"><button class="btn primary" id="cClose" type="button">Закрыть</button></div>
   </div>
 </div>
+
+<div id="adv">
+  <div class="card">
+    <h3>Что это за файл?</h3>
+    <p class="sub">Советчик смотрит на досье, которое собрала программа: имя, место, соседей, размер, даты, подпись, откуда скачан, стоит ли уже программа. Содержимое файла уходит модели, только если нажать «Показать ИИ содержимое». ИИ только советует: удалить или убрать в карантин можно кнопкой, и только после подтверждения.</p>
+    <div class="crow" id="advPick">
+      <button class="btn" id="advFile" type="button">Выбрать файлы…</button>
+      <button class="btn" id="advDir" type="button">Выбрать папку…</button>
+    </div>
+    <div id="advSum" hidden></div>
+    <div id="advList"></div>
+    <div class="btns"><button class="btn primary" id="advClose" type="button">Закрыть</button></div>
+  </div>
+</div>
+
+<div id="dropZones"><div class="dz" id="dzAttach">Приложить к вопросу<small>картинка уйдёт репетитору</small></div><div class="dz" id="advDrop">Что это за файл?<small>советчик по уборке, до 15 штук</small></div></div>
 
 <div id="swStart">
   <div class="card">
@@ -646,6 +706,18 @@ body.voice .act[data-act=speak]{display:grid}
       <small>Безвозвратно ничего не удаляется: только в Корзину или в Карантин, откуда можно вернуть. Системное, программы и базы 1С не трогаются никогда. Для 1С по умолчанию выключено.</small></div>
     <div class="f"><label for="sQDays">Напомнить про карантин через, дней</label><input id="sQDays" inputmode="numeric" placeholder="7" spellcheck="false">
       <small>Через столько дней репетитор спросит: ничего не сломалось, отправить в Корзину?</small></div>
+    <div class="f chk"><label><input type="checkbox" id="sShell"> Пункт «Спросить Репетитора: что это?» в меню правой кнопки</label>
+      <small>Только для тебя, без прав администратора. В Windows 11 он в «Показать дополнительные параметры» (или Shift + правая кнопка). Ещё он появится в «Отправить».</small></div>
+    <div class="f"><label for="sAdvModel">Советчик: своя модель</label><input id="sAdvModel" placeholder="пусто: та же, что у репетитора" spellcheck="false">
+      <small>Адрес и ключ можно не заполнять: тогда берутся общие. Если у провайдера отдельный ключ на эту модель, впиши его.</small></div>
+    <div class="f"><label for="sAdvUrl">Советчик: адрес и ключ</label><div class="trio"><input id="sAdvUrl" placeholder="адрес (пусто: общий)" spellcheck="false"><input id="sAdvKey" type="password" placeholder="ключ (пусто: общий)" spellcheck="false" autocomplete="off"></div></div>
+    <div class="f"><label for="sAdvPin">Советчик: цена за миллион токенов, вход и выход</label><div class="trio"><input id="sAdvPin" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sAdvPout" inputmode="decimal" placeholder="выход" spellcheck="false"></div></div>
+    <div class="f"><label for="sGuardMode">Подстраховщик (второе мнение)</label>
+      <select id="sGuardMode"><option value="risky">когда предлагают удалить или не уверены</option><option value="always">всегда</option><option value="off">не звать</option></select>
+      <small>Вторая модель ищет, где первая могла ошибиться. Итог берётся самый осторожный из двух. Лучше, если это другая модель.</small></div>
+    <div class="f"><label for="sGuardModel">Подстраховщик: своя модель</label><input id="sGuardModel" placeholder="пусто: та же, что у репетитора" spellcheck="false"></div>
+    <div class="f"><label for="sGuardUrl">Подстраховщик: адрес и ключ</label><div class="trio"><input id="sGuardUrl" placeholder="адрес (пусто: общий)" spellcheck="false"><input id="sGuardKey" type="password" placeholder="ключ (пусто: общий)" spellcheck="false" autocomplete="off"></div></div>
+    <div class="f"><label for="sGuardPin">Подстраховщик: цена за миллион токенов, вход и выход</label><div class="trio"><input id="sGuardPin" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sGuardPout" inputmode="decimal" placeholder="выход" spellcheck="false"></div></div>
 
     <h3 class="sec">Обновления</h3>
     <div class="f chk"><label><input type="checkbox" id="sUpd"> Проверять обновления при запуске</label></div>
@@ -1413,6 +1485,12 @@ async function openSettings(){
   $('#sShowCost').checked = s.show_cost !== false;
   $('#sClean').checked = !!s.cleanup_tools; $('#sClean').dataset.touched = '';
   $('#sQDays').value = s.quarantine_days || 7;
+  $('#sAdvModel').value = s.advisor_model || ''; $('#sAdvUrl').value = s.advisor_base_url || ''; $('#sAdvKey').value = s.advisor_api_key || '';
+  $('#sAdvPin').value = price(s.advisor_price_in); $('#sAdvPout').value = price(s.advisor_price_out);
+  $('#sGuardMode').value = ['risky', 'always', 'off'].indexOf(s.guard_mode) >= 0 ? s.guard_mode : 'risky';
+  $('#sGuardModel').value = s.guard_model || ''; $('#sGuardUrl').value = s.guard_base_url || ''; $('#sGuardKey').value = s.guard_api_key || '';
+  $('#sGuardPin').value = price(s.guard_price_in); $('#sGuardPout').value = price(s.guard_price_out);
+  shellSync();
   $('#sSpend').textContent = spendText(s.spend, Number(s.price_in) > 0 || Number(s.price_out) > 0);
   syncEngine(); syncGender();
   if (s.voice) S.info.voice = s.voice;
@@ -1453,7 +1531,13 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           history: $('#sHist').checked, price_in: $('#sPriceIn').value.trim(),
                           price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽',
                           show_cost: $('#sShowCost').checked, cleanup_tools: $('#sClean').checked,
-                          quarantine_days: parseInt($('#sQDays').value, 10) || 7}, voiceForm());
+                          quarantine_days: parseInt($('#sQDays').value, 10) || 7,
+                          advisor_model: $('#sAdvModel').value.trim(), advisor_base_url: $('#sAdvUrl').value.trim(),
+                          advisor_api_key: $('#sAdvKey').value.trim(), advisor_price_in: $('#sAdvPin').value.trim(),
+                          advisor_price_out: $('#sAdvPout').value.trim(), guard_mode: $('#sGuardMode').value,
+                          guard_model: $('#sGuardModel').value.trim(), guard_base_url: $('#sGuardUrl').value.trim(),
+                          guard_api_key: $('#sGuardKey').value.trim(), guard_price_in: $('#sGuardPin').value.trim(),
+                          guard_price_out: $('#sGuardPout').value.trim()}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1849,6 +1933,7 @@ $('#cleanMenu').addEventListener('click', e => {
   closeCleanMenu();
   if (b.dataset.clean === 'quarantine') openClean('q');
   if (b.dataset.clean === 'swipe') openSwipeStart();
+  if (b.dataset.clean === 'advisor') openAdv();
 });
 async function openClean(tab){
   if (!api()) return;
@@ -1989,14 +2074,14 @@ function askChosen(){
 }
 function askButtons(){
   const chosen = askChosen(), size = chosen.reduce((a, it) => a + (it.size || 0), 0);
-  const binOk = chosen.length && chosen.every(it => it.can_trash);
+  const binOk = chosen.length && chosen.every(it => it.can_trash) && CLEAN.only !== 'quarantine';
   $('#cAskQ').disabled = !chosen.length; $('#cAskBin').disabled = !binOk;
   $('#cAskHint').textContent = !CLEAN.plan.items.some(it => it.ok) ? 'Здесь нет ничего, что можно трогать.'
     : !chosen.length ? 'Отметь, что убрать.'
     : (binOk ? 'В Корзине место освободится, только когда её очистят. ' : 'В Корзину выбранное целиком нельзя (причина под файлом), только в карантин. ')
       + 'Карантин: ' + bytesText(size) + ' переедут в папку на том же диске, вернуть можно в любой момент.';
 }
-function closeAsk(){ $('#cAsk').classList.remove('open'); CLEAN.plan = null; }
+function closeAsk(){ $('#cAsk').classList.remove('open'); CLEAN.plan = null; CLEAN.only = null; }
 function cancelAsk(){ CLEAN.after = null; closeAsk(); }
 $('#cAskCancel').onclick = cancelAsk;
 $('#cAsk').addEventListener('click', e => { if (e.target.id === 'cAsk') cancelAsk(); });
@@ -2041,6 +2126,141 @@ $('#qBin').onclick = async () => {
   $('#qchip').classList.remove('show');
   if (S.cleanDue) { await purgeItems(S.cleanDue.ids); toast('Отправлено в Корзину. Место освободится, когда её очистят.', 4000); }
 };
+
+/* ---------- Советчик по файлам ---------- */
+// Сразу видно, что скажет модуль безопасности; мнения моделей приходят по одному в app.advItem.
+const ADV = {job: null, items: [], res: [], token: null};
+const VTITLE = {delete_ok: 'Смело удаляй', quarantine: 'Можно, но через карантин', keep: 'Лучше не трогать', never: 'Ни в коем случае'};
+function openAdv(){ $('#adv').classList.add('open'); closeCleanMenu(); if (!ADV.items.length) $('#advSum').hidden = true; }
+async function closeAdv(){ $('#adv').classList.remove('open'); if (ADV.job && api()) await api().adv_stop(ADV.job); }
+$('#advClose').onclick = closeAdv;
+$('#adv').addEventListener('click', e => { if (e.target.id === 'adv') closeAdv(); });
+async function advPick(kind){
+  const r = await api().clean_pick(kind);
+  if (r.error){ toast(r.error, 5000); return; }
+  if (r.paths && r.paths.length) advStart(r.paths);
+}
+$('#advFile').onclick = () => advPick('file');
+$('#advDir').onclick = () => advPick('folder');
+app.advOpen = paths => { openAdv(); advStart(paths); };
+app.toast = (text, ms) => toast(text, ms || 4000);
+app.dropDone = () => { dragDepth = 0; document.body.classList.remove('dropping', 'advdrop'); };
+async function advStart(paths){
+  if (!api()) return;
+  if (paths.length > 15) toast('Разберу первые 15: так быстрее и дешевле.', 4000);
+  if (ADV.job) await api().adv_stop(ADV.job);
+  const r = await api().adv_start(paths.slice(0, 15));
+  if (r.error){ toast(r.error, 5000); return; }
+  Object.assign(ADV, {job: r.job, items: r.items, res: r.items.map(() => null), token: r.token});
+  advRender();
+}
+app.advItem = (job, i, r) => {
+  if (job !== ADV.job || !ADV.items[i]) return;
+  if (r.state === 'thinking') ADV.res[i] = Object.assign({}, ADV.res[i] || {}, {thinking: true});
+  else ADV.res[i] = r;
+  advRenderOne(i); advSummary();
+};
+function advSummary(){
+  const box = $('#advSum'); box.innerHTML = '';
+  box.hidden = ADV.items.length < 2;
+  ADV.items.forEach((it, i) => {
+    const r = ADV.res[i], v = !it.ok ? 'never' : r && r.final ? r.final.verdict : '';
+    const row = document.createElement('button'); row.type = 'button'; row.className = 'asrow';
+    row.innerHTML = '<b></b><span class="vtag"></span>';
+    row.querySelector('b').textContent = (it.is_dir ? '📁 ' : '📄 ') + it.name;
+    const tag = row.querySelector('.vtag'); tag.textContent = v ? VTITLE[v] : (r && r.error ? 'ошибка' : 'думаю…'); if (v) tag.classList.add(v);
+    row.onclick = () => { const c = document.querySelector('.acard[data-i="' + i + '"]'); c && c.scrollIntoView({behavior: 'smooth', block: 'start'}); };
+    box.appendChild(row);
+  });
+}
+function advRender(){
+  const list = $('#advList'); list.innerHTML = '';
+  ADV.items.forEach((it, i) => { const c = document.createElement('div'); c.className = 'acard'; c.dataset.i = i; list.appendChild(c); advRenderOne(i); });
+  advSummary();
+}
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function advRenderOne(i){
+  const c = document.querySelector('.acard[data-i="' + i + '"]'); if (!c) return;
+  const it = ADV.items[i], r = ADV.res[i] || {}; c.innerHTML = '';
+  c.appendChild(el('div', 'an', (it.is_dir ? '📁 ' : '📄 ') + it.name));
+  c.appendChild(el('div', 'am', [it.folder, bytesText(it.size) + (it.is_dir ? ', ' + plural(it.files || 0, 'файл', 'файла', 'файлов') : '')].filter(Boolean).join(' · ')));
+  if (!it.ok){
+    c.appendChild(el('span', 'vplate never', VTITLE.never));
+    c.appendChild(el('div', 'abad', 'Модуль безопасности: ' + it.reason));
+    if (it.advice) c.appendChild(el('div', 'awarn', it.advice));
+  }
+  if (r.thinking || (!r.final && !r.error)){
+    const p = el('span', 'vplate wait'); p.innerHTML = '<span class="athink"></span>'; p.appendChild(document.createTextNode(r.thinking ? 'Советчик думает…' : 'Собираю досье…'));
+    c.appendChild(p);
+  }
+  if (r.error && !r.thinking) c.appendChild(el('div', 'abad', r.error));
+  const a = r.advice, g = r.guard, f = r.final;
+  if (a && f && !r.thinking){
+    if (it.ok) c.appendChild(el('span', 'vplate ' + f.verdict, f.title));
+    [['Что это', a.what_is_it], ['Почему оно здесь', a.why_here], ['Если удалить', a.if_deleted]].forEach(([h, t]) => {
+      if (!t) return; const p = el('p'); p.appendChild(el('b', '', h)); p.appendChild(document.createTextNode(t)); c.appendChild(p);
+    });
+    c.appendChild(el('div', 'am', 'Советчик: ' + VTITLE[a.verdict] + ', уверенность ' + Math.round(a.confidence * 100) + '%'));
+    if (g){
+      const box = el('div', 'ag');
+      box.appendChild(el('div', '', 'Подстраховщик: ' + (g.agree && g.verdict === a.verdict ? 'согласен' : 'думает иначе, «' + VTITLE[g.verdict] + '»')
+        + ', уверенность ' + Math.round(g.confidence * 100) + '%'));
+      if (g.issues.length){ const ul = el('ul'); g.issues.forEach(x => ul.appendChild(el('li', '', x))); box.appendChild(ul); }
+      c.appendChild(box);
+    }
+    if (f.disagree) c.appendChild(el('div', 'awarn', 'Мнения разошлись, поэтому итог по более осторожному.'));
+    if (f.low_confidence) c.appendChild(el('div', 'awarn', 'Обе модели не уверены, поэтому удалить не предлагаю. Можно показать содержимое или спросить ещё.'));
+    if (it.locked && it.locked.length) c.appendChild(el('div', 'abad', 'Сейчас открыт: ' + it.locked.join(', ') + '.'));
+  }
+  const acts = el('div', 'aacts');
+  const btn = (text, fn, cls) => { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), text); b.type = 'button'; b.onclick = fn; acts.appendChild(b); return b; };
+  if (f && !r.thinking && it.ok && !c.classList.contains('done')){
+    if (f.can_trash && it.can_trash) btn('В Корзину', () => advAct(i, 'trash'));
+    if (f.can_quarantine && it.can_quarantine) btn('В карантин', () => advAct(i, 'quarantine'), f.verdict === 'quarantine' ? 'hl' : '');
+  }
+  btn('Открыть папку', () => api().clean_reveal(it.real || it.path));
+  if ((f || r.error) && !r.thinking){
+    btn('Спросить ещё', () => { const m = c.querySelector('.amore'); m.hidden = !m.hidden; if (!m.hidden) m.querySelector('input').focus(); });
+    if (!it.is_dir && it.ok) btn('Показать ИИ содержимое', () => advMore(i, '', true), a && a.need_content ? 'hl' : '');
+    if (a) btn('🔊', () => api().adv_speak([f.title, a.what_is_it, a.why_here, a.if_deleted].filter(Boolean).join('. ')).then(x => x && x.error && toast(x.error, 4000)));
+  }
+  c.appendChild(acts);
+  const more = el('div', 'amore'); more.hidden = true;
+  const inp = el('input'); inp.placeholder = 'Например: а это не от игры?'; more.appendChild(inp);
+  const go = el('button', 'btn', 'Спросить'); go.type = 'button'; more.appendChild(go);
+  const ask = () => { const q = inp.value.trim(); if (q) advMore(i, q, false); };
+  go.onclick = ask; inp.onkeydown = e => { if (e.key === 'Enter') ask(); };
+  c.appendChild(more);
+  if (r.spent && (r.spent.in || r.spent.out)) c.appendChild(el('div', 'aspent', 'Ушло токенов: ' + (r.spent.in + r.spent.out)
+    + (r.spent.cost != null ? ', примерно ' + String(r.spent.cost.toFixed(r.spent.cost < 1 ? 3 : 2)).replace('.', ',') + ' ' + r.spent.currency : '')));
+  if (r.sent){
+    const d = el('details'); d.appendChild(el('summary', '', 'Что отправлено'));
+    d.appendChild(el('pre', '', JSON.stringify(r.sent.dossier, null, 1)
+      + (r.sent.content === 'text' ? '\n\nСодержимое:\n' + r.sent.content_text : r.sent.content === 'image' ? '\n\nСодержимое: картинка' : '')
+      + (r.sent.question ? '\n\nВопрос: ' + r.sent.question : '')));
+    c.appendChild(d);
+  }
+}
+async function advMore(i, q, content){
+  const r = await api().adv_more(ADV.job, i, q, content);
+  if (r.error) toast(r.error, 5000);
+}
+async function advAct(i, action){
+  const it = ADV.items[i];
+  const plan = await api().clean_check([it.real || it.path]);  // свежая проверка: с разбора могло пройти время
+  if (plan.error){ toast(plan.error, 5000); return; }
+  CLEAN.after = res => { if (res && res.done){ const c = document.querySelector('.acard[data-i="' + i + '"]'); c && c.classList.add('done'); advRenderOne(i); }
+                         $('#adv').classList.add('open'); };
+  showAsk(plan);
+  if (action === 'quarantine'){ CLEAN.only = 'quarantine'; askButtons(); }
+}
+async function shellSync(on){
+  if (!api() || !api().shell_menu) return;
+  const r = await api().shell_menu(on === undefined ? null : on);
+  if (r.error) toast(r.error, 5000);
+  $('#sShell').checked = !!r.on; $('#sShell').disabled = !r.windows;
+}
+$('#sShell').onchange = () => shellSync($('#sShell').checked);
 
 /* ---------- Свайпалка ---------- */
 // Пока свайпаешь, только пометки (сохраняются по папке). Удаление в конце, пакетом, через уборку.
@@ -2265,6 +2485,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#ratePop').hidden){ closeRate(); return; }
   if (e.key === 'Escape'){
     if ($('#cAsk').classList.contains('open')){ cancelAsk(); return; }
+    if ($('#adv').classList.contains('open')){ closeAdv(); return; }
     if ($('#swipe').classList.contains('open')){ if ($('#swipe').classList.contains('full')) swFull(false); else closeSwipe(); return; }
     if ($('#swStart').classList.contains('open')){ $('#swStart').classList.remove('open'); return; }
     const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open') || $('#hist').classList.contains('open')
@@ -2289,8 +2510,14 @@ let dragDepth = 0;
 document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dropping'); });
 document.addEventListener('dragleave', () => { if (--dragDepth <= 0){ dragDepth = 0; document.body.classList.remove('dropping'); } });
 document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('dragover', e => {  // файлы из Проводника: показать две зоны
+  const files = e.dataTransfer && [...(e.dataTransfer.types || [])].indexOf('Files') >= 0;
+  document.body.classList.toggle('advdrop', !!(files && S.info.cleanup));
+  $('#advDrop').classList.toggle('hot', !!(e.target.closest && e.target.closest('#advDrop')));
+});
 document.addEventListener('drop', e => {
-  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping');
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping', 'advdrop');
+  if (e.target.closest && e.target.closest('#advDrop')) return;  // эту зону ловит Python: там полные пути
   addFiles([...(e.dataTransfer?.files || [])], 'картинка из файла');
 });
 

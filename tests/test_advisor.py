@@ -1,0 +1,185 @@
+"""Советчик по файлам (этап 3): разбор JSON, самый осторожный вердикт, когда звать подстраховщика,
+низкая уверенность, запрет модуля безопасности, повтор при кривом ответе, свои модели и цены
+по ролям; досье (место, соседи, установленная программа, содержимое только по разрешению);
+единственный экземпляр (пути из меню правой кнопки доходят до открытого окна пачкой)."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SRC))
+import advisor  # noqa: E402
+import core  # noqa: E402
+import dossier  # noqa: E402
+import instance  # noqa: E402
+import shellmenu  # noqa: E402
+
+fails = 0
+
+
+def check(name, cond, extra=""):
+    global fails
+    print(("OK   " if cond else "FAIL ") + name + (f"  [{extra}]" if extra and not cond else ""))
+    if not cond:
+        fails += 1
+
+
+# ---------------------------------------------------------------- JSON
+A = {"verdict": "delete_ok", "what_is_it": "Установщик Python", "why_here": "Скачан", "if_deleted": "Ничего",
+     "action": "trash", "confidence": 0.9, "need_content": False}
+check("plain JSON", advisor.extract_json(json.dumps(A))["verdict"] == "delete_ok")
+check("JSON in ```json", advisor.extract_json("Вот:\n```json\n" + json.dumps(A) + "\n```")["confidence"] == 0.9)
+check("JSON with words around and braces in strings",
+      advisor.extract_json('Думаю так: {"verdict": "keep", "what_is_it": "a {b} c"} и всё')["what_is_it"] == "a {b} c")
+check("not JSON", advisor.extract_json("не знаю") is None)
+check("unknown verdict is rejected", advisor.clean_advice({"verdict": "yolo"}) is None)
+c = advisor.clean_advice({"verdict": "quarantine", "confidence": "7", "what_is_it": "x" * 3000})
+check("confidence clamped, text cut, action from verdict", c["confidence"] == 1.0 and len(c["what_is_it"]) == 1500
+      and c["action"] == "quarantine")
+g = advisor.clean_guard({"verdict": "keep", "agree": False, "issues": ["a", "", 5, "b"] + ["x"] * 10, "confidence": -1})
+check("guard cleaned", g["issues"][:3] == ["a", "5", "b"] and len(g["issues"]) == 6 and g["confidence"] == 0.0)
+
+# ---------------------------------------------------------------- итог
+adv = advisor.clean_advice(A)
+m = advisor.merge(adv, None, True)
+check("alone and sure: delete is offered", m["verdict"] == "delete_ok" and m["can_trash"] and m["can_quarantine"]
+      and m["title"] == "Смело удаляй")
+gk = advisor.clean_guard({"agree": False, "verdict": "keep", "confidence": 0.8, "issues": ["внутри программы"]})
+m = advisor.merge(adv, gk, True)
+check("the more cautious verdict wins", m["verdict"] == "keep" and not m["can_trash"] and not m["can_quarantine"]
+      and m["disagree"])
+gn = advisor.clean_guard({"agree": True, "verdict": "never", "confidence": 0.9})
+check("never beats everything", advisor.merge(advisor.clean_advice({"verdict": "keep", "confidence": .9}), gn, True)["verdict"]
+      == "never")
+low_a = advisor.clean_advice(A | {"confidence": 0.5})
+low_g = advisor.clean_guard({"agree": True, "verdict": "delete_ok", "confidence": 0.4})
+m = advisor.merge(low_a, low_g, True)
+check("both unsure: no deletion, at most quarantine", m["verdict"] == "quarantine" and m["low_confidence"]
+      and not m["can_trash"] and m["can_quarantine"])
+check("one sure is enough", not advisor.merge(low_a, advisor.clean_guard({"agree": True, "verdict": "delete_ok",
+                                                                            "confidence": .8}), True)["low_confidence"])
+m = advisor.merge(adv, None, False)
+check("safety forbids: never, whatever the models say", m["verdict"] == "never" and not m["can_trash"]
+      and not m["can_quarantine"])
+
+check("risky: guard for delete", advisor.need_guard("risky", adv, 0.7))
+check("risky: guard for unsure keep", advisor.need_guard("risky", advisor.clean_advice({"verdict": "keep", "confidence": .5}), .7))
+check("risky: no guard for sure keep", not advisor.need_guard("risky", advisor.clean_advice({"verdict": "keep",
+                                                                                              "confidence": .9}), .7))
+check("always / off", advisor.need_guard("always", advisor.clean_advice({"verdict": "never", "confidence": 1}), .7)
+      and not advisor.need_guard("off", adv, .7))
+
+# ---------------------------------------------------------------- роли
+cfg = dict(core.DEFAULTS) | {"base_url": "https://a", "api_key": "K", "model": "main", "price_in": 1, "price_out": 2,
+                             "guard_model": "other", "guard_api_key": "GK", "guard_price_in": 5, "stream": True}
+rc = advisor.role_cfg(cfg, "guard")
+check("guard: own model, key and prices, same address", rc["model"] == "other" and rc["api_key"] == "GK"
+      and rc["base_url"] == "https://a" and rc["price_in"] == 5 and rc["price_out"] == 2 and rc["stream"] is False)
+ra = advisor.role_cfg(cfg, "advisor")
+check("advisor: everything shared when empty", ra["model"] == "main" and ra["api_key"] == "K" and ra["price_in"] == 1)
+
+# ---------------------------------------------------------------- advise с поддельной моделью
+calls = []
+replies = []
+
+
+def fake_ask(cfg_, system, turns, on_delta=None, should_stop=None, on_retry=None, pin=None, usage=None):
+    calls.append((cfg_["model"], system, [t.text for t in turns], len(turns[0].images)))
+    if usage is not None:
+        usage.update({"in": 100, "out": 20})
+    return replies.pop(0), False
+
+
+core.ask = fake_ask
+prompts = {"advisor": "ADV", "guard": "GRD"}
+D = {"path": "C:\\Users\\D\\Downloads\\python.exe", "name": "python.exe", "place": "папка «Загрузки»", "size": 25_000_000,
+     "neighbors": ["a.txt"], "safety": {"allowed": True, "kind": "ok", "reason": ""}, "check": {"secret": 1},
+     "installed": {"name": "Python 3.12.10", "version": "3.12.10"}, "is_dir": False}
+replies[:] = ["мусор", json.dumps(A), json.dumps({"agree": True, "verdict": "delete_ok", "confidence": 0.9, "issues": []})]
+r = advisor.advise(cfg, prompts, D)
+check("bad JSON: asked again once, then the guard", r["final"]["verdict"] == "delete_ok" and len(calls) == 3
+      and calls[0][1] == "ADV" and calls[2][1] == "GRD" and calls[2][0] == "other"
+      and "не разобрался" in calls[1][2][-1])
+check("usage is split by role", len(r["usage"]["advisor"]) == 2 and len(r["usage"]["guard"]) == 1)
+check("the dossier goes in, service fields do not", "Python 3.12.10" in calls[0][2][0] and "secret" not in calls[0][2][0])
+check("the guard sees the advisor's opinion", "Мнение советчика" in calls[2][2][0])
+calls.clear()
+replies[:] = ["нет", "опять нет"]
+r = advisor.advise(cfg, prompts, D)
+check("two bad answers: an error, nothing to do", "error" in r and "final" not in r and len(calls) == 2)
+calls.clear()
+replies[:] = [json.dumps(A), "не JSON", "и снова"]
+r = advisor.advise(cfg, prompts, D)
+check("the guard failed: counted as «keep», no deletion", r["final"]["verdict"] == "keep" and not r["final"]["can_trash"])
+calls.clear()
+replies[:] = [json.dumps(A)]
+r = advisor.advise(cfg | {"guard_mode": "off"}, prompts, D, content={"kind": "text", "text": "hello"}, question="а это что?")
+check("guard off; content and question are sent", len(calls) == 1 and r["guard"] is None and "hello" in calls[0][2][0]
+      and "а это что?" in calls[0][2][0])
+
+# ---------------------------------------------------------------- досье
+T = Path(tempfile.gettempdir()) / "rep_adv_test"
+shutil.rmtree(T, ignore_errors=True)
+(T / "Downloads").mkdir(parents=True)
+(T / "Prog" / "App").mkdir(parents=True)
+for n in ["b.txt", "A.txt", "python-3.12.10-amd64.exe"] + [f"n{i:02}.bin" for i in range(30)]:
+    (T / "Downloads" / n).write_bytes(b"x")
+(T / "Downloads" / "notes.txt").write_text("Привет, это заметка", "cp1251")
+env = {"USERPROFILE": str(T), "LOCALAPPDATA": str(T / "AppData" / "Local"), "ProgramFiles": str(T / "Prog"),
+       "TEMP": str(T / "AppData" / "Local" / "Temp")}
+check("place: Downloads", dossier.place_of(str(T / "Downloads" / "x.exe"), env) == "папка «Загрузки»")
+check("place: Program Files", "Program Files" in dossier.place_of(str(T / "Prog" / "App" / "a.dll"), env))
+check("place: Temp beats AppData", "Temp" in dossier.place_of(str(T / "AppData" / "Local" / "Temp" / "z"), env))
+nb = dossier.neighbors(str(T / "Downloads" / "python-3.12.10-amd64.exe"))
+check("neighbours: 20, sorted, without itself", len(nb) == 20 and nb[0] == "A.txt"
+      and "python-3.12.10-amd64.exe" not in nb)
+progs = [{"key": "{ABC}", "name": "Python 3.12.10 (64-bit)", "version": "3.12.10", "location": str(T / "Prog" / "App")},
+         {"key": "Krita", "name": "Krita", "version": "5", "location": ""}]
+check("installed: by the name of the installer", dossier.match_installed("python-3.12.10-amd64.exe", {}, "", progs)["name"]
+      .startswith("Python"))
+check("installed: by MSI ProductCode", dossier.match_installed("x.msi", {}, "{abc}", progs)["key"] == "{ABC}")
+check("installed: by the product name", dossier.match_installed("setup.exe", {"product": "Krita"}, "", progs)["name"] == "Krita")
+check("not installed", dossier.match_installed("blender-4.2-windows-x64.msi", {}, "", progs) is None)
+check("inside an installed program", dossier.inside_program(str(T / "Prog" / "App" / "a.dll"), progs)["name"]
+      .startswith("Python") and dossier.inside_program(str(T / "Prog" / "Apple" / "a"), progs) is None)
+p = str(T / "Downloads" / "python-3.12.10-amd64.exe")
+ds = dossier.build([p], lambda x: {"ok": True, "kind": "ok", "size": 1, "files": 1, "locked": []}, sigs={}, programs=progs)
+fm = dossier.for_model(ds[0])
+check("dossier: installed, neighbours, dates; no service fields", fm["installed"]["version"] == "3.12.10"
+      and len(fm["neighbors"]) == 20 and "check" not in fm and fm["modified"] != "неизвестно")
+check("content: text in cp1251", dossier.read_content(str(T / "Downloads" / "notes.txt"))["text"].startswith("Привет"))
+check("content: an exe is not shown", "error" in dossier.read_content(p))
+check("content: a picture", dossier.read_content(str(T / "a.PNG"))["kind"] == "image")
+
+# ---------------------------------------------------------------- единственный экземпляр
+got = []
+L1, L2 = instance.Lock(T / "instance.lock"), instance.Lock(T / "instance.lock")
+check("the first takes the lock, the second does not", L1.acquire() and not L2.acquire())
+srv = instance.Server(T, got.append)
+check("a second launch hands over paths, one batch", instance.hand_over(T, {"ask": ["C:\\a.exe"]}, 2)
+      and instance.hand_over(T, {"ask": ["C:\\b.exe", "C:\\a.exe"]}, 2))
+time.sleep(instance.BATCH_SECONDS + 0.6)
+check("…arrives once, without repeats", got == [{"ask": ["C:\\a.exe", "C:\\b.exe"]}], str(got))
+instance.hand_over(T, {"show": True}, 2)
+time.sleep(0.3)
+check("a plain second launch shows the window", got[-1] == {"show": True})
+info = json.loads((T / "instance.json").read_text())
+bad = json.dumps({"ask": ["C:\\evil"]})
+import socket  # noqa: E402
+with socket.create_connection(("127.0.0.1", info["port"])) as s:
+    s.sendall(bad.encode())
+time.sleep(instance.BATCH_SECONDS + 0.4)
+check("without the key nothing is accepted", all("C:\\evil" not in str(x) for x in got))
+srv.close()
+check("closed: info file removed, hand-over fails fast", not (T / "instance.json").exists()
+      and not instance.hand_over(T, {"show": True}, 0.5))
+check("menu command on Windows passes --ask", "--ask" in shellmenu.command(T) and '"%1"' in shellmenu.command(T))
+
+shutil.rmtree(T, ignore_errors=True)
+print(f"\nfails: {fails}")
+sys.exit(1 if fails else 0)

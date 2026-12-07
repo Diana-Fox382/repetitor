@@ -91,6 +91,9 @@ class FakeWindow:
     def show(self):
         self.calls.append("SHOW")
 
+    def restore(self):
+        self.calls.append("RESTORE")
+
 
 fails = 0
 
@@ -865,6 +868,57 @@ r = api.clean_purge([pid])
 check("from the quarantine to the Recycle Bin", r.get("done") == 1 and r["state"]["items"] == [] and not photo.exists())
 tutor.core.SCRIPTS["danger"] = "var f = new File('~/Desktop/a.txt'); f.remove();"
 check("«do it for me» refuses a script that deletes files", "файлы на диске" in api.run_script("danger")["message"])
+# ---- советчик по файлам (этап 3)
+seen = []
+
+
+def fake_advise(cfg, prompts, d, content=None, images=None, question="", should_stop=lambda: False):
+    seen.append((d["name"], content, question, bool(prompts["advisor"]) and bool(prompts["guard"])))
+    v = "never" if not d["safety"]["allowed"] else "delete_ok"
+    return {"advice": {"verdict": v, "confidence": .9}, "guard": None,
+            "final": tutor.advisor.merge({"verdict": v, "confidence": .9}, None, d["safety"]["allowed"]),
+            "usage": {"advisor": [{"in": 1000, "out": 100}], "guard": [{"in": 500, "out": 50}]}}
+
+
+tutor.advisor.advise = fake_advise
+tutor.dossier.signatures = lambda paths: {}
+tutor.dossier.installed_programs = lambda: []
+note = CC / "Users" / "di" / "Downloads" / "note.txt"
+note.parent.mkdir(parents=True, exist_ok=True)
+note.write_text("hello", "utf-8")
+api._cfg.update({"advisor_price_in": 100, "advisor_price_out": 0, "guard_price_in": 1000, "price_out": 0})
+win.calls.clear()
+r = api.adv_start([str(note), str(CC / "Windows" / "kernel32.dll")])
+check("advisor: safety answer at once", r.get("job") and [i["ok"] for i in r["items"]] == [True, False], str(r)[:200])
+t0 = time.time()
+while sum("advItem" in c and '"final"' in c for c in win.calls) < 2 and time.time() - t0 < 10:
+    time.sleep(0.05)
+done = [c for c in win.calls if "advItem" in c and '"final"' in c]
+check("advisor: both opinions reach the window, the forbidden one is «never»", len(done) == 2
+      and '"verdict": "never"' in done[1] and seen[0][3])
+check("advisor: what was sent is shown", '"sent"' in done[0] and "note.txt" in done[0])
+check("advisor: spending by role with its own prices", '"cost": 0.6' in done[0], done[0][-300:])
+win.calls.clear()
+check("show content: a .dll is not shown", "нельзя" in api.adv_more(r["job"], 1, "", True).get("error", ""))
+api.adv_more(r["job"], 0, "а это что?", True)
+t0 = time.time()
+while not any("advItem" in c and '"final"' in c for c in win.calls) and time.time() - t0 < 10:
+    time.sleep(0.05)
+check("show content: the text and the question go to the advisor", seen[-1][1] == {"kind": "text", "text": "hello"}
+      and seen[-1][2] == "а это что?")
+check("a closed job is explained", "закрыт" in api.adv_more("nope", 0).get("error", ""))
+api.save_settings({"guard_mode": "yolo", "guard_price_in": "2,5"})
+check("settings: guard mode kept sane, prices parsed", api._cfg["guard_mode"] == "risky" and api._cfg["guard_price_in"] == 2.5)
+api._mouse_running = True
+check("advisor is blocked while the mouse works", "мышкой" in api.adv_start([str(note)]).get("error", ""))
+api._mouse_running = False
+win.calls.clear()
+api._ipc({"ask": ["C:\\x.exe"]})
+check("a path from the context menu opens the advisor", any("advOpen" in c and "x.exe" in c for c in win.calls)
+      and "SHOW" in win.calls)
+check("from the command line", tutor.ask_args(["--ask", "a b.exe", "c"]) == ["a b.exe", "c"]
+      and tutor.ask_args([]) is None)
+
 api._cfg["cleanup_tools"] = False
 check("switched off: the panel says so", api.clean_state() == {"enabled": False}
       and "выключена" in api.clean_undo("x").get("error", ""))

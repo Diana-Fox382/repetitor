@@ -242,9 +242,21 @@ DEFAULTS: dict = {
     "history": True,                 # сохранять разговоры в папку history
     "journals": True,                # Illustrator: оценки складываются в журналы работ (папка journals)
     "cleanup_tools": None,           # уборка диска (кнопка с метлой): None = в Illustrator да, в 1С нет
-    "quarantine_days": 7,
+    "quarantine_days": 7,            # через сколько дней спросить про карантин: ничего не сломалось?
     "swipe_undo_seconds": 5,         # Свайпалка: сколько секунд висит плашка «Удалено · Отменить»
-    "swipe_subfolders": False,       # Свайпалка: брать ли фото из подпапок            # через сколько дней спросить про карантин: ничего не сломалось?
+    "swipe_subfolders": False,       # Свайпалка: брать ли фото из подпапок
+    "advisor_model": "",             # советчик по файлам: своя модель (пусто: та же, что у репетитора)
+    "advisor_base_url": "",
+    "advisor_api_key": "",
+    "advisor_price_in": 0,
+    "advisor_price_out": 0,
+    "guard_mode": "risky",           # подстраховщик: risky (когда предлагают удалить или не уверены), always, off
+    "guard_min_confidence": 0.7,     # ниже этой уверенности советчика подстраховщик зовётся всегда
+    "guard_model": "",               # подстраховщик: своя модель (лучше другая, чем у советчика)
+    "guard_base_url": "",
+    "guard_api_key": "",
+    "guard_price_in": 0,
+    "guard_price_out": 0,
     "history_max_mb": 1000,          # больше этого старые разговоры удаляются сами
     "history_resume_hours": 3,       # если открыть репетитор раньше, прошлый разговор продолжится
     "price_in": 0,                   # цена миллиона токенов на входе (из кабинета провайдера), 0: не задана

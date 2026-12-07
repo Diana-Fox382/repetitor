@@ -103,7 +103,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(100)
     menu = pg.evaluate("[...document.querySelectorAll('#cleanMenu button')].map(b => [b.dataset.clean, b.disabled])")
     r["menu: the next modes are marked «soon», the quarantine works"] = (
-        pg.is_visible("#cleanMenu") and menu == [["advisor", True], ["swipe", False], ["mover", True], ["quarantine", False]])
+        pg.is_visible("#cleanMenu") and menu == [["advisor", False], ["swipe", False], ["mover", True], ["quarantine", False]])
     pg.screenshot(path=str(OUT / "ui_clean_menu.png"))
     pg.click("#log", position={"x": 50, "y": 300})
     pg.wait_for_timeout(80)

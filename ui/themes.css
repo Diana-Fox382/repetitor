@@ -176,7 +176,7 @@ html[data-theme="glass"] #lb{background:rgba(14,10,30,.78);backdrop-filter:blur(
 html[data-theme="glass"] #lb>img{border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.2)}
 
 /* настройки */
-html[data-theme="glass"] #set,html[data-theme="glass"] #hist,html[data-theme="glass"] #jour,html[data-theme="glass"] #clean,html[data-theme="glass"] #cAsk{background:rgba(10,6,24,.45);backdrop-filter:blur(10px)}
+html[data-theme="glass"] #set,html[data-theme="glass"] #hist,html[data-theme="glass"] #jour,html[data-theme="glass"] #clean,html[data-theme="glass"] #cAsk,html[data-theme="glass"] #adv{background:rgba(10,6,24,.45);backdrop-filter:blur(10px)}
 /* уборка: меню и панель в стекле */
 html[data-theme="glass"] .cmenu{background:rgba(36,26,76,.72);backdrop-filter:blur(24px) saturate(170%);border-color:var(--edge);border-radius:16px}
 html[data-theme="glass"] .cmenu button{border-radius:11px}
@@ -453,7 +453,7 @@ html[data-theme^="soft"] #lb{background:var(--veil);backdrop-filter:blur(4px)}
 html[data-theme^="soft"] #lb>img{border-radius:16px;box-shadow:var(--out-l)}
 
 /* настройки */
-html[data-theme^="soft"] #set,html[data-theme^="soft"] #hist,html[data-theme^="soft"] #jour,html[data-theme^="soft"] #clean,html[data-theme^="soft"] #cAsk{background:var(--veil2);backdrop-filter:blur(6px)}
+html[data-theme^="soft"] #set,html[data-theme^="soft"] #hist,html[data-theme^="soft"] #jour,html[data-theme^="soft"] #clean,html[data-theme^="soft"] #cAsk,html[data-theme^="soft"] #adv{background:var(--veil2);backdrop-filter:blur(6px)}
 /* уборка: выпуклое меню, вкладки-таблетки */
 html[data-theme^="soft"] .cmenu{border:0;border-radius:20px;background:var(--surface);box-shadow:var(--out-s),0 18px 40px -16px var(--lo2)}
 html[data-theme^="soft"] .cmenu button{border-radius:14px}
@@ -736,7 +736,7 @@ html[data-theme="clay"] #lb{background:rgba(32,48,99,.92)}
 html[data-theme="clay"] #lb>img{border:4px solid var(--cream);border-radius:16px}
 
 /* настройки */
-html[data-theme="clay"] #set,html[data-theme="clay"] #hist,html[data-theme="clay"] #jour,html[data-theme="clay"] #clean,html[data-theme="clay"] #cAsk{background:rgba(32,48,99,.55);backdrop-filter:blur(4px)}
+html[data-theme="clay"] #set,html[data-theme="clay"] #hist,html[data-theme="clay"] #jour,html[data-theme="clay"] #clean,html[data-theme="clay"] #cAsk,html[data-theme="clay"] #adv{background:rgba(32,48,99,.55);backdrop-filter:blur(4px)}
 /* уборка: кремовое меню, войлочные вкладки */
 html[data-theme="clay"] .cmenu{border:0;border-radius:20px;background:var(--cream);color:#3c3326;box-shadow:0 4px 0 #e2d6c6,0 18px 36px rgba(32,48,99,.25)}
 html[data-theme="clay"] .cmenu button{color:#3c3326;border-radius:14px;font-weight:700}
@@ -847,3 +847,15 @@ html[data-theme="clay"] .rmode.last{box-shadow:var(--clay-s);outline:1.5px dashe
 @media (prefers-reduced-motion: reduce){
   html[data-theme="clay"] *{animation:none !important;transition:none !important}
 }
+
+/* советчик по файлам */
+html[data-theme="glass"] #adv{background:rgba(10,6,24,.45);backdrop-filter:blur(10px)}
+html[data-theme="glass"] .acard,html[data-theme="glass"] .asrow{border-radius:14px;border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.06)}
+html[data-theme^="soft"] .acard,html[data-theme^="soft"] .asrow{border:0;border-radius:16px;background:var(--surface);box-shadow:var(--out-s)}
+html[data-theme="clay"] .acard,html[data-theme="clay"] .asrow{border:0;border-radius:16px;background:var(--cream);box-shadow:0 3px 0 #e2d6c6;color:#4a3a22}
+html[data-theme^="soft"] .vplate.delete_ok,html[data-theme^="soft"] .vtag.delete_ok,html[data-theme="clay"] .vplate.delete_ok,html[data-theme="clay"] .vtag.delete_ok{color:#2f7d4a}
+html[data-theme^="soft"] .vplate.quarantine,html[data-theme^="soft"] .vtag.quarantine,html[data-theme="clay"] .vplate.quarantine,html[data-theme="clay"] .vtag.quarantine{color:#94641a}
+html[data-theme^="soft"] .vplate.keep,html[data-theme^="soft"] .vtag.keep,html[data-theme="clay"] .vplate.keep,html[data-theme="clay"] .vtag.keep{color:#3a5fa8}
+html[data-theme^="soft"] .vplate.never,html[data-theme^="soft"] .vtag.never,html[data-theme="clay"] .vplate.never,html[data-theme="clay"] .vtag.never{color:#b5455f}
+html[data-theme^="soft"] .acard .awarn,html[data-theme="clay"] .acard .awarn{color:#94641a}
+html[data-theme^="soft"] .acard .abad,html[data-theme="clay"] .acard .abad{color:#b5455f}

@@ -57,5 +57,17 @@
   "voice_volume": 1.0,
   "voice_device": "auto",
   "hf_endpoint": "",
-  "debug": false
+  "debug": false,
+  "advisor_model": "",
+  "advisor_base_url": "",
+  "advisor_api_key": "",
+  "advisor_price_in": 0,
+  "advisor_price_out": 0,
+  "guard_mode": "risky",
+  "guard_min_confidence": 0.7,
+  "guard_model": "",
+  "guard_base_url": "",
+  "guard_api_key": "",
+  "guard_price_in": 0,
+  "guard_price_out": 0
 }

@@ -30,3 +30,5 @@ tests/out/
 update.log
 update_result.json
 .update_backup/
+instance.json
+instance.lock
