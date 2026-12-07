@@ -32,7 +32,8 @@ STATE_PATH = APP_DIR / "state.json"
 HISTORY_DIR = APP_DIR / "history"
 JOURNALS_DIR = APP_DIR / "journals"
 USAGE_PATH = APP_DIR / "usage.json"
-CLEAN_LOG_PATH = APP_DIR / "cleanup_log.jsonl"  # журнал уборки: что, откуда, куда, когда
+CLEAN_LOG_PATH = APP_DIR / "cleanup_log.jsonl"
+SWIPE_DIR = APP_DIR / "swipe"  # Свайпалка: пометки по папкам, чтобы продолжить с того же места  # журнал уборки: что, откуда, куда, когда
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
@@ -82,6 +83,7 @@ try:
     import overlay
     import safety
     import spend
+    import swipe
     import speech_text
     import updates
     import viewwatch
@@ -126,7 +128,8 @@ class Api:
         self._mouse_stop = threading.Event()
         self._mouse_running = False
         self._answer_gen = 0        # номер последнего начатого ответа
-        self._cleaner = None        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
+        self._cleaner = None
+        self._swiper = None         # Свайпалка: открытая папка с фото        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
         self._cfg = core.load_config(CONFIG_PATH)
         self._prompt = ""
         self._voice_prompt = ""
@@ -1318,6 +1321,8 @@ class Api:
             "history": bool(self._cfg.get("history", True)),
             "journals": self._journals_on(),
             "cleanup": self._cleanup_on(),
+            "swipe_undo_seconds": _clamp(self._cfg.get("swipe_undo_seconds", 5), 1, 60, 5, int),
+            "swipe_subfolders": bool(self._cfg.get("swipe_subfolders", False)),
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
@@ -1593,6 +1598,55 @@ class Api:
             log.exception("reveal")
             return {"error": f"Не открылась папка: {e}"}
         return {"ok": True}
+
+    # ------------------------------------------------------------ Свайпалка (этап 2)
+    def _swipe(self) -> "swipe.Swiper":
+        if self._swiper is None:
+            self._swiper = swipe.Swiper(swipe.Progress(SWIPE_DIR), TMP_DIR / "swipe", media_port=safe_port)
+        return self._swiper
+
+    def swipe_pick(self) -> dict:
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        r = self.clean_pick("folder")
+        if r.get("error"):
+            return r
+        return {"folder": (r.get("paths") or [""])[0]}
+
+    def swipe_open(self, folder: str, subfolders: bool = False) -> dict:
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        try:
+            r = self._swipe().open(str(folder or ""), bool(subfolders))
+        except Exception as e:
+            log.exception("swipe_open")
+            return {"error": f"Папка не открылась: {e}"}
+        if not r.get("error"):
+            if bool(subfolders) != bool(self._cfg.get("swipe_subfolders", False)):
+                self._cfg["swipe_subfolders"] = bool(subfolders)
+                self._save_cfg()
+            r["counts"] = self._swipe().counts()
+        return r
+
+    def swipe_view(self, iid: str) -> dict:
+        return self._swipe().view(iid)
+
+    def swipe_mark(self, iid: str, mark: str) -> dict:
+        return self._swipe().mark(iid, mark)
+
+    def swipe_finish(self, ids: list) -> dict:
+        """Итог: помеченное «удалить» проверяет модуль безопасности, дальше обычное подтверждение."""
+        paths = self._swipe().paths(ids)
+        if not paths:
+            return {"error": "Ничего не помечено на удаление."}
+        return self.clean_check(paths)
+
+    def swipe_done(self, paths: list) -> dict:
+        sw = self._swipe()
+        sw.finished([str(x) for x in (paths or [])])
+        return {"ok": True, "items": sw.items, "counts": sw.counts()}
 
     def _clean_due(self) -> dict | None:
         """Что в карантине дольше, чем просили ждать: окно спросит «ничего не сломалось?»."""
@@ -2242,6 +2296,8 @@ class Api:
             log.exception("save window state")
 
     def _on_closed(self) -> None:
+        if self._swiper:
+            self._swiper.close()
         for t in (self._hotkey, self._voice_hotkey):
             if t:
                 t.stop()

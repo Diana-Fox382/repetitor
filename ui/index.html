@@ -231,6 +231,49 @@ textarea::placeholder{color:#7d767b}
 .caitem.no .cn{text-decoration:line-through;text-decoration-color:#e8899f}
 #cAsk .btn:disabled{opacity:.45;cursor:default}
 .mchip.cdue span{line-height:1.35}
+/* Свайпалка */
+#swipe,#swStart{position:fixed;inset:0;z-index:36;display:none;background:var(--bg)}
+#swipe.open{display:flex;flex-direction:column}
+#swStart{z-index:30;background:rgba(12,11,12,.78);align-items:flex-start;justify-content:center;padding:28px 12px;overflow:auto}
+#swStart.open{display:flex}
+.swtop{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:13px}
+.swtop .btn{padding:5px 11px;font-size:12.5px}
+#swCount{flex:1;text-align:center;color:var(--muted)}
+#swCount b{color:var(--text);font-weight:600}
+.swstage{flex:1;position:relative;overflow:hidden;display:grid;place-items:center;padding:12px}
+.swcard{position:relative;max-width:100%;max-height:100%;display:grid;place-items:center;touch-action:none;cursor:grab;
+  transition:transform .28s cubic-bezier(.3,.7,.3,1),opacity .28s}
+.swcard.drag{transition:none;cursor:grabbing}
+.swcard img,.swcard video{display:block;max-width:calc(100vw - 30px);max-height:calc(100vh - 200px);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.45);user-select:none;-webkit-user-drag:none;background:#111}
+.swcard .swicon{width:min(320px,80vw);padding:40px 20px;border-radius:14px;border:1px dashed var(--line);text-align:center;color:var(--muted);font-size:13px}
+.swcard .swicon i{display:block;font-style:normal;font-size:48px;margin-bottom:10px}
+.swcard .tag{position:absolute;top:14px;padding:4px 12px;border-radius:9px;font-weight:700;font-size:15px;opacity:0;border:2px solid}
+.swcard .tag.del{left:14px;color:#ff6b8a;border-color:#ff6b8a;transform:rotate(-8deg)}
+.swcard .tag.keep{right:14px;color:#6ee0a8;border-color:#6ee0a8;transform:rotate(8deg)}
+.swcard .tag.later{left:50%;transform:translateX(-50%);color:#e2b35b;border-color:#e2b35b}
+.swname{text-align:center;font-size:12.5px;color:var(--muted);padding:0 12px 4px;word-break:break-all}
+.swbtns{display:flex;justify-content:center;gap:10px;padding:6px 10px 4px}
+.swbtns .btn{min-width:110px}
+#swDel{border-color:#c2405f} #swKeep{border-color:#3f9f74}
+.swhint{text-align:center;font-size:11.5px;color:var(--muted);padding:2px 10px 10px}
+.swundo{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-radius:11px;background:var(--panel3);border:1px solid var(--line);font-size:13px;z-index:38;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.swundo.show{display:flex}
+.swundo .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);border-radius:0 0 11px 11px}
+#swipe.full .swtop,#swipe.full .swbtns,#swipe.full .swhint,#swipe.full .swname{display:none}
+#swipe.full .swcard img,#swipe.full .swcard video{max-height:calc(100vh - 24px);border-radius:4px}
+.swend{flex:1;overflow:auto;padding:12px}
+.swend[hidden],.swstage[hidden],.swbtns[hidden]{display:none}
+.swgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:8px}
+.swg{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;border:2px solid #c2405f;background:var(--panel3);cursor:pointer}
+.swg img{width:100%;height:100%;object-fit:cover;display:block}
+.swg .gi{position:absolute;inset:0;display:grid;place-items:center;font-size:30px}
+.swg span{position:absolute;left:0;right:0;bottom:0;padding:3px 6px;font-size:10.5px;background:rgba(0,0,0,.55);color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.swg.off{border-color:var(--line);opacity:.45}
+.swg.off::after{content:"оставить";position:absolute;top:6px;right:6px;font-size:10.5px;padding:1px 6px;border-radius:6px;background:#3f9f74;color:#fff}
+.swg.later{border-color:#e2b35b}
+.swsum{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px}
+.swsum b{font-size:15px}
+.swsum .btn{margin-left:auto}
 /* сколько стоил ответ */
 .cost{font-size:11px;color:var(--muted);margin-top:6px;text-align:right;opacity:.85;cursor:default}
 .f .trio{display:grid;grid-template-columns:1fr 1fr 64px;gap:6px}
@@ -377,7 +420,7 @@ body.voice .act[data-act=speak]{display:grid}
 
 <div class="cmenu" id="cleanMenu" hidden>
   <button type="button" data-clean="advisor" disabled><i>🔎</i><span>Что это за файл?</span><small>скоро</small></button>
-  <button type="button" data-clean="swipe" disabled><i>🖼️</i><span>Свайпалка для фото</span><small>скоро</small></button>
+  <button type="button" data-clean="swipe"><i>🖼️</i><span>Свайпалка для фото</span></button>
   <button type="button" data-clean="mover" disabled><i>💾</i><span>Переселение на HDD</span><small>скоро</small></button>
   <button type="button" data-clean="quarantine"><i>🧺</i><span>Карантин и журнал действий</span></button>
 </div>
@@ -474,6 +517,33 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="cnote" id="cNote" hidden><span id="cNoteText"></span><button class="btn" id="cNoteBin" type="button">Открыть Корзину</button></div>
     <div class="btns"><button class="btn primary" id="cClose" type="button">Закрыть</button></div>
   </div>
+</div>
+
+<div id="swStart">
+  <div class="card">
+    <h3>Свайпалка для фото</h3>
+    <p class="sub">Фото по одному: влево удалить, вправо оставить, вверх «решу потом». Пока свайпаешь, ничего не удаляется, только ставятся пометки; удаление одним пакетом в конце, после подтверждения. Прогресс сохраняется по папке: можно закрыть и продолжить. Фото никуда не отправляются.</p>
+    <div class="f chk"><label><input type="checkbox" id="swSub"> Брать фото и из подпапок</label></div>
+    <div class="btns">
+      <button class="btn" id="swStartClose" type="button">Отмена</button>
+      <button class="btn primary" id="swPick" type="button">Выбрать папку…</button>
+    </div>
+  </div>
+</div>
+
+<div id="swipe">
+  <div class="swtop"><button class="btn" id="swClose" type="button">✕ Закрыть</button><div id="swCount"></div><button class="btn primary" id="swFinish" type="button">Итог</button></div>
+  <div class="swstage" id="swStage"><div class="swcard" id="swCard"></div></div>
+  <div class="swname" id="swName"></div>
+  <div class="swbtns" id="swBtns"><button class="btn" id="swDel" type="button">← Удалить</button><button class="btn" id="swLater" type="button">↑ Решу потом</button><button class="btn" id="swKeep" type="button">Оставить →</button></div>
+  <div class="swhint" id="swHint">← удалить · → оставить · ↑ решу потом · Пробел: на весь экран · Ctrl+Z: отменить</div>
+  <div class="swend" id="swEnd" hidden>
+    <div class="ctabs"><button class="ctab on" type="button" data-sw="del">Удалить <span id="swnDel"></span></button><button class="ctab" type="button" data-sw="later">Решу потом <span id="swnLater"></span></button></div>
+    <div class="swsum" id="swSum"></div>
+    <p class="sub" id="swEndHint"></p>
+    <div class="swgrid" id="swGrid"></div>
+  </div>
+  <div class="swundo" id="swUndo"><span>Удалено</span><button class="btn" type="button" id="swUndoBtn">Отменить</button><i class="bar" id="swUndoBar"></i></div>
 </div>
 
 <div id="cAsk">
@@ -1778,6 +1848,7 @@ $('#cleanMenu').addEventListener('click', e => {
   if (!b || b.disabled) return;
   closeCleanMenu();
   if (b.dataset.clean === 'quarantine') openClean('q');
+  if (b.dataset.clean === 'swipe') openSwipeStart();
 });
 async function openClean(tab){
   if (!api()) return;
@@ -1926,8 +1997,9 @@ function askButtons(){
       + 'Карантин: ' + bytesText(size) + ' переедут в папку на том же диске, вернуть можно в любой момент.';
 }
 function closeAsk(){ $('#cAsk').classList.remove('open'); CLEAN.plan = null; }
-$('#cAskCancel').onclick = closeAsk;
-$('#cAsk').addEventListener('click', e => { if (e.target.id === 'cAsk') closeAsk(); });
+function cancelAsk(){ CLEAN.after = null; closeAsk(); }
+$('#cAskCancel').onclick = cancelAsk;
+$('#cAsk').addEventListener('click', e => { if (e.target.id === 'cAsk') cancelAsk(); });
 async function askDo(action){
   if (!CLEAN.plan || CLEAN.busy) return;
   const ids = askChosen().map(it => it.id), token = CLEAN.plan.token;
@@ -1942,7 +2014,8 @@ async function askDo(action){
       action === 'trash');
     if (fails.length) toast((r.done ? 'Не всё получилось. ' : 'Не получилось. ') + fails[0].name + ': ' + fails[0].error, 7000);
     renderClean(r.state);
-    $('#clean').classList.add('open');
+    if (CLEAN.after){ const f = CLEAN.after; CLEAN.after = null; f(r); }
+    else $('#clean').classList.add('open');
   } finally { CLEAN.busy = false; }
 }
 $('#cAskQ').onclick = () => askDo('quarantine');
@@ -1968,6 +2041,198 @@ $('#qBin').onclick = async () => {
   $('#qchip').classList.remove('show');
   if (S.cleanDue) { await purgeItems(S.cleanDue.ids); toast('Отправлено в Корзину. Место освободится, когда её очистят.', 4000); }
 };
+
+/* ---------- Свайпалка ---------- */
+// Пока свайпаешь, только пометки (сохраняются по папке). Удаление в конце, пакетом, через уборку.
+const SW = {items: [], pos: 0, hist: [], views: {}, tab: 'del', busy: false, undoT: null};
+function openSwipeStart(){ $('#swSub').checked = !!S.info.swipe_subfolders; $('#swStart').classList.add('open'); }
+$('#swStartClose').onclick = () => $('#swStart').classList.remove('open');
+$('#swPick').onclick = async () => {
+  const r = await api().swipe_pick();
+  if (r.error){ toast(r.error, 5000); return; }
+  if (!r.folder) return;
+  await swOpen(r.folder, $('#swSub').checked);
+};
+async function swOpen(folder, sub){
+  const r = await api().swipe_open(folder, sub);
+  if (r.error){ toast(r.error, 5000); return; }
+  $('#swStart').classList.remove('open');
+  if (!r.items.length){ toast('В этой папке нет фото и видео' + (sub ? '' : ' (подпапки не смотрела: включи галочку)'), 5000); return; }
+  S.info.swipe_subfolders = sub;
+  Object.assign(SW, {items: r.items, pos: r.pos, hist: [], views: {}, folder: r.folder});
+  $('#swipe').classList.add('open'); closeClean(); closeCleanMenu();
+  if (r.resumed) toast('Продолжаем с того же места', 2500);
+  if (SW.pos >= SW.items.length) swEnd(); else swShow();
+}
+function closeSwipe(){ $('#swipe').classList.remove('open', 'full'); $('#swUndo').classList.remove('show'); swPause(); }
+function swPause(){ const v = $('#swCard video'); if (v) v.pause(); }
+function swCounts(){
+  const it = SW.items, del = it.filter(x => x.mark === 'del');
+  return {seen: it.filter(x => x.mark).length, del: del.length, size: del.reduce((a, x) => a + x.size, 0),
+          later: it.filter(x => x.mark === 'later').length};
+}
+function swRenderCount(){
+  const c = swCounts();
+  $('#swCount').innerHTML = 'просмотрено <b>' + c.seen + '</b> из ' + SW.items.length + ' · удалить <b>' + c.del + '</b> ('
+    + bytesText(c.size) + ')' + (c.later ? ' · потом ' + c.later : '');
+}
+async function swView(id){
+  if (!SW.views[id]) SW.views[id] = api().swipe_view(id).catch(() => ({kind: 'other'}));
+  return SW.views[id];
+}
+function swNextIndex(from){ for (let i = from; i < SW.items.length; i++) if (!SW.items[i].mark) return i; return SW.items.length; }
+async function swShow(){
+  swRenderCount();
+  $('#swStage').hidden = false; $('#swBtns').hidden = false; $('#swHint').hidden = false; $('#swEnd').hidden = true;
+  const it = SW.items[SW.pos];
+  if (!it){ swEnd(); return; }
+  $('#swName').textContent = it.rel + ' · ' + bytesText(it.size);
+  const card = $('#swCard'); swPause();
+  card.style.transform = ''; card.style.opacity = '';
+  card.innerHTML = '<div class="swicon"><i>⏳</i>загружаю…</div><b class="tag del">УДАЛИТЬ</b><b class="tag keep">ОСТАВИТЬ</b><b class="tag later">ПОТОМ</b>';
+  const want = it.id;
+  for (let k = 1; k <= 4; k++){ const n = SW.items[swNextIndex(SW.pos + k)]; if (n) swView(n.id); }  // заранее
+  const v = await swView(it.id);
+  if (SW.items[SW.pos] !== it || it.id !== want) return;
+  const box = card.firstElementChild;
+  if (v.kind === 'image'){ const img = new Image(); img.alt = ''; img.draggable = false; img.src = v.url; box.replaceWith(img); }
+  else if (v.kind === 'video'){ const vd = document.createElement('video'); vd.src = v.url; vd.controls = true; vd.autoplay = true; vd.muted = true; vd.loop = true; box.replaceWith(vd); }
+  else box.innerHTML = '<i>' + (it.kind === 'other' ? '🎞️' : '🖼️') + '</i>' + esc(it.name) + '<br>' + bytesText(it.size) + (v.note ? '<br>' + esc(v.note) : '');
+}
+async function swDecide(mark, dir){
+  if (SW.busy || SW.pos >= SW.items.length) return;
+  SW.busy = true;
+  const it = SW.items[SW.pos], card = $('#swCard');
+  card.classList.remove('drag');
+  card.style.transform = dir === 'up' ? 'translateY(-120vh)' : 'translateX(' + (dir === 'left' ? -1 : 1) * 130 + 'vw) rotate(' + (dir === 'left' ? -18 : 18) + 'deg)';
+  card.style.opacity = '0';
+  SW.hist.push({id: it.id, prev: it.mark, pos: SW.pos});
+  it.mark = mark;
+  api().swipe_mark(it.id, mark).catch(() => {});
+  if (mark === 'del') swUndoBar(); else $('#swUndo').classList.remove('show');
+  await new Promise(r => setTimeout(r, 230));
+  SW.busy = false;
+  SW.pos = swNextIndex(SW.pos + 1);
+  if (SW.pos >= SW.items.length) swEnd(); else swShow();
+}
+function swUndoBar(){
+  const sec = S.info.swipe_undo_seconds || 5, bar = $('#swUndoBar');
+  $('#swUndo').classList.add('show');
+  bar.style.transition = 'none'; bar.style.width = '100%'; void bar.offsetWidth;
+  bar.style.transition = 'width ' + sec + 's linear'; bar.style.width = '0%';
+  clearTimeout(SW.undoT); SW.undoT = setTimeout(() => $('#swUndo').classList.remove('show'), sec * 1000);
+}
+function swUndo(){
+  const h = SW.hist.pop();
+  if (!h){ toast('Отменять больше нечего'); return; }
+  const it = SW.items.find(x => x.id === h.id);
+  it.mark = h.prev || '';
+  api().swipe_mark(it.id, it.mark).catch(() => {});
+  $('#swUndo').classList.remove('show');
+  SW.pos = SW.items.indexOf(it);
+  swShow();
+}
+function swFull(on){ $('#swipe').classList.toggle('full', on); }
+$('#swDel').onclick = () => swDecide('del', 'left');
+$('#swKeep').onclick = () => swDecide('keep', 'right');
+$('#swLater').onclick = () => swDecide('later', 'up');
+$('#swUndoBtn').onclick = swUndo;
+$('#swClose').onclick = closeSwipe;
+$('#swFinish').onclick = () => swEnd();
+document.addEventListener('keydown', e => {
+  if (!$('#swipe').classList.contains('open') || $('#cAsk').classList.contains('open')) return;
+  if (e.ctrlKey && (e.key === 'z' || e.key === 'я' || e.code === 'KeyZ')){ e.preventDefault(); swUndo(); return; }
+  if (!$('#swEnd').hidden) return;
+  if (e.key === 'ArrowLeft'){ e.preventDefault(); swDecide('del', 'left'); }
+  else if (e.key === 'ArrowRight'){ e.preventDefault(); swDecide('keep', 'right'); }
+  else if (e.key === 'ArrowUp'){ e.preventDefault(); swDecide('later', 'up'); }
+  else if (e.key === ' '){ e.preventDefault(); swFull(!$('#swipe').classList.contains('full')); }
+});
+(() => {  // перетаскивание мышью: карточка едет за курсором и улетает, если отпустить подальше
+  const card = $('#swCard'); let x0 = 0, y0 = 0, on = false;
+  card.addEventListener('pointerdown', e => { if (e.target.tagName === 'VIDEO' && e.offsetY > e.target.clientHeight - 40) return;
+    on = true; x0 = e.clientX; y0 = e.clientY; card.classList.add('drag'); card.setPointerCapture(e.pointerId); });
+  card.addEventListener('pointermove', e => {
+    if (!on) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    card.style.transform = 'translate(' + dx + 'px,' + Math.min(0, dy) + 'px) rotate(' + dx / 20 + 'deg)';
+    const t = card.querySelectorAll('.tag');
+    if (t.length){ t[0].style.opacity = Math.max(0, -dx / 120); t[1].style.opacity = Math.max(0, dx / 120); t[2].style.opacity = Math.max(0, -dy / 120); }
+  });
+  const end = e => {
+    if (!on) return; on = false;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    card.querySelectorAll('.tag').forEach(t => t.style.opacity = 0);
+    if (dx < -120) swDecide('del', 'left');
+    else if (dx > 120) swDecide('keep', 'right');
+    else if (dy < -120) swDecide('later', 'up');
+    else { card.classList.remove('drag'); card.style.transform = ''; }
+  };
+  card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
+})();
+function swEnd(){
+  swPause(); $('#swUndo').classList.remove('show'); swFull(false);
+  $('#swStage').hidden = true; $('#swBtns').hidden = true; $('#swHint').hidden = true; $('#swEnd').hidden = false;
+  $('#swName').textContent = '';
+  swRenderCount(); swRenderEnd();
+}
+function swRenderEnd(){
+  const dels = SW.items.filter(x => x.mark === 'del' || x.unmarked), later = SW.items.filter(x => x.mark === 'later');
+  $('#swnDel').textContent = '(' + SW.items.filter(x => x.mark === 'del').length + ')'; $('#swnLater').textContent = '(' + later.length + ')';
+  document.querySelectorAll('[data-sw]').forEach(t => t.classList.toggle('on', t.dataset.sw === SW.tab));
+  const c = swCounts(), left = SW.items.length - c.seen;
+  const sum = $('#swSum'); sum.innerHTML = '';
+  if (SW.tab === 'del'){
+    const t = document.createElement('div'); t.innerHTML = c.del ? 'Освободится <b></b>' : 'Пока ничего не помечено на удаление.';
+    if (c.del) t.querySelector('b').textContent = bytesText(c.size);
+    sum.appendChild(t);
+    if (c.del){ const go = document.createElement('button'); go.className = 'btn primary'; go.type = 'button'; go.id = 'swGo';
+      go.textContent = 'Удалить ' + plural(c.del, 'файл', 'файла', 'файлов') + '…'; go.onclick = swSend; sum.appendChild(go); }
+    $('#swEndHint').textContent = (c.del ? 'Нажми на фото, чтобы снять пометку. ' : '') + (left ? 'Ещё не просмотрено: ' + left + '. ' : '')
+      + 'Удаляется только после подтверждения: в Корзину или в карантин.';
+  } else {
+    sum.textContent = later.length ? 'Нажми на фото, чтобы вернуться к нему и решить.' : 'Здесь пусто.';
+    $('#swEndHint').textContent = '';
+  }
+  const back = document.createElement('button'); back.className = 'btn'; back.type = 'button'; back.textContent = left ? 'К фото' : 'Пересмотреть всё';
+  back.onclick = () => { if (!left){ SW.items.forEach(x => { if (x.mark === 'keep'){ x.mark = ''; api().swipe_mark(x.id, ''); } }); }
+    SW.pos = swNextIndex(0); if (SW.pos < SW.items.length) swShow(); };
+  sum.appendChild(back);
+  const grid = $('#swGrid'); grid.innerHTML = '';
+  (SW.tab === 'del' ? dels : later).forEach(it => {
+    const g = document.createElement('div'); g.className = 'swg' + (it.mark !== 'del' && SW.tab === 'del' ? ' off' : '') + (SW.tab === 'later' ? ' later' : '');
+    g.innerHTML = '<div class="gi">' + (it.kind === 'image' ? '⏳' : '🎞️') + '</div><span></span>';
+    g.querySelector('span').textContent = it.name + ' · ' + bytesText(it.size);
+    if (it.kind === 'image') swView(it.id).then(v => { if (v.kind === 'image'){ const im = new Image(); im.src = v.url; im.alt = ''; g.querySelector('.gi').replaceWith(im); } });
+    g.onclick = () => {
+      if (SW.tab === 'later'){ SW.pos = SW.items.indexOf(it); it.mark = ''; api().swipe_mark(it.id, ''); swShow(); return; }
+      const on = it.mark === 'del';
+      it.mark = on ? 'keep' : 'del'; it.unmarked = on;
+      api().swipe_mark(it.id, it.mark).catch(() => {});
+      swRenderCount(); swRenderEnd();
+    };
+    grid.appendChild(g);
+  });
+}
+document.querySelectorAll('[data-sw]').forEach(t => t.onclick = () => { SW.tab = t.dataset.sw; swRenderEnd(); });
+async function swSend(){
+  const ids = SW.items.filter(x => x.mark === 'del').map(x => x.id);
+  const plan = await api().swipe_finish(ids);
+  if (plan.error){ toast(plan.error, 5000); return; }
+  CLEAN.after = async r => {
+    const done = (r.results || []).filter(x => x.ok).map(x => x.path);
+    if (done.length){
+      const d = await api().swipe_done(done);
+      SW.items = d.items || []; SW.views = {}; SW.hist = [];
+      toast((r.to_bin ? 'В Корзине: ' : 'В карантине: ') + plural(done.length, 'файл', 'файла', 'файлов') + ', ' + bytesText(r.freed)
+        + (r.to_bin ? '. Место освободится, когда Корзину очистят.' : '.'), 5000);
+    }
+    const fails = (r.results || []).filter(x => !x.ok);
+    if (fails.length) toast('Не получилось: ' + fails[0].name + ': ' + fails[0].error, 7000);
+    swRenderCount(); swRenderEnd();
+  };
+  showAsk(plan);
+}
 
 $('#bPin').onclick = async () => {
   const v = !S.info.on_top; S.info.on_top = v; $('#bPin').classList.toggle('on', v);
@@ -1999,7 +2264,9 @@ $('#bVoice').onclick = async () => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#ratePop').hidden){ closeRate(); return; }
   if (e.key === 'Escape'){
-    if ($('#cAsk').classList.contains('open')){ closeAsk(); return; }
+    if ($('#cAsk').classList.contains('open')){ cancelAsk(); return; }
+    if ($('#swipe').classList.contains('open')){ if ($('#swipe').classList.contains('full')) swFull(false); else closeSwipe(); return; }
+    if ($('#swStart').classList.contains('open')){ $('#swStart').classList.remove('open'); return; }
     const open = $('#lb').classList.contains('open') || $('#set').classList.contains('open') || $('#hist').classList.contains('open')
       || $('#jour').classList.contains('open') || $('#clean').classList.contains('open') || !$('#cleanMenu').hidden;
     $('#lb').classList.remove('open'); closeSettings(); closeHistory(); closeJournals(); closeClean(); closeCleanMenu();

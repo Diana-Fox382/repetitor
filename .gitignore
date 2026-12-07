@@ -8,6 +8,8 @@ journals/
 usage.json
 # журнал уборки: какие файлы куда ушли
 cleanup_log.jsonl
+# Свайпалка: пометки по папкам
+swipe/
 
 # Логи
 *.log
