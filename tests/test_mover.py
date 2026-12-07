@@ -294,6 +294,26 @@ st_data = mover.finish([dict(x) for x in st_items], [], {}, [], {})
 check("Store: small system apps of Microsoft dropped, big games and others kept",
       [i["name"] for i in st_data["items"]] == ["SunriseBaseGame", "Spotify"] and [i["id"] for i in st_data["items"]] == ["0", "1"])
 
+# ---------------------------------------------------------------- мелкие программы и неверная папка
+check("small programs: the easy way is allowed", mover.fixed_method({"kind": "program"}, "update_to_hdd") == "update_to_hdd")
+m = mover.merge({"id": "9", "kind": "program", "size": 20 * 1024 ** 2, "services": [], "drivers": []},
+                {"verdict": "move_hdd", "method": "update_to_hdd", "risk": "low", "reason": "редко"}, None, False, False)
+check("a small program can go to HDD, its space counted", m["verdict"] == "move_hdd" and m["method"] == "update_to_hdd"
+      and m["freed"] == 20 * 1024 ** 2)
+check("installer cache is not a program folder", mover.cache_place(r"C:\ProgramData\Package Cache\{f372a8dc}")
+      and mover.cache_place(r"C:\Windows\Installer\{x}") and not mover.cache_place(r"C:\Program Files\WinRAR"))
+tiny = T / "tiny"
+tiny.mkdir()
+(tiny / "a.exe").write_bytes(b"x" * 1000)
+fd = mover.finish([{"kind": "program", "name": "ABBYY", "location": str(tiny), "est_size": 900 * 1024 ** 2},
+                   {"kind": "program", "name": "Same", "location": str(tiny / "."), "est_size": 1500}], [], {}, [], {})
+check("folder far smaller than the installer says: the installer's size is used",
+      fd["items"][0]["size"] == 900 * 1024 ** 2, str(fd["items"][0]["size"]))
+ROOTP = Path(__file__).resolve().parents[1]
+mp, gp = (ROOTP / "mover_prompt.txt").read_text("utf-8"), (ROOTP / "mover_guard_prompt.txt").read_text("utf-8")
+check("prompts: small size is no reason to keep on SSD", "почти нет смысла" not in mp and "НЕ причина" in mp
+      and "update_to_hdd" in mp and "не причина возражать" in gp and "—" not in mp + gp)
+
 # ---------------------------------------------------------------- ComfyUI
 (T / "AI" / "ComfyUI_windows_portable" / "ComfyUI" / "models").mkdir(parents=True)
 (T / "Other" / "ComfyUI").mkdir(parents=True)  # без папки models: не она

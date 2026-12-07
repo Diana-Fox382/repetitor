@@ -31,7 +31,7 @@ log = logging.getLogger("tutor")
 IS_WINDOWS = sys.platform == "win32"
 VERDICTS = ("move_hdd", "keep_ssd", "dont_touch")          # от смелого к осторожному
 CAUTION = {v: i for i, v in enumerate(VERDICTS)}
-METHODS = ("steam_move", "store_move", "epic_move", "reinstall", "junction", "comfy_models", "none")
+METHODS = ("steam_move", "store_move", "epic_move", "reinstall", "update_to_hdd", "junction", "comfy_models", "none")
 RISKS = ("low", "medium", "high")
 BATCH = 25         # программ за один вопрос: ответ короче и приходит быстрее
 SIZE_BUDGET = 90.0       # секунд на подсчёт размеров папок всего
@@ -179,6 +179,16 @@ def tree_size(path: str, deadline: float) -> int:
 
 MS_STORE = ("microsoft", "windows", "clipchamp")  # издатели системных приложений Store
 MS_STORE_MIN = 500 * 1024 ** 2
+
+
+CACHE_PLACES = ("\\package cache\\", "\\windows\\installer\\", "\\installshield installation information\\",
+                "\\temp\\", "\\downloaded installations\\")
+
+
+def cache_place(path: str) -> bool:
+    """Папка кэша установщика (значок программы часто лежит там): размер её не про программу."""
+    p = "\\" + (path or "").lower().replace("/", "\\").strip("\\") + "\\"
+    return any(c in p for c in CACHE_PLACES)
 
 
 def system_store_app(it: dict) -> bool:
@@ -471,9 +481,13 @@ def registry_programs() -> list[dict]:
                                 or sub.startswith("Steam App "):
                             continue
                         loc = str(g("InstallLocation") or "").strip().strip('"')
+                        guessed = False
                         if not loc:
                             icon = str(g("DisplayIcon") or "").split(",")[0].strip().strip('"')
                             loc = os.path.dirname(icon) if icon.lower().endswith(".exe") else ""
+                            guessed = bool(loc)
+                        if cache_place(loc):  # значок из кэша установщика: это не папка программы
+                            loc, guessed = "", False
                         key_ = (name.lower(), os.path.normcase(loc))
                         if key_ in seen:
                             continue
@@ -482,7 +496,7 @@ def registry_programs() -> list[dict]:
                         out.append({"kind": "program", "name": name, "publisher": str(g("Publisher") or ""),
                                     "version": str(g("DisplayVersion") or ""), "location": loc,
                                     "installed": str(g("InstallDate") or ""),
-                                    "est_size": int(est) * 1024 if isinstance(est, int) else 0})
+                                    "est_size": int(est) * 1024 if isinstance(est, int) else 0, "guessed": guessed})
                 except OSError:
                     continue
     return out
@@ -709,6 +723,11 @@ def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambd
         sizes = list(ex.map(lambda it: NO_SIZE if should_stop() else tree_size(it["location"], deadline), need))
     for it, s in zip(need, sizes):
         it["size"] = s if s != NO_SIZE else (it.get("est_size") or None)
+        est = it.get("est_size") or 0
+        if est and (it["size"] or 0) * 2 < est:
+            # папка намного меньше, чем пишет установщик: папка угадана неверно (или программа лежит
+            # в нескольких местах), берём оценку установщика
+            it["size"] = est
     items = [it for it in items if not system_store_app(it)]
     for i, it in enumerate(items):
         it["id"] = str(i)
@@ -725,6 +744,7 @@ def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambd
         it["drivers"] = sorted({s["name"] for s in tied if s["kind"] == "driver"})[:5]
         it["anticheat"] = bool(loc) and it["kind"] in ("steam", "epic", "program") and has_anticheat(loc)
         it.pop("est_size", None)
+        it.pop("guessed", None)
     return {"disks": ds, "items": items, "has_hdd": any(d["kind"] == "HDD" for d in ds),
             "has_ssd": any(d["kind"] == "SSD" for d in ds)}
 
@@ -776,7 +796,7 @@ def fixed_method(it: dict, method: str) -> str:
         return "epic_move"
     if k == "comfyui":
         return "comfy_models"
-    return method if method in ("reinstall", "junction") else "reinstall"
+    return method if method in ("reinstall", "update_to_hdd", "junction") else "reinstall"
 
 
 def merge(it: dict, adv: dict | None, grd: dict | None, guard_on: bool, guard_failed: bool) -> dict:
