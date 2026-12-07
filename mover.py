@@ -644,6 +644,142 @@ def userassist() -> dict[str, float]:
     return out
 
 
+def device_path(name: str, devmap: dict) -> str:
+    """\\Device\\HarddiskVolume3\\Program Files\\x.exe → C:\\Program Files\\x.exe по таблице томов."""
+    low = name.lower()
+    for dev, letter in sorted(devmap.items(), key=lambda kv: -len(kv[0])):
+        if low.startswith(dev + "\\"):
+            return letter + name[len(dev):]
+    return ""
+
+
+def parse_bam(values: list, devmap: dict) -> dict[str, float]:
+    """Записи BAM: имя значения это путь к .exe, первые 8 байт данных это время последнего запуска."""
+    out = {}
+    for name, data in values:
+        if not isinstance(data, (bytes, bytearray)) or len(data) < 8 or not str(name).lower().endswith(".exe"):
+            continue
+        path = device_path(str(name), devmap)
+        t = filetime_to_unix(struct.unpack_from("<Q", data, 0)[0])
+        if path and t:
+            key = os.path.normcase(path)
+            out[key] = max(out.get(key, 0.0), t)
+    return out
+
+
+def bam_times() -> dict[str, float]:
+    """Последний запуск программ по службе фоновой активности Windows (BAM): она помнит запуск любого .exe,
+    не только из «Пуска». Только своя запись пользователя; нет доступа или записи: пусто."""
+    if not IS_WINDOWS:
+        return {}
+    import ctypes
+    import winreg
+    try:
+        who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, timeout=10,
+                             creationflags=0x08000000).stdout.decode("utf-8", "replace")
+        sid = re.search(r"S-1-5-[\d-]+", who).group(0)
+    except Exception:
+        log.info("bam: no sid")
+        return {}
+    devmap = {}
+    buf = ctypes.create_unicode_buffer(1024)
+    for c in range(ord("A"), ord("Z") + 1):
+        if ctypes.windll.kernel32.QueryDosDeviceW(chr(c) + ":", buf, 1024):
+            devmap[buf.value.lower()] = chr(c) + ":"
+    for base in (r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings",
+                 r"SYSTEM\CurrentControlSet\Services\bam\UserSettings"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base + "\\" + sid) as k:
+                values = []
+                for i in range(winreg.QueryInfoKey(k)[1]):
+                    name, data, _ = winreg.EnumValue(k, i)
+                    values.append((name, data))
+            out = parse_bam(values, devmap)
+            log.info("bam: %d programs", len(out))
+            return out
+        except OSError:
+            continue
+    log.info("bam: not readable")
+    return {}
+
+
+GENERIC_WORDS = {"adobe", "microsoft", "windows", "program", "programs", "update", "updater", "tools", "tool", "for",
+                 "and", "the", "app", "apps", "version", "setup", "edition", "runtime", "free", "plus", "desktop",
+                 "studio", "software", "corporation", "inc", "ltd", "llc", "gmbh", "bit", "player", "service",
+                 "launcher", "client", "manager", "helper", "driver", "components", "common", "extension", "all",
+                 "users", "версия", "для"}
+SKIP_DATA_DIRS = {"temp", "packages", "crashdumps", "microsoft", "d3dscache", "nvidia", "nvidia corporation", "programs"}
+
+
+def name_words(name: str, publisher: str = "") -> list[str]:
+    """Отличительные слова названия программы: без версий, разрядности, издателя и общих слов."""
+    pub = {w for w in re.split(r"[^a-zа-яё0-9]+", (publisher or "").lower()) if w}
+    out = []
+    for w in re.split(r"[^a-zа-яё0-9]+", (name or "").lower()):
+        if len(w) >= 4 and not any(ch.isdigit() for ch in w) and w not in GENERIC_WORDS and w not in pub:
+            out.append(w)
+    return out[:3]
+
+
+def data_folders(env=None, depth: int = 2) -> list[tuple[str, str]]:
+    """Папки настроек программ в профиле (AppData\\Roaming и Local, до двух уровней): (ключ, путь)."""
+    env = env if env is not None else os.environ
+    out = []
+
+    def walk(d, level):
+        try:
+            with os.scandir(d) as it:
+                subs = [e for e in it if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            return
+        for e in subs:
+            if e.name.lower() in SKIP_DATA_DIRS:
+                continue
+            out.append((re.sub(r"[^a-zа-яё0-9]+", "", e.name.lower()), e.path))
+            if level < depth:
+                walk(e.path, level + 1)
+    for var in ("APPDATA", "LOCALAPPDATA"):
+        if env.get(var):
+            walk(env[var], 1)
+    return out
+
+
+def newest_inside(path: str, limit: int = 400) -> float:
+    """Самое свежее изменение в папке настроек и на уровень ниже: программа пишет туда при работе."""
+    newest, seen, stack = 0.0, 0, [(path, 0)]
+    while stack and seen < limit:
+        d, level = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    seen += 1
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    newest = max(newest, st.st_mtime)
+                    if level < 1 and e.is_dir(follow_symlinks=False):
+                        stack.append((e.path, level + 1))
+                    if seen >= limit:
+                        break
+        except OSError:
+            continue
+    return newest
+
+
+def approx_last_used(it: dict, folders: list[tuple[str, str]]) -> float:
+    """Примерный последний запуск: по папке настроек программы в профиле, если её название узнаётся
+    по всем отличительным словам. Совпадение только по издателю (Adobe, Microsoft) не считается."""
+    words = name_words(it.get("name", ""), it.get("publisher", ""))
+    if not words or it.get("kind") in ("steam", "epic", "comfyui"):
+        return 0.0
+    best = 0.0
+    for key, path in folders:
+        if all(w in key for w in words):
+            best = max(best, newest_inside(path))
+    return best
+
+
 PS_SERVICES = ("$s=Get-CimInstance Win32_Service | Select-Object Name,DisplayName,PathName,@{n='kind';e={'service'}};"
                "$d=Get-CimInstance Win32_SystemDriver | Select-Object Name,DisplayName,PathName,@{n='kind';e={'driver'}};"
                "@($s)+@($d) | ConvertTo-Json -Compress")
@@ -699,11 +835,14 @@ def collect(progress=lambda text: None, should_stop=lambda: False, size_budget: 
                       "location": os.path.join(p, "models"), "installed": ""})
     progress("Смотрю службы и драйверы…")
     svc = services()
+    progress("Смотрю, когда что запускалось…")
     ua = userassist()
-    return finish(items, ds, kinds, svc, ua, progress, should_stop, size_budget)
+    ua.update({k: max(v, ua.get(k, 0.0)) for k, v in bam_times().items()})
+    return finish(items, ds, kinds, svc, ua, progress, should_stop, size_budget, data_folders())
 
 
-def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambda: False, size_budget=SIZE_BUDGET) -> dict:
+def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambda: False, size_budget=SIZE_BUDGET,
+           folders: list | None = None) -> dict:
     """Досчитать размеры, последний запуск, службы; разобрать, что уже на HDD."""
     # вложенные дубликаты: одна папка у двух записей реестра (бывает у наборов программ)
     seen = {}
@@ -736,9 +875,13 @@ def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambd
             it["size"] = it.get("est_size") or None
         it["drive"] = drive_of(loc)
         it["media"] = kinds.get(it["drive"], "?") if it["drive"] else "?"
+        it["last_src"] = "launcher" if it.get("last_used") else ""
         if not it.get("last_used"):
             t = max((v for p, v in ua.items() if inside(p, loc)), default=0.0) if loc else 0.0
-            it["last_used"] = t
+            it["last_used"], it["last_src"] = t, ("windows" if t else "")
+        if not it.get("last_used") and folders:
+            t = approx_last_used(it, folders)
+            it["last_used"], it["last_src"] = t, ("approx" if t else "")
         tied = [s for s in svc if loc and inside(s["path"], loc)]
         it["services"] = sorted({s["name"] for s in tied if s["kind"] == "service"})[:5]
         it["drivers"] = sorted({s["name"] for s in tied if s["kind"] == "driver"})[:5]
@@ -753,6 +896,16 @@ def fmt_date(t: float) -> str:
     return time.strftime("%d.%m.%Y", time.localtime(t)) if t else "неизвестно"
 
 
+def last_text(it: dict, for_model: bool = False) -> str:
+    """Дата последнего запуска; примерная (по папке настроек) помечена."""
+    t = it.get("last_used") or 0
+    if not t:
+        return "неизвестно"
+    if it.get("last_src") == "approx":
+        return fmt_date(t) + " (примерно, по изменениям в папке настроек)" if for_model else "≈ " + fmt_date(t)
+    return fmt_date(t)
+
+
 def candidates(items: list[dict]) -> list[dict]:
     """Что отправить модели: всё, что не на HDD (на SSD или где диск неизвестен)."""
     return [it for it in items if it.get("media") != "HDD"]
@@ -762,7 +915,7 @@ def for_model(it: dict) -> dict:
     gb = lambda n: round(n / 1024 ** 3, 2) if n else None
     d = {"id": it["id"], "name": it["name"], "kind": it["kind"], "publisher": it.get("publisher") or None,
          "location": it.get("location") or None, "disk": it.get("drive") or None, "disk_type": it.get("media"),
-         "size_gb": gb(it.get("size")), "last_used": fmt_date(it.get("last_used") or 0),
+         "size_gb": gb(it.get("size")), "last_used": last_text(it, for_model=True),
          "installed": it.get("installed") or None, "services": it.get("services") or None,
          "drivers": it.get("drivers") or None, "anticheat": it.get("anticheat") or None}
     return {k: v for k, v in d.items() if v is not None}
@@ -904,6 +1057,23 @@ def advise(cfg: dict, prompts: dict, items: list[dict], progress=lambda t: None,
         results[it["id"]] = merge(it, adv_all.get(it["id"]), grd_all.get(it["id"]), mode != "off",
                                   it["id"] in guard_failed_ids)
     return {"results": results, "errors": notes + errors, "usage": usage}
+
+
+PIN_VERDICTS = ("keep_ssd", "move_hdd")
+
+
+def pin_key(it: dict) -> str:
+    """Ключ отметки: источник и название как есть (у разных версий разные названия)."""
+    return f"{it.get('kind', 'program')}:{(it.get('name') or '').strip().lower()}"
+
+
+def pinned(it: dict, verdict: str) -> dict:
+    """Итог по отметке пользователя. Жёсткие правила (службы, драйверы) действуют и тут."""
+    r = merge(it, {"verdict": verdict, "method": "reinstall", "risk": "low",
+                   "reason": "Ты отметила сама: " + ("нужна на SSD." if verdict == "keep_ssd" else "можно на HDD.")},
+              None, False, False)
+    r["pinned"] = verdict
+    return r
 
 
 def default_target(disks_: list[dict]) -> str:

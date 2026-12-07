@@ -295,6 +295,7 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .mvmore .how{margin-top:6px;padding:8px 10px;border-radius:9px;border:1px dashed var(--accent);white-space:pre-wrap}
 .mvmore pre{white-space:pre-wrap;font-size:11.5px;background:var(--panel3);padding:8px;border-radius:8px;margin:6px 0}
 .mvmore .btn{margin-top:6px;padding:5px 10px;font-size:12.5px}
+.mvpins{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 .vtag.move_hdd{background:rgba(88,190,120,.16);color:#6fd394;border-color:rgba(88,190,120,.45)}
 .vtag.keep_ssd{background:rgba(120,160,230,.15);color:#8fb2ee;border-color:rgba(120,160,230,.45)}
 .vtag.dont_touch{background:rgba(232,137,159,.15);color:#ec93a8;border-color:rgba(232,137,159,.5)}
@@ -2442,6 +2443,13 @@ function mvDisks(disks){  // плашки дисков: тип можно поп
   });
   $('#mvDiskHint').hidden = !disks.length;
 }
+async function mvPin(r, verdict){
+  const res = await api().mover_pin(r.pin_key, verdict);
+  if (res.error){ toast(res.error, 5000); return; }
+  if (res.last) mvShow(res.last);
+  toast(verdict === 'keep_ssd' ? 'Запомнено: «' + r.name + '» остаётся на SSD' : verdict === 'move_hdd'
+    ? 'Запомнено: «' + r.name + '» можно на HDD' : 'Отметка снята', 3000);
+}
 async function mvDiskType(letter, kind){
   const r = await api().mover_disk_type(letter, kind);
   if (r.error){ toast(r.error, 5000); return; }
@@ -2454,7 +2462,7 @@ async function mvDiskType(letter, kind){
 }
 function mvRow(r, target){
   const row = el('div', 'mvrow'), head = el('div', 'mvhead'), name = el('div');
-  name.appendChild(el('b', '', r.name));
+  name.appendChild(el('b', '', (r.pinned ? '📌 ' : '') + r.name));
   name.appendChild(el('small', '', [MV_KIND[r.kind], r.publisher && r.kind === 'program' ? r.publisher : '', r.drive].filter(Boolean).join(' · ')));
   head.appendChild(name);
   head.appendChild(el('span', 'num', r.size ? bytesText(r.size) : 'размер ?'));
@@ -2480,6 +2488,16 @@ function mvRow(r, target){
     }
     if (r.kind === 'comfyui' || r.kind === 'program'){ const b = el('button', 'btn', 'Открыть папку'); b.type = 'button'; b.style.marginLeft = '6px';
       b.onclick = () => api().clean_reveal(r.location); more.appendChild(b); }
+  }
+  if (r.verdict !== 'on_hdd'){  // её отметка важнее советчика и запоминается
+    const pins = el('div', 'mvpins');
+    const pinBtn = (text, v) => { const b = el('button', 'btn', text); b.type = 'button'; b.onclick = e => { e.stopPropagation(); mvPin(r, v); }; pins.appendChild(b); };
+    if (r.pinned) pinBtn('Снять мою отметку', null);
+    else {
+      if (r.verdict !== 'keep_ssd') pinBtn('📌 Мне нужна на SSD', 'keep_ssd');
+      if (r.verdict !== 'move_hdd' && !(r.services || []).length && !(r.drivers || []).length) pinBtn('📌 Можно на HDD', 'move_hdd');
+    }
+    more.appendChild(pins);
   }
   row.appendChild(more);
   head.onclick = () => { more.hidden = !more.hidden; };

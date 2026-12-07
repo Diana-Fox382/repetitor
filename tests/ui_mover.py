@@ -23,7 +23,8 @@ def row(i, name, verdict, method="none", size=G, kind="program", **kw):
     base = {"id": str(i), "name": name, "publisher": "Pub", "kind": kind, "location": "C:\\Program Files\\" + name,
             "drive": "C:", "media": "SSD", "size": size, "last_used": 0, "last_text": "неизвестно", "services": [],
             "drivers": [], "anticheat": False, "verdict": verdict, "method": method, "risk": "low", "reason": "Причина " + name,
-            "notes": [], "guard": None, "advisor_verdict": verdict, "freed": size if verdict == "move_hdd" else 0}
+            "notes": [], "guard": None, "advisor_verdict": verdict, "freed": size if verdict == "move_hdd" else 0,
+            "pin_key": kind + ":" + name.lower()}
     return base | kw
 
 
@@ -59,6 +60,11 @@ window.pywebview = {api: {
   mover_start: async () => { CALLS.push(['start']); return {ok: true}; },
   mover_stop: async () => { CALLS.push(['stop']); return {ok: true}; },
   mover_open: async w => { CALLS.push(['open', w]); return {ok: true}; },
+  mover_pin: async (k, v) => { CALLS.push(['pin', k, v]);
+    const last = JSON.parse(JSON.stringify(window.__last));
+    last.rows.forEach(r => { if (r.pin_key === k){ if (v){ r.verdict = v; r.pinned = v; r.reason = 'Ты отметила сама: нужна на SSD.'; r.freed = 0; }
+                                                      else { delete r.pinned; } } });
+    window.__last = last; return {ok: true, last}; },
   clean_reveal: async p => { CALLS.push(['reveal', p]); return {ok: true}; },
   shell_menu: async on => ({on: false, windows: true}),
   get_settings: async () => ({program: 'illustrator', base_url: 'x', api_key: 'k', model: 'm', voice: {state: 'off'},
@@ -132,9 +138,18 @@ with sync_playwright() as p:
     r["buttons open only named places"] = [c for c in calls() if c[0] == "open"] == [["open", "steam"], ["open", "apps"],
                                                                                       ["open", "store"]], str(calls())
     pg.screenshot(path=str(OUT / "ui_mover_open.png"), full_page=True)
+    pg.click("#mvList .mvrow:nth-child(2) .btn:has-text('Мне нужна на SSD')")
+    pg.wait_for_timeout(150)
+    r["her pin: saved and the program moves to «keep on SSD» at once"] = (["pin", "program:blender", "keep_ssd"] in calls()
+        and "Blender" not in pg.inner_text("#mvList") and "Оставить на SSD (2)" in pg.inner_text("#mvTabs")
+        and "Запомнено" in pg.inner_text("#toast"))
     pg.click("#mvTabs .ctab:has-text('Оставить')")
-    pg.click("#mvList .mvrow:nth-child(1) .mvhead")
-    t = pg.inner_text("#mvList")
+    pg.click("#mvList .mvrow:has-text('Blender') .mvhead")
+    r["pinned row marked, the pin can be removed"] = ("📌 Blender" in pg.inner_text("#mvList")
+                                                      and pg.is_visible("#mvList .mvrow:has-text('Blender') .btn:has-text('Снять мою отметку')"))
+    pg.click("#mvTabs .ctab:has-text('Оставить')")
+    pg.click("#mvList .mvrow:has-text('Illustrator') .mvhead")
+    t = pg.inner_text("#mvList .mvrow:has-text('Illustrator')")
     r["both opinions when they differ"] = "Советчик думал «Можно на HDD»" in t and "каждый день" in t and "Открыть" not in t
     pg.click("#mvTabs .ctab:has-text('Не трогать')")
     pg.click("#mvList .mvrow:nth-child(1) .mvhead")

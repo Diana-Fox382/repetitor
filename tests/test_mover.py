@@ -314,6 +314,62 @@ mp, gp = (ROOTP / "mover_prompt.txt").read_text("utf-8"), (ROOTP / "mover_guard_
 check("prompts: small size is no reason to keep on SSD", "почти нет смысла" not in mp and "НЕ причина" in mp
       and "update_to_hdd" in mp and "не причина возражать" in gp and "—" not in mp + gp)
 
+# ---------------------------------------------------------------- дата запуска: BAM и папки настроек
+devmap = {"\\device\\harddiskvolume3": "C:", "\\device\\harddiskvolume12": "D:"}
+check("device path to a letter, longest volume first", mover.device_path("\\Device\\HarddiskVolume12\\Games\\g.exe", devmap)
+      == "D:\\Games\\g.exe" and mover.device_path("\\Device\\HarddiskVolume1\\x.exe", devmap) == "")
+ft = lambda t: struct.pack("<Q", int(t * 10_000_000) + 116444736000000000) + b"\0" * 16
+bam = mover.parse_bam([("\\Device\\HarddiskVolume3\\Program Files\\Adobe\\Acrobat DC\\Acrobat.exe", ft(1_760_000_000)),
+                       ("Version", 1), ("SequenceNumber", b"\x01\x00\x00\x00\x00\x00\x00\x00"),
+                       ("Microsoft.Windows.Explorer", ft(1_700_000_000))], devmap)
+check("BAM: only .exe paths with their time", list(bam) == [os.path.normcase("C:\\Program Files\\Adobe\\Acrobat DC\\Acrobat.exe")]
+      and abs(list(bam.values())[0] - 1_760_000_000) < 1)
+check("distinctive words of a name", mover.name_words("Adobe Animate 2019", "Adobe Inc.") == ["animate"]
+      and mover.name_words("Krita (x64) 5.3.1 (git 9069dbc)", "Krita Foundation") == []
+      and mover.name_words("Adobe Acrobat (64-bit)", "Adobe") == ["acrobat"]
+      and mover.name_words("Clip Studio Paint 4.0.3", "CELSYS") == ["clip", "paint"])
+env2 = {"APPDATA": str(T / "Roaming"), "LOCALAPPDATA": str(T / "Local")}
+(T / "Roaming" / "Adobe" / "Animate" / "2019").mkdir(parents=True)
+(T / "Roaming" / "Adobe" / "Acrobat" / "DC").mkdir(parents=True)
+(T / "Local" / "Temp" / "animate").mkdir(parents=True)
+recent = T / "Roaming" / "Adobe" / "Animate" / "2019" / "prefs.xml"
+recent.write_text("x")
+os.utime(recent, (1_765_000_000, 1_765_000_000))
+for d in (T / "Roaming" / "Adobe" / "Animate" / "2019", T / "Roaming" / "Adobe" / "Animate"):
+    os.utime(d, (1_700_000_000, 1_700_000_000))
+old = T / "Roaming" / "Adobe" / "Acrobat" / "DC" / "a.dat"
+old.write_text("x")
+os.utime(old, (1_600_000_000, 1_600_000_000))
+for d in (T / "Roaming" / "Adobe" / "Acrobat" / "DC", T / "Roaming" / "Adobe" / "Acrobat", T / "Roaming" / "Adobe"):
+    os.utime(d, (1_600_000_000, 1_600_000_000))
+folders = mover.data_folders(env2)
+check("settings folders: two levels, temp skipped", any(p_.endswith("Animate") for _, p_ in folders)
+      and not any("Temp" in p_ for _, p_ in folders))
+anim = {"kind": "program", "name": "Adobe Animate 2019", "publisher": "Adobe Inc.", "location": ""}
+check("approximate last run from the program's settings folder", abs(mover.approx_last_used(anim, folders) - 1_765_000_000) < 2)
+check("no match by the publisher alone", mover.approx_last_used({"kind": "program", "name": "Adobe Bridge", "publisher": "Adobe"},
+                                                                folders) == 0)
+fin = mover.finish([dict(anim), {"kind": "program", "name": "Acrobat Reader", "publisher": "Adobe", "location": str(T / "C" / "Program Files" / "Krita")}],
+                   [], {}, [], {os.path.normcase(str(T / "C" / "Program Files" / "Krita" / "r.exe")): 1_766_000_000.0}, folders=folders)
+a_, b_ = fin["items"]
+check("exact date from Windows wins, approximate only without it", a_["last_src"] == "approx" and b_["last_src"] == "windows"
+      and b_["last_used"] == 1_766_000_000.0)
+check("approximate date is marked for her and for the model", mover.last_text(a_).startswith("≈ ")
+      and "примерно" in mover.for_model(a_)["last_used"] and "примерно" not in mover.for_model(b_)["last_used"]
+      and mover.last_text({"last_used": 0}) == "неизвестно")
+# ---------------------------------------------------------------- её отметки
+check("pin key: source and name", mover.pin_key({"kind": "program", "name": " Adobe Animate 2019 "}) == "program:adobe animate 2019")
+pk = mover.pinned({"kind": "program", "size": 5 * 1024 ** 3, "services": [], "drivers": []}, "keep_ssd")
+check("pinned to SSD: her word, nothing freed", pk["verdict"] == "keep_ssd" and pk["pinned"] == "keep_ssd"
+      and pk["freed"] == 0 and "Ты отметила сама" in pk["reason"])
+pm = mover.pinned({"kind": "steam", "size": 9, "services": [], "drivers": []}, "move_hdd")
+check("pinned to HDD: method by source, space counted", pm["verdict"] == "move_hdd" and pm["method"] == "steam_move" and pm["freed"] == 9)
+ps_ = mover.pinned({"kind": "program", "size": 9, "services": ["X"], "drivers": []}, "move_hdd")
+check("pinned to HDD with a service: still «don't touch»", ps_["verdict"] == "dont_touch")
+mp2 = (Path(__file__).resolve().parents[1] / "mover_prompt.txt").read_text("utf-8")
+check("prompt: work tools with an unknown date stay on SSD, old versions are kept on purpose",
+      "при неизвестной дате запуска keep_ssd" in mp2 and "старые версии часто держат нарочно" in mp2 and "—" not in mp2)
+
 # ---------------------------------------------------------------- ComfyUI
 (T / "AI" / "ComfyUI_windows_portable" / "ComfyUI" / "models").mkdir(parents=True)
 (T / "Other" / "ComfyUI").mkdir(parents=True)  # без папки models: не она

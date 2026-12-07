@@ -1025,10 +1025,10 @@ tutor.mover.collect = fake_collect
 
 def fake_mover_advise(cfg, prompts, items, progress, stop):
     got_items.append(([i["id"] for i in items], cfg["_target"], bool(prompts["mover"]) and bool(prompts["mover_guard"])))
-    return {"results": {"0": tutor.mover.merge(items[0], {"verdict": "move_hdd", "method": "none", "risk": "low",
-                                                          "reason": "давно не играла"}, None, False, False),
-                        "2": tutor.mover.merge(items[1], {"verdict": "keep_ssd", "method": "none", "risk": "low",
-                                                          "reason": "рисуешь каждый день"}, None, False, False)},
+    answers = {"0": ("move_hdd", "давно не играла"), "2": ("keep_ssd", "рисуешь каждый день")}
+    return {"results": {it["id"]: tutor.mover.merge(it, {"verdict": answers[it["id"]][0], "method": "none", "risk": "low",
+                                                         "reason": answers[it["id"]][1]}, None, False, False)
+                        for it in items if it["id"] in answers},
             "errors": [], "usage": {"advisor": [{"in": 100, "out": 10}]}}
 
 
@@ -1074,6 +1074,34 @@ t0 = time.time()
 while not any("moverDone" in c for c in win.calls) and time.time() - t0 < 10:
     time.sleep(0.05)
 check("the next run collects afresh", len(collects) == 2)
+r = api.mover_disk_type("C:", "auto")
+# её отметки: важнее советчика, сразу в таблице, запоминаются
+win.calls.clear()
+got_items.clear()
+api.mover_start()
+t0 = time.time()
+while not any("moverDone" in c for c in win.calls) and time.time() - t0 < 10:
+    time.sleep(0.05)
+row = next(r_ for r_ in api.mover_state()["last"]["rows"] if r_["name"] == "Big Game")
+check("rows carry a pin key and the date text", row["pin_key"] == "steam:big game" and row["last_text"] == "неизвестно")
+r = api.mover_pin("steam:big game", "keep_ssd")
+big = next(r_ for r_ in r["last"]["rows"] if r_["name"] == "Big Game")
+check("pinned to SSD: shown at once, nothing freed, remembered", big["verdict"] == "keep_ssd" and big["pinned"] == "keep_ssd"
+      and r["last"]["freed"] == 0 and api._cfg["mover_pins"] == {"steam:big game": "keep_ssd"})
+check("pin: nonsense refused", "Непонятная" in api.mover_pin("steam:big game", "delete").get("error", ""))
+win.calls.clear()
+got_items.clear()
+api.mover_start()
+t0 = time.time()
+while not any("moverDone" in c for c in win.calls) and time.time() - t0 < 10:
+    time.sleep(0.05)
+big = next(r_ for r_ in api.mover_state()["last"]["rows"] if r_["name"] == "Big Game")
+check("next run: the pinned program is not asked about, her choice kept", got_items and "0" not in got_items[0][0]
+      and big["verdict"] == "keep_ssd" and big["pinned"] == "keep_ssd", str(got_items))
+r = api.mover_pin("steam:big game", None)
+big = next(r_ for r_ in r["last"]["rows"] if r_["name"] == "Big Game")
+check("pin removed: forgotten, the row waits for a new run", api._cfg["mover_pins"] == {} and not big.get("pinned")
+      and big["verdict"] == "unknown")
 r = api.mover_disk_type("C:", "auto")
 check("back to auto: the hand fix removed", api._cfg["disk_types"] == {} and r["disks"][0]["kind"] == "SSD"
       and not r["disks"][0]["manual"])

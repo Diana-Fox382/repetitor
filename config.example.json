@@ -71,5 +71,6 @@
   "guard_price_in": 0,
   "guard_price_out": 0,
   "hdd_target_dir": "",
-  "disk_types": {}
+  "disk_types": {},
+  "mover_pins": {}
 }

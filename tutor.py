@@ -1855,7 +1855,8 @@ class Api:
             self._mover["reuse"] = False
             mover.apply_kinds(data, self._cfg.get("disk_types"))
             target = str(self._cfg.get("hdd_target_dir") or "").strip() or mover.default_target(data["disks"])
-            cands = mover.candidates(data["items"])
+            pins = self._mover_pins()
+            cands = [it for it in mover.candidates(data["items"]) if mover.pin_key(it) not in pins]
             res = {"results": {}, "errors": [], "usage": {}}
             if not data["has_hdd"]:
                 res["errors"].append("HDD не нашёлся: переносить некуда. Если HDD есть, но определился неверно, "
@@ -1871,15 +1872,19 @@ class Api:
             rows = []
             for it in data["items"]:
                 r = res["results"].get(it["id"])
-                if it.get("media") == "HDD":
+                pin = pins.get(mover.pin_key(it))
+                if pin and it.get("media") != "HDD":
+                    r = mover.pinned(it, pin)  # её отметка важнее советчика
+                elif it.get("media") == "HDD":
                     r = {"verdict": "on_hdd", "method": "none", "risk": "", "reason": "Уже на HDD.", "notes": [],
                          "guard": None, "advisor_verdict": None, "freed": 0}
                 elif r is None:
                     r = {"verdict": "unknown", "method": "none", "risk": "", "reason": "Не разобрано.", "notes": [],
                          "guard": None, "advisor_verdict": None, "freed": 0}
                 rows.append({k: it.get(k) for k in ("id", "name", "publisher", "kind", "location", "drive", "media",
-                                                     "size", "last_used", "services", "drivers", "anticheat", "appid")}
-                            | {"last_text": mover.fmt_date(it.get("last_used") or 0)} | r)
+                                                     "size", "last_used", "last_src", "services", "drivers", "anticheat",
+                                                     "appid")}
+                            | {"last_text": mover.last_text(it), "pin_key": mover.pin_key(it)} | r)
             rows.sort(key=lambda r: (-(r["freed"] or 0), -(r["size"] or 0)))
             sent = [mover.for_model(it) for it in cands] if data["has_hdd"] else []
             last = {"disks": data["disks"], "rows": rows, "target": target, "errors": res["errors"], "spent": spent,
@@ -1893,6 +1898,46 @@ class Api:
             self._js("moverDone", {"error": f"Не получилось: {e}"})
         finally:
             self._mover["running"] = False
+
+    def _mover_pins(self) -> dict:
+        return {k: v for k, v in dict(self._cfg.get("mover_pins") or {}).items() if v in mover.PIN_VERDICTS}
+
+    def mover_pin(self, key: str, verdict=None) -> dict:
+        """Отметка пользователя у программы: нужна на SSD или можно на HDD (None снимает). Запоминается
+        и сразу меняет итог в таблице, без нового разбора."""
+        key = str(key or "").strip()
+        if not key or len(key) > 300 or (verdict is not None and verdict not in mover.PIN_VERDICTS):
+            return {"error": "Непонятная отметка."}
+        pins = self._mover_pins()
+        if verdict:
+            pins[key] = verdict
+        else:
+            pins.pop(key, None)
+        self._cfg["mover_pins"] = pins
+        self._save_cfg()
+        last = self._mover.get("last")
+        if not last:
+            return {"ok": True}
+        for i, row in enumerate(last["rows"]):
+            if row.get("pin_key") != key or row.get("media") == "HDD":
+                continue
+            if verdict:
+                new = mover.pinned(row, verdict)
+            else:
+                new = row.get("before_pin") or {"verdict": "unknown", "method": "none", "risk": "", "notes": [],
+                                                "reason": "Отметка снята: разбери заново, чтобы спросить советчика.",
+                                                "guard": None, "advisor_verdict": None, "freed": 0}
+            keep = {k: row[k] for k in ("verdict", "method", "risk", "reason", "notes", "guard", "advisor_verdict",
+                                        "freed") if k in row}
+            row = {k: v for k, v in row.items() if k not in ("pinned",)} | new
+            if verdict and "before_pin" not in row:
+                row["before_pin"] = keep
+            if not verdict:
+                row.pop("before_pin", None)
+                row.pop("pinned", None)
+            last["rows"][i] = row
+        last["freed"] = sum(r.get("freed") or 0 for r in last["rows"])
+        return {"ok": True, "last": last}
 
     def mover_disks(self) -> dict:
         """Диски и их тип сразу при открытии панели: тип можно поправить ещё до разбора."""
