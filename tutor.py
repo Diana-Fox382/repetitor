@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -36,6 +37,7 @@ CLEAN_LOG_PATH = APP_DIR / "cleanup_log.jsonl"
 SWIPE_DIR = APP_DIR / "swipe"  # Свайпалка: пометки по папкам, чтобы продолжить с того же места  # журнал уборки: что, откуда, куда, когда
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
+MOVER_REUSE_SECONDS = 30 * 60  # после поправки типа диска собранный список программ годится полчаса
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
                 "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
@@ -139,7 +141,8 @@ class Api:
         self._cleaner = None
         self._drop_hooked = False
         self._pending_ask: list[str] = []  # пути из меню правой кнопки, пока окно не готово
-        self._mover = {"running": False, "stop": threading.Event(), "last": None}  # переселение на HDD
+        # переселение на HDD: идёт ли разбор, его итог, собранный список (на случай поправки типа диска)
+        self._mover = {"running": False, "stop": threading.Event(), "last": None, "data": None, "reuse": False}
         self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы)
         self._adv_lock = threading.Lock()
         self._swiper = None         # Свайпалка: открытая папка с фото        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
@@ -1723,7 +1726,7 @@ class Api:
         for i, d in enumerate(ds):
             if j["stop"].is_set():
                 break
-            self._js("advItem", job, i, {"state": "thinking", "dossier": dossier.for_model(d)})
+            self._js("advItem", job, i, {"state": "thinking", "dossier": dossier.for_model(d)} | self._adv_size(d))
             self._adv_run(job, i)
 
     def _adv_run(self, job: str, i: int, content=None, images=None, question: str = "") -> dict:
@@ -1741,9 +1744,15 @@ class Api:
         r["spent"] = self._adv_spent(r.pop("usage", {}) or {})
         r["sent"] = {"dossier": dossier.for_model(d), "content": (content or {}).get("kind", ""),
                      "content_text": (content or {}).get("text", ""), "question": question}
+        r.update(self._adv_size(d))
         j["results"][i] = r
         self._js("advItem", job, i, r)
         return r
+
+    @staticmethod
+    def _adv_size(d: dict) -> dict:
+        """Размер из досье для карточки: у запрещённого места его считает досье, а не проверка."""
+        return {"size": d.get("size", 0), "files": d.get("files", 0), "size_partial": bool(d.get("size_partial"))}
 
     def adv_more(self, job: str, idx: int, question: str = "", show_content: bool = False) -> dict:
         """«Спросить ещё» и «Показать ИИ содержимое»: новый разбор того же файла в фоне."""
@@ -1806,12 +1815,22 @@ class Api:
         stop = self._mover["stop"].is_set
         progress = lambda text: self._js("moverProgress", text)
         try:
-            data = mover.collect(progress, stop)
+            cached = self._mover.get("data")
+            if self._mover.get("reuse") and cached and time.time() - cached[0] < MOVER_REUSE_SECONDS:
+                progress("Беру уже собранный список программ…")  # поменяли только тип диска
+                data = copy.deepcopy(cached[1])
+            else:
+                data = mover.collect(progress, stop)
+                self._mover["data"] = (time.time(), copy.deepcopy(data))
+            self._mover["reuse"] = False
+            mover.apply_kinds(data, self._cfg.get("disk_types"))
             target = str(self._cfg.get("hdd_target_dir") or "").strip() or mover.default_target(data["disks"])
             cands = mover.candidates(data["items"])
             res = {"results": {}, "errors": [], "usage": {}}
             if not data["has_hdd"]:
-                res["errors"].append("HDD не нашёлся: переносить некуда. Если он есть, проверь, что у него есть буква диска.")
+                res["errors"].append("HDD не нашёлся: переносить некуда. Если HDD есть, но определился неверно, "
+                                     "выбери у его плашки вверху «HDD» и нажми «Посмотреть программы» ещё раз. "
+                                     "Если его нет в списке совсем, проверь, что у него есть буква диска.")
             elif cands and not stop():
                 prompts = {k: (APP_DIR / f).read_text("utf-8") for k, f in
                            (("mover", "mover_prompt.txt"), ("mover_guard", "mover_guard_prompt.txt"))}
@@ -1844,6 +1863,37 @@ class Api:
             self._js("moverDone", {"error": f"Не получилось: {e}"})
         finally:
             self._mover["running"] = False
+
+    def mover_disks(self) -> dict:
+        """Диски и их тип сразу при открытии панели: тип можно поправить ещё до разбора."""
+        cached = self._mover.get("last")
+        if cached:
+            return {"disks": cached["disks"]}
+        try:
+            data = mover.apply_kinds({"disks": mover.disks(), "items": []}, self._cfg.get("disk_types"))
+        except Exception as e:
+            log.exception("mover disks")
+            return {"disks": [], "error": f"Не получилось узнать диски: {e}"}
+        return {"disks": data["disks"]}
+
+    def mover_disk_type(self, letter: str, kind: str) -> dict:
+        """Поправить тип диска руками: SSD, HDD или auto (как определила программа)."""
+        letter = str(letter or "").strip().upper()
+        if not re.fullmatch(r"[A-Z]:", letter) or kind not in ("SSD", "HDD", "auto"):
+            return {"error": "Непонятно, какой диск и какой тип."}
+        types = {k: v for k, v in dict(self._cfg.get("disk_types") or {}).items() if v in ("SSD", "HDD")}
+        if kind == "auto":
+            types.pop(letter, None)
+        else:
+            types[letter] = kind
+        self._cfg["disk_types"] = types
+        self._save_cfg()
+        last = self._mover.get("last")
+        if last:
+            mover.apply_kinds({"disks": last["disks"], "items": []}, types)
+            self._mover["reuse"] = bool(self._mover.get("data"))  # следующий разбор без пересчёта программ
+            return {"ok": True, "disks": last["disks"], "rerun": True}
+        return {"ok": True} | self.mover_disks()
 
     OPEN_URIS = {"store": "ms-settings:appsfeatures", "apps": "ms-settings:appsfeatures",
                  "steam": "steam://open/games", "epic": "com.epicgames.launcher://"}

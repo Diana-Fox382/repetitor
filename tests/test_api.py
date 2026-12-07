@@ -908,8 +908,12 @@ check("«do it for me» refuses a script that deletes files", "файлы на �
 seen = []
 
 
+dossiers = []
+
+
 def fake_advise(cfg, prompts, d, content=None, images=None, question="", should_stop=lambda: False):
     seen.append((d["name"], content, question, bool(prompts["advisor"]) and bool(prompts["guard"])))
+    dossiers.append(d)
     v = "never" if not d["safety"]["allowed"] else "delete_ok"
     return {"advice": {"verdict": v, "confidence": .9}, "guard": None,
             "final": tutor.advisor.merge({"verdict": v, "confidence": .9}, None, d["safety"]["allowed"]),
@@ -943,6 +947,24 @@ while not any("advItem" in c and '"final"' in c for c in win.calls) and time.tim
 check("show content: the text and the question go to the advisor", seen[-1][1] == {"kind": "text", "text": "hello"}
       and seen[-1][2] == "а это что?")
 check("a closed job is explained", "закрыт" in api.adv_more("nope", 0).get("error", ""))
+rootdir = CC / "repetitor-1.0.8"  # папка прямо в корне системного диска: место запрещено, но размер нужен
+(rootdir / "sub").mkdir(parents=True, exist_ok=True)
+for name, n in (("a.bin", 1000), ("b.bin", 2000), ("sub/c.bin", 3000)):
+    (rootdir / name).write_bytes(b"x" * n)
+win.calls.clear()
+dossiers.clear()
+r = api.adv_start([str(rootdir)])
+t0 = time.time()
+while not any("advItem" in c and '"final"' in c for c in win.calls) and time.time() - t0 < 10:
+    time.sleep(0.05)
+done = [c for c in win.calls if "advItem" in c and '"final"' in c]
+check("forbidden folder: the check itself does not count it", r["items"][0]["ok"] is False and r["items"][0]["kind"] == "root"
+      and r["items"][0]["size"] == 0)
+check("forbidden folder: the dossier counts the real size for the model and the card",
+      dossiers and dossiers[-1]["size"] == 6000 and dossiers[-1]["files"] == 3 and not dossiers[-1].get("size_partial")
+      and done and '"size": 6000' in done[0] and '"files": 3' in done[0], str(done)[:300])
+thinking = [c for c in win.calls if "advItem" in c and '"thinking"' in c]
+check("the card learns the size before the answer", thinking and '"size": 6000' in thinking[0])
 api.save_settings({"guard_mode": "yolo", "guard_price_in": "2,5"})
 check("settings: guard mode kept sane, prices parsed", api._cfg["guard_mode"] == "risky" and api._cfg["guard_price_in"] == 2.5)
 api._mouse_running = True
@@ -965,8 +987,16 @@ ITEMS = [{"id": "0", "name": "Big Game", "kind": "steam", "location": "C:\\S\\g"
          {"id": "2", "name": "Krita", "kind": "program", "location": "C:\\K", "drive": "C:", "media": "SSD",
           "size": 1024 ** 3, "last_used": 0, "services": [], "drivers": [], "anticheat": False}]
 got_items = []
-tutor.mover.collect = lambda progress, stop: (progress("Смотрю диски…"), {"disks": DS, "items": [dict(i) for i in ITEMS],
-                                                                          "has_hdd": True, "has_ssd": True})[1]
+collects = []
+
+
+def fake_collect(progress, stop):
+    collects.append(1)
+    progress("Смотрю диски…")
+    return {"disks": [dict(d) for d in DS], "items": [dict(i) for i in ITEMS], "has_hdd": True, "has_ssd": True}
+
+
+tutor.mover.collect = fake_collect
 
 
 def fake_mover_advise(cfg, prompts, items, progress, stop):
@@ -997,6 +1027,32 @@ check("mover: rows sorted by freed space, HDD ones marked", last and [r["name"] 
 check("mover: what was sent is kept, progress reached the window", len(last["sent"]) == 2
       and any("moverProgress" in c for c in win.calls) and not api.mover_state()["running"])
 check("mover: open only known places", "Неизвестно" in api.mover_open("cmd.exe").get("error", ""))
+check("mover: disks known at once from the last result", [d["letter"] for d in api.mover_disks()["disks"]] == ["C:", "D:"])
+r = api.mover_disk_type("c:", "HDD")
+check("disk type fixed by hand: saved, shown, a re-run is offered", r.get("rerun") and api._cfg["disk_types"] == {"C:": "HDD"}
+      and [(d["letter"], d["kind"], d["manual"], d["auto"]) for d in r["disks"]][0] == ("C:", "HDD", True, "SSD"), str(r)[:300])
+check("disk type: nonsense refused", "Непонятно" in api.mover_disk_type("C:\\Windows", "HDD").get("error", "")
+      and "Непонятно" in api.mover_disk_type("C:", "flash").get("error", ""))
+win.calls.clear()
+got_items.clear()
+api.mover_start()
+t0 = time.time()
+while not any("moverDone" in c for c in win.calls) and time.time() - t0 < 10:
+    time.sleep(0.05)
+last = api.mover_state()["last"]
+check("re-run after the fix: programs are not collected again", len(collects) == 1
+      and any("уже собранный список" in c for c in win.calls), str(len(collects)))
+check("re-run after the fix: C: counts as HDD, nothing left to move", {r_["name"]: r_["verdict"] for r_ in last["rows"]}
+      == {"Big Game": "on_hdd", "Old": "on_hdd", "Krita": "on_hdd"} and not got_items and last["freed"] == 0)
+win.calls.clear()
+api.mover_start()
+t0 = time.time()
+while not any("moverDone" in c for c in win.calls) and time.time() - t0 < 10:
+    time.sleep(0.05)
+check("the next run collects afresh", len(collects) == 2)
+r = api.mover_disk_type("C:", "auto")
+check("back to auto: the hand fix removed", api._cfg["disk_types"] == {} and r["disks"][0]["kind"] == "SSD"
+      and not r["disks"][0]["manual"])
 api.save_settings({"hdd_target_dir": "  E:\\Games  "})
 check("settings: target folder kept", api._cfg["hdd_target_dir"] == "E:\\Games")
 

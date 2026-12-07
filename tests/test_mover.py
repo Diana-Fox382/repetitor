@@ -191,6 +191,77 @@ res = mover.advise(cfg | {"guard_mode": "risky"}, prompts, many[:2])
 check("risky: nothing bold, no guard; a skipped item stays on SSD", len(calls) == 1 and res["results"]["1"]["verdict"] == "keep_ssd"
       and res["results"]["1"]["reason"].startswith("Советчик"))
 
+# ---------------------------------------------------------------- диски: SSD или HDD
+check("seek penalty decides: spinning is HDD, none is SSD", mover.classify(True, "SATA", "Kingston SNV3S1000G") == "HDD"
+      and mover.classify(False, "SATA", "WDC WD40EZAX") == "SSD")
+check("no penalty answer: NVMe bus or the model name", mover.classify(None, "NVMe", "") == "SSD"
+      and mover.classify(None, "SATA", "WDC WD40EZAX-00C8UB0") == "HDD" and mover.classify(None, "", "WD30EFRX") == "HDD"
+      and mover.classify(None, "USB", "Kingston SNV3S1000G") == "SSD" and mover.classify(None, "SATA", "ADATA SX6000LNP") == "SSD"
+      and mover.classify(None, "USB", "Generic Mass Storage") == "?")
+check("a volume over several disks: any HDD makes it HDD", mover.combine(["SSD", "HDD"]) == "HDD"
+      and mover.combine(["SSD", "SSD"]) == "SSD" and mover.combine(["SSD", "?"]) == "?" and mover.combine([]) == "?")
+ext = struct.pack("<I4x", 2) + struct.pack("<I4xqq", 3, 1048576, 10 ** 12) + struct.pack("<I4xqq", 1, 0, 10 ** 11)
+check("volume extents: disk numbers", mover.parse_extents(ext) == [3, 1] and mover.parse_extents(b"") == []
+      and mover.parse_extents(struct.pack("<I4x", 5) + struct.pack("<I4xqq", 2, 0, 1)) == [2])
+desc = bytearray(1024)
+struct.pack_into("<IIBBBBIIIIII", desc, 0, 1, 200, 0, 0, 0, 1, 100, 120, 0, 0, 11, 0)
+desc[100:104] = b"WDC\0"
+desc[120:132] = b"WD40EZAX-00\0"
+check("device descriptor: bus and model", mover.parse_device(bytes(desc)) == ("SATA", "WDC WD40EZAX-00"))
+struct.pack_into("<IIBBBBIIIIII", desc, 0, 1, 200, 0, 0, 0, 1, 0, 120, 0, 0, 17, 0)
+desc[120:140] = b"KINGSTON SNV3S1000G\0"
+check("device descriptor: NVMe without a vendor", mover.parse_device(bytes(desc)) == ("NVMe", "KINGSTON SNV3S1000G"))
+check("seek penalty descriptor", mover.parse_penalty(struct.pack("<IIB3x", 12, 12, 1)) is True
+      and mover.parse_penalty(struct.pack("<IIB3x", 12, 12, 0)) is False and mover.parse_penalty(None) is None)
+check("PowerShell answer: spindle speed, media type, model", mover.ps_kind({"media": "Unspecified", "spindle": "7200"}) == "HDD"
+      and mover.ps_kind({"media": "SSD", "spindle": "0"}) == "SSD" and mover.ps_kind({"media": "HDD"}) == "HDD"
+      and mover.ps_kind({"media": "Unspecified", "spindle": "4294967295", "model": "WDC WD30EFRX"}) == "HDD")
+data2 = {"disks": [{"letter": "C:", "kind": "SSD"}, {"letter": "D:", "kind": "SSD"}],
+         "items": [{"drive": "D:", "media": "SSD"}, {"drive": "C:", "media": "SSD"}, {"drive": "", "media": "?"}]}
+mover.apply_kinds(data2, {"d:": "HDD", "E:": "HDD", "C:": "flash"})
+check("hand fix: the disk and its programs become HDD", [d["kind"] for d in data2["disks"]] == ["SSD", "HDD"]
+      and data2["disks"][1]["manual"] and data2["disks"][1]["auto"] == "SSD" and not data2["disks"][0]["manual"]
+      and [i["media"] for i in data2["items"]] == ["HDD", "SSD", "?"] and data2["has_hdd"])
+mover.apply_kinds(data2, {})
+check("hand fix removed: back to what was found", [d["kind"] for d in data2["disks"]] == ["SSD", "SSD"]
+      and not data2["has_hdd"] and data2["items"][0]["media"] == "SSD")
+
+# порядок способов: прямой вопрос Windows, для «?» PowerShell, без ответа хотя бы буквы
+import collections  # noqa: E402
+Usage = collections.namedtuple("Usage", "total used free")
+saved = (mover.IS_WINDOWS, mover.disks_native, mover.disks_ps, mover.shutil.disk_usage)
+mover.IS_WINDOWS = True
+mover.shutil.disk_usage = lambda root: Usage(100, 60, 40)
+mover.disks_native = lambda: [{"letter": "C:", "kind": "SSD", "model": "ADATA SX6000LNP", "bus": "NVMe", "disks": [0]},
+                              {"letter": "D:", "kind": "?", "model": "", "bus": "RAID", "disks": [2]}]
+mover.disks_ps = lambda: [{"letter": "D:", "kind": "HDD", "model": "WDC WD40EZAX", "bus": "SATA", "disks": []}]
+dd = mover.disks()
+check("disks: the direct way first, PowerShell only for the unknown one",
+      [(d["letter"], d["kind"], d["model"], d["free"]) for d in dd] == [("C:", "SSD", "ADATA SX6000LNP", 40),
+                                                                         ("D:", "HDD", "WDC WD40EZAX", 40)], str(dd))
+
+
+def broken():
+    raise OSError("no ioctl")
+
+
+mover.disks_native = broken
+check("disks: the direct way broken, PowerShell answers", [d["kind"] for d in mover.disks()] == ["HDD"])
+mover.disks_ps = lambda: []
+check("disks: nothing answers, nothing invented", mover.disks() == [])
+mover.IS_WINDOWS, mover.disks_native, mover.disks_ps, mover.shutil.disk_usage = saved
+
+# ---------------------------------------------------------------- размеры и приложения Store
+check("a folder that cannot be opened has no size, not zero", mover.tree_size(str(T / "нет такой"), time.monotonic() + 5)
+      == mover.NO_SIZE)
+st_items = [{"kind": "store", "name": "WindowsStore", "publisher": "Microsoft", "location": "", "size": 30 * 1024 ** 2},
+            {"kind": "store", "name": "HEIFImageExtension", "publisher": "Microsoft", "location": ""},
+            {"kind": "store", "name": "SunriseBaseGame", "publisher": "Microsoft", "location": "", "size": 60 * 1024 ** 3},
+            {"kind": "store", "name": "Spotify", "publisher": "SpotifyAB", "location": "", "size": 300 * 1024 ** 2}]
+st_data = mover.finish([dict(x) for x in st_items], [], {}, [], {})
+check("Store: small system apps of Microsoft dropped, big games and others kept",
+      [i["name"] for i in st_data["items"]] == ["SunriseBaseGame", "Spotify"] and [i["id"] for i in st_data["items"]] == ["0", "1"])
+
 # ---------------------------------------------------------------- ComfyUI
 (T / "AI" / "ComfyUI_windows_portable" / "ComfyUI" / "models").mkdir(parents=True)
 (T / "Other" / "ComfyUI").mkdir(parents=True)  # без папки models: не она

@@ -50,7 +50,8 @@ RES = [
     {"advice": {"verdict": "never", "what_is_it": "Библиотека программы.", "why_here": "", "if_deleted": "Программа сломается.",
                 "action": "none", "confidence": 1, "need_content": False}, "guard": None,
      "final": {"verdict": "never", "title": "Ни в коем случае", "can_trash": False, "can_quarantine": False,
-               "low_confidence": False, "disagree": False}, "spent": {}, "sent": {"dossier": {}}},
+               "low_confidence": False, "disagree": False}, "spent": {}, "sent": {"dossier": {}},
+     "size": 5_242_880, "files": 1, "size_partial": False},
 ]
 PLAN = {"token": "fresh", "items": [item(0, "python-3.12.10-amd64.exe")]}
 
@@ -103,6 +104,8 @@ with sync_playwright() as p:
         "Ни в коем случае" in pg.inner_text(".acard[data-i='2']") and "установленной программы" in pg.inner_text(".acard[data-i='2']")
         and "Собираю досье" in pg.inner_text(".acard[data-i='0']"))
     r["several files: a summary on top"] = pg.is_visible("#advSum") and pg.locator(".asrow").count() == 3
+    r["forbidden place: its size is still being counted, not «0»"] = ("размер считается" in pg.inner_text(".acard[data-i='2'] .am")
+                                                                      and "0 Б" not in pg.inner_text(".acard[data-i='2'] .am"))
     pg.evaluate("app.advItem('J1', 0, {state: 'thinking'})")
     r["thinking is shown"] = "Советчик думает" in pg.inner_text(".acard[data-i='0']")
     pg.evaluate("app.advItem('OLD', 0, window.__res[1])")
@@ -111,6 +114,7 @@ with sync_playwright() as p:
         pg.evaluate(f"app.advItem('J1', {i}, window.__res[{i}])")
     pg.wait_for_timeout(100)
     c0, c1, c2 = (pg.inner_text(f".acard[data-i='{i}']") for i in range(3))
+    r["forbidden place: the counted size shows up"] = "5,0 МБ" in pg.inner_text(".acard[data-i='2'] .am")
     r["card: plate, three paragraphs, guard, spending"] = (
         "Смело удаляй" in c0 and "Установщик Python" in c0 and "python.org" in c0 and "Python уже стоит" in c0
         and "Подстраховщик: согласен" in c0 and "93%" in c0 and "1700" in c0 and "0,042" in c0)
@@ -127,6 +131,8 @@ with sync_playwright() as p:
         "Смело удаляй", "Лучше не трогать", "Ни в коем случае"]
     pg.screenshot(path=str(OUT / "ui_advisor.png"), full_page=True)
 
+    pg.evaluate("app.advItem('J1', 2, Object.assign({}, window.__res[2], {size: 10097996194, files: 36781, size_partial: true}))")
+    r["counted only partly: «at least»"] = pg.inner_text(".acard[data-i='2'] .am").endswith("не меньше 9,4 ГБ")
     pg.click(".acard[data-i='1'] details summary")
     r["«what was sent» shows the dossier"] = "эскиз_финал_2.ai" in pg.inner_text(".acard[data-i='1'] details pre")
     pg.click(".acard[data-i='1'] .aacts .btn:has-text('Спросить ещё')")

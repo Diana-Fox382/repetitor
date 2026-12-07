@@ -27,8 +27,10 @@ def row(i, name, verdict, method="none", size=G, kind="program", **kw):
     return base | kw
 
 
-LAST = {"disks": [{"letter": "C:", "kind": "SSD", "free": 40 * G, "total": 1000 * G},
-                  {"letter": "D:", "kind": "HDD", "free": 1500 * G, "total": 2000 * G}],
+LAST = {"disks": [{"letter": "C:", "kind": "SSD", "auto": "SSD", "manual": False, "free": 40 * G, "total": 1000 * G,
+                   "model": "KINGSTON SNV3S1000G", "bus": "NVMe"},
+                  {"letter": "D:", "kind": "HDD", "auto": "HDD", "manual": False, "free": 1500 * G, "total": 2000 * G,
+                   "model": "WDC WD40EZAX-00C8UB0", "bus": "SATA"}],
         "target": "D:\\Программы", "errors": [], "spent": {"in": 9000, "out": 1500, "cost": 0.31, "currency": "₽"},
         "time": 0, "stopped": False, "sent": [{"id": "0", "name": "The Witcher 3"}],
         "rows": [row(0, "The Witcher 3", "move_hdd", "steam_move", 50 * G, "steam", last_text="12.03.2025"),
@@ -47,6 +49,13 @@ window.__last = %(last)s;
 window.pywebview = {api: {
   ready: async () => window.__info,
   mover_state: async () => { CALLS.push(['state']); return {running: false, last: null}; },
+  mover_disks: async () => { CALLS.push(['disks']); return {disks: [{letter: 'C:', kind: 'SSD', auto: 'SSD', manual: false,
+    free: 14e9, total: 118e9, model: 'ADATA SX6000LNP', bus: 'NVMe'}, {letter: 'D:', kind: 'SSD', auto: 'SSD', manual: false,
+    free: 186e9, total: 477e9, model: '', bus: ''}]}; },
+  mover_disk_type: async (l, k) => { CALLS.push(['dtype', l, k]);
+    const disks = JSON.parse(JSON.stringify(window.__last.disks));
+    disks.forEach(d => { if (d.letter === l){ d.manual = k !== 'auto'; d.kind = k === 'auto' ? d.auto : k; } });
+    return {ok: true, rerun: true, disks}; },
   mover_start: async () => { CALLS.push(['start']); return {ok: true}; },
   mover_stop: async () => { CALLS.push(['stop']); return {ok: true}; },
   mover_open: async w => { CALLS.push(['open', w]); return {ok: true}; },
@@ -75,6 +84,9 @@ with sync_playwright() as p:
     pg.click("#cleanMenu [data-clean=mover]")
     pg.wait_for_timeout(150)
     r["opens, asks Python for the last result"] = pg.is_visible("#mover") and ["state"] in calls() and not pg.is_visible("#mvBody")
+    r["no result yet: disks shown at once, the type can be fixed before a scan"] = (
+        ["disks"] in calls() and pg.locator("#mvDisks .mvdisk").count() == 2 and pg.is_visible("#mvDiskHint")
+        and "ADATA SX6000LNP · NVMe" in pg.inner_text("#mvDisks"))
     pg.click("#mvGo")
     pg.wait_for_timeout(100)
     pg.evaluate("app.moverProgress('Считаю размеры (120 папок)…')")
@@ -87,6 +99,16 @@ with sync_playwright() as p:
     r["done: disks with types and free space"] = ("SSD" in pg.inner_text("#mvDisks") and "HDD" in pg.inner_text("#mvDisks")
                                                   and "40 ГБ" in pg.inner_text("#mvDisks") and not pg.is_visible("#mvProg"))
     r["total to free"] = "133 ГБ" in pg.inner_text("#mvTotal")
+    sel = pg.evaluate("[...document.querySelectorAll('#mvDisks select')].map(s => [s.value, [...s.options].map(o => o.textContent)])")
+    r["disk chips: detected type, model, a choice to fix"] = (sel == [["auto", ["SSD", "SSD (руками)", "HDD (руками)"]],
+                                                                       ["auto", ["HDD", "SSD (руками)", "HDD (руками)"]]]
+                                                                and "WDC WD40EZAX-00C8UB0 · SATA" in pg.inner_text("#mvDisks")), str(sel)
+    pg.select_option("#mvDisks .mvdisk:nth-child(1) select", "HDD")
+    pg.wait_for_timeout(150)
+    r["fixing a disk type: saved, marked, a re-run suggested"] = (["dtype", "C:", "HDD"] in calls()
+                                                                   and pg.evaluate("document.querySelector('#mvDisks .mvdisk').classList.contains('manual')")
+                                                                   and pg.is_visible("#mvNote") and "C:" in pg.inner_text("#mvNote")
+                                                                   and "пересчитывать не придётся" in pg.inner_text("#mvNote"))
     tabs = pg.evaluate("[...document.querySelectorAll('#mvTabs .ctab')].map(t => t.textContent)")
     r["tabs by verdict with counts"] = tabs == ["Можно на HDD (4)", "Оставить на SSD (1)", "Не трогать (1)", "Уже на HDD (1)"], str(tabs)
     names = pg.evaluate("[...document.querySelectorAll('#mvList .mvhead b')].map(b => b.textContent)")
@@ -120,6 +142,12 @@ with sync_playwright() as p:
     pg.click("#mover details summary")
     r["what was sent"] = "The Witcher 3" in pg.inner_text("#mvSent") and "9000" not in pg.inner_text("#mvSent") \
         and "10500" in pg.inner_text("#mvSpent")
+    pg.evaluate("""app.moverDone(Object.assign({}, window.__last, {freed: 0, errors: ['HDD не нашёлся: переносить некуда.'],
+      rows: window.__last.rows.map(r => Object.assign({}, r, {verdict: 'unknown', freed: 0}))}))""")
+    pg.wait_for_timeout(100)
+    r["nothing analyzed: no «nothing to move», the reason below"] = ("Советов пока нет" in pg.inner_text("#mvTotal")
+                                                                     and "ничего не советую" not in pg.inner_text("#mvTotal")
+                                                                     and pg.is_visible("#mvErr") and not pg.is_visible("#mvNote"))
     pg.keyboard.press("Escape")
     r["Esc closes"] = not pg.is_visible("#mover")
 

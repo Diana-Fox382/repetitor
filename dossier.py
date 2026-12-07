@@ -25,6 +25,8 @@ TEXT_EXT = (".txt", ".log", ".ini", ".cfg", ".json", ".xml", ".csv", ".md", ".ba
             ".yml", ".toml", ".html", ".htm", ".js", ".py", ".url")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 CONTENT_TEXT_MAX = 6000
+MEASURE_ITEM_SECONDS = 10.0   # сколько считать размер одной запрещённой папки
+MEASURE_TOTAL_SECONDS = 30.0  # и всех вместе; не успели: размер «не меньше»
 
 
 def place_of(path: str, env=None) -> str:
@@ -246,6 +248,43 @@ def inside_program(path: str, programs: list[dict]) -> dict | None:
     return None
 
 
+def measure(path: str, deadline: float) -> tuple[int, int, bool]:
+    """Размер и число файлов (и успели ли до конца). Нужен там, где модуль безопасности место
+    запретил и потому ничего не считал: иначе модель увидела бы ноль. Ссылки и связи папок
+    не раскрываются, как и при уборке."""
+    try:
+        if not os.path.isdir(path):
+            return os.stat(path).st_size, 1, True
+    except OSError:
+        return 0, 0, False
+    size = files = 0
+    stack = [path]
+    while stack:
+        if time.monotonic() > deadline:
+            return size, files, False
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_symlink() or (getattr(e, "is_junction", None) and e.is_junction()):
+                        continue
+                    st = e.stat(follow_symlinks=False)
+                    if getattr(st, "st_file_attributes", 0) & 0x400:  # точка повторной обработки
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    else:
+                        size += st.st_size
+                        files += 1
+                except OSError:
+                    continue
+    return size, files, True
+
+
 def fmt_time(t: float) -> str:
     return time.strftime("%d.%m.%Y %H:%M", time.localtime(t)) if t else "неизвестно"
 
@@ -255,12 +294,19 @@ def build(paths: list[str], check, sigs=None, programs=None) -> list[dict]:
     sigs = signatures(paths) if sigs is None else sigs
     programs = installed_programs() if programs is None else programs
     out = []
+    total_deadline = time.monotonic() + MEASURE_TOTAL_SECONDS
     for p in paths:
         c = check(p)
         d = {"path": p, "name": os.path.basename(p.rstrip("\\/")) or p, "place": place_of(p),
              "is_dir": c.get("is_dir", False), "size": c.get("size", 0), "files": c.get("files", 0),
              "safety": {"allowed": c.get("ok", False), "kind": c.get("kind", ""), "reason": c.get("reason", "")},
              "locked_by": c.get("locked", []), "cloud": c.get("cloud", False), "check": c}
+        if not c.get("ok") and c.get("exists", os.path.lexists(p)) and c.get("kind") != "link":
+            # место запрещено, и модуль безопасности его не считал: считаем сами, только читая
+            size, files, complete = measure(p, min(total_deadline, time.monotonic() + MEASURE_ITEM_SECONDS))
+            d["size"], d["files"] = size, files
+            if not complete:
+                d["size_partial"] = True
         try:
             st = os.stat(p)
             d["created"], d["modified"] = fmt_time(st.st_ctime), fmt_time(st.st_mtime)
@@ -289,8 +335,8 @@ def build(paths: list[str], check, sigs=None, programs=None) -> list[dict]:
 
 def for_model(d: dict) -> dict:
     """То, что уходит модели (без служебного)."""
-    keep = ("path", "name", "place", "is_dir", "size", "files", "created", "modified", "neighbors", "version_info",
-            "signature", "downloaded_from", "installed", "inside_program", "locked_by", "cloud", "safety")
+    keep = ("path", "name", "place", "is_dir", "size", "files", "size_partial", "created", "modified", "neighbors",
+            "version_info", "signature", "downloaded_from", "installed", "inside_program", "locked_by", "cloud", "safety")
     return {k: d[k] for k in keep if k in d and d[k] not in (None, "", [], {})} | {"size": d.get("size", 0)}
 
 

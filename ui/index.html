@@ -277,7 +277,10 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 #mvDisks{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
 .mvdisk{padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:12.5px}
 .mvdisk b{margin-right:4px}
-.mvdisk .k{font-size:11px;padding:1px 6px;border-radius:999px;margin-left:4px;background:var(--panel3)}
+.mvdisk .k{font-size:11px;padding:1px 4px;border-radius:999px;margin-left:4px;background:var(--panel3);color:var(--text);border:1px solid var(--line);cursor:pointer}
+.mvdisk.manual .k{border-color:var(--accent)}
+.mvdisk small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+#mvDiskHint[hidden],#mvNote[hidden]{display:none}
 #mvProg{font-size:13px;color:var(--muted);margin:8px 0}
 #mvProg[hidden],#mvBody[hidden]{display:none}
 #mvTotal{font-size:14px;font-weight:700;margin:4px 0 8px}
@@ -615,6 +618,8 @@ body.voice .act[data-act=speak]{display:grid}
     <h3>Переселение на HDD</h3>
     <p class="sub">Репетитор соберёт список программ и игр с размерами и датами запуска, советчик разделит их на «оставить на SSD», «можно на HDD» и «не трогать», а подстраховщик проверит. Сам Репетитор ничего не переносит: только подсказывает, как это сделать. Модели уходит список программ (названия, папки, размеры, даты запуска, службы), без содержимого файлов.</p>
     <div id="mvDisks"></div>
+    <p class="sub" id="mvDiskHint" hidden>Тип диска определился неверно? Выбери его сама на плашке диска: SSD или HDD.</p>
+    <div class="cnote" id="mvNote" hidden><span id="mvNoteText"></span></div>
     <div class="crow"><button class="btn primary" id="mvGo" type="button">Посмотреть программы</button><button class="btn" id="mvStop" type="button" hidden>Остановить</button></div>
     <div id="mvProg" hidden></div>
     <div id="mvBody" hidden>
@@ -2213,6 +2218,9 @@ async function advStart(paths){
 }
 app.advItem = (job, i, r) => {
   if (job !== ADV.job || !ADV.items[i]) return;
+  if (r.size != null){  // настоящий размер из досье (у запрещённого места проверка его не считала)
+    Object.assign(ADV.items[i], {size: r.size, files: r.files, size_partial: !!r.size_partial, measured: true});
+  }
   if (r.state === 'thinking') ADV.res[i] = Object.assign({}, ADV.res[i] || {}, {thinking: true});
   else ADV.res[i] = r;
   advRenderOne(i); advSummary();
@@ -2240,7 +2248,10 @@ function advRenderOne(i){
   const c = document.querySelector('.acard[data-i="' + i + '"]'); if (!c) return;
   const it = ADV.items[i], r = ADV.res[i] || {}; c.innerHTML = '';
   c.appendChild(el('div', 'an', (it.is_dir ? '📁 ' : '📄 ') + it.name));
-  c.appendChild(el('div', 'am', [it.folder, bytesText(it.size) + (it.is_dir ? ', ' + plural(it.files || 0, 'файл', 'файла', 'файлов') : '')].filter(Boolean).join(' · ')));
+  const szText = (!it.ok && !it.measured) ? 'размер считается…'  // запрещённое место: размер считает досье
+    : (it.size_partial ? 'не меньше ' : '') + bytesText(it.size) + (it.is_dir ? ', ' + (it.size_partial ? 'больше ' : '')
+      + plural(it.files || 0, 'файл', 'файла', 'файлов') : '');
+  c.appendChild(el('div', 'am', [it.folder, szText].filter(Boolean).join(' · ')));
   if (!it.ok){
     c.appendChild(el('span', 'vplate never', VTITLE.never));
     c.appendChild(el('div', 'abad', 'Модуль безопасности: ' + it.reason));
@@ -2339,13 +2350,22 @@ function mvHow(r, target){
 }
 function openMover(){
   closeCleanMenu(); $('#mover').classList.add('open');
-  api().mover_state().then(st => { if (st.last) mvShow(st.last); mvBusy(st.running); });
+  api().mover_state().then(async st => {
+    if (st.last) mvShow(st.last);
+    else {
+      const d = await api().mover_disks();
+      if (!MV.last) mvDisks(d.disks || []);  // пока ждали, мог прийти итог разбора: у него диски свежее
+      if (d.error) toast(d.error, 5000);
+    }
+    mvBusy(st.running);
+  });
 }
 function closeMover(){ $('#mover').classList.remove('open'); }
 $('#mvClose').onclick = closeMover;
 $('#mover').addEventListener('click', e => { if (e.target.id === 'mover') closeMover(); });
 function mvBusy(on){ $('#mvGo').disabled = !!on; $('#mvStop').hidden = !on; $('#mvProg').hidden = !on; if (on && !$('#mvProg').textContent) $('#mvProg').textContent = 'Начинаю…'; }
 $('#mvGo').onclick = async () => {
+  $('#mvNote').hidden = true;
   const r = await api().mover_start();
   if (r.error){ toast(r.error, 5000); return; }
   $('#mvProg').textContent = 'Начинаю…'; mvBusy(true);
@@ -2359,15 +2379,12 @@ app.moverDone = last => {
 };
 function mvShow(last){
   MV.last = last;
-  const dk = $('#mvDisks'); dk.innerHTML = '';
-  (last.disks || []).forEach(d => {
-    const e = el('div', 'mvdisk'); e.appendChild(el('b', '', d.letter));
-    e.appendChild(document.createTextNode('свободно ' + bytesText(d.free) + ' из ' + bytesText(d.total)));
-    e.appendChild(el('span', 'k', d.kind === '?' ? 'тип неизвестен' : d.kind)); dk.appendChild(e);
-  });
+  mvDisks(last.disks || []);
+  $('#mvNote').hidden = true;
   $('#mvBody').hidden = false;
+  const analyzed = last.rows.some(r => r.verdict === 'move_hdd' || r.verdict === 'keep_ssd' || r.verdict === 'dont_touch');
   $('#mvTotal').textContent = last.freed ? 'Если перенести всё из «Можно на HDD», на SSD освободится примерно ' + bytesText(last.freed)
-    : 'Переносить на HDD ничего не советую.';
+    : !analyzed ? 'Советов пока нет: причина ниже.' : 'Переносить на HDD ничего не советую.';
   const errs = (last.errors || []).concat(last.stopped ? ['Остановлено: разобрано не всё.'] : []);
   $('#mvErr').hidden = !errs.length; $('#mvErrText').textContent = errs.join(' ');
   const sp = last.spent || {};
@@ -2384,6 +2401,35 @@ function mvShow(last){
   });
   const list = $('#mvList'); list.innerHTML = '';
   last.rows.filter(r => r.verdict === MV.tab).forEach(r => list.appendChild(mvRow(r, last.target)));
+}
+function mvDisks(disks){  // плашки дисков: тип можно поправить, если программа определила его неверно
+  const dk = $('#mvDisks'); dk.innerHTML = '';
+  disks.forEach(d => {
+    const e = el('div', 'mvdisk' + (d.manual ? ' manual' : '')); e.appendChild(el('b', '', d.letter));
+    e.appendChild(document.createTextNode('свободно ' + bytesText(d.free) + ' из ' + bytesText(d.total)));
+    const sel = document.createElement('select'); sel.className = 'k';
+    sel.title = 'Тип диска. Если определился неверно, выбери сама';
+    const auto = d.auto || d.kind;
+    [['auto', auto === '?' ? 'тип ?' : auto], ['SSD', 'SSD (руками)'], ['HDD', 'HDD (руками)']].forEach(([v, t]) => {
+      const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o);
+    });
+    sel.value = d.manual ? d.kind : 'auto';
+    sel.onchange = () => mvDiskType(d.letter, sel.value);
+    e.appendChild(sel);
+    if (d.model) e.appendChild(el('small', '', d.model + (d.bus ? ' · ' + d.bus : '')));
+    dk.appendChild(e);
+  });
+  $('#mvDiskHint').hidden = !disks.length;
+}
+async function mvDiskType(letter, kind){
+  const r = await api().mover_disk_type(letter, kind);
+  if (r.error){ toast(r.error, 5000); return; }
+  mvDisks(r.disks || []);
+  if (r.rerun){
+    $('#mvNoteText').textContent = 'Тип диска ' + letter + ' поменялся. Нажми «Посмотреть программы», чтобы разобрать заново: '
+      + 'список программ пересчитывать не придётся.';
+    $('#mvNote').hidden = false;
+  }
 }
 function mvRow(r, target){
   const row = el('div', 'mvrow'), head = el('div', 'mvhead'), name = el('div');

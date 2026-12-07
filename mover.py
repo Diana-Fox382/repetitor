@@ -144,14 +144,21 @@ def drive_of(path: str) -> str:
 
 
 def tree_size(path: str, deadline: float) -> int:
-    """Размер папки без перехода по ссылкам. Не успели: NO_SIZE."""
-    total, stack = 0, [path]
+    """Размер папки без перехода по ссылкам. Не успели или саму папку не открыть: NO_SIZE."""
+    total, stack, first = 0, [path], True
     while stack:
         if time.monotonic() > deadline:
             return NO_SIZE
         d = stack.pop()
         try:
-            with os.scandir(d) as it:
+            it = os.scandir(d)
+        except OSError:
+            if first:  # саму папку не прочитать (например, без прав): размер неизвестен, а не ноль
+                return NO_SIZE
+            continue
+        first = False
+        try:
+            with it:
                 for e in it:
                     try:
                         if e.is_symlink():
@@ -167,6 +174,17 @@ def tree_size(path: str, deadline: float) -> int:
         except OSError:
             continue
     return total
+
+
+MS_STORE = ("microsoft", "windows", "clipchamp")  # издатели системных приложений Store
+MS_STORE_MIN = 500 * 1024 ** 2
+
+
+def system_store_app(it: dict) -> bool:
+    """Мелкое системное приложение Store (WindowsStore, расширения форматов): переносить нечего, только шум.
+    Большие приложения Microsoft (игры Xbox) остаются."""
+    return (it.get("kind") == "store" and str(it.get("publisher") or "").lower().startswith(MS_STORE)
+            and (it.get("size") or 0) < MS_STORE_MIN)
 
 
 def has_anticheat(path: str) -> bool:
@@ -193,28 +211,234 @@ def _ps_json(script: str, timeout: float = 60):
         return []
 
 
-PS_DISKS = ("Get-Partition | Where-Object DriveLetter | ForEach-Object { $p=$_; "
-            "$d=Get-PhysicalDisk | Where-Object { $_.DeviceId -eq [string]$p.DiskNumber }; "
-            "[pscustomobject]@{letter=[string]$p.DriveLetter; media=[string]$d.MediaType; bus=[string]$d.BusType; "
-            "model=[string]$d.FriendlyName} } | ConvertTo-Json -Compress")
+# ------------------------------------------------------------------ диски: SSD или HDD
+# Главный способ как у самой Windows (оптимизация дисков): буква → её физические диски
+# (IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, работает и для составных томов) → есть ли у диска
+# «задержка поиска», то есть вращающиеся пластины (StorageDeviceSeekPenaltyProperty). Устройство
+# открывается без права чтения: только вопросы, ни одного байта с диска. Запасной путь: PowerShell.
+# Тип можно поправить руками (config.json, "disk_types": {"D:": "HDD"}): плашка диска в окне.
+DRIVE_FIXED = 3
+IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS = 0x00560000
+IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400
+PROP_DEVICE, PROP_SEEK_PENALTY = 0, 7
+BUS_NAMES = {1: "SCSI", 2: "ATAPI", 3: "ATA", 4: "1394", 5: "SSA", 6: "Fibre", 7: "USB", 8: "RAID", 9: "iSCSI",
+             10: "SAS", 11: "SATA", 12: "SD", 13: "MMC", 14: "Virtual", 15: "FileBackedVirtual", 16: "Spaces",
+             17: "NVMe", 18: "SCM", 19: "UFS"}
+SSD_MODEL = re.compile(r"\bSSD\b|NVME|\bSNV\d|\bSN\d{3}|\bSA\d{3}|\bSX\d{4}|\bMZ-|\b9[789]0 (EVO|PRO)|"
+                       r"\bCT\d+(MX|BX|P\d)|\bA400\b|\bM\.2\b", re.I)
+HDD_MODEL = re.compile(r"^(WDC )?WD\d{2,}[A-Z]{2,}|^ST\d{3,}[A-Z]{2}|\bHGST\b|^TOSHIBA (DT|MQ|HDW|MG)|\bHDWD|"
+                       r"\bHDD\b|\bBARRACUDA\b|\bIRONWOLF\b", re.I)
+
+
+def classify(penalty, bus: str = "", model: str = "") -> str:
+    """SSD, HDD или «?». Задержка поиска самая надёжная примета; без неё шина и название модели."""
+    if penalty is True:
+        return "HDD"
+    if penalty is False:
+        return "SSD"
+    if (bus or "").upper() in ("NVME", "SCM"):
+        return "SSD"
+    if SSD_MODEL.search(model or ""):
+        return "SSD"
+    if HDD_MODEL.search((model or "").strip()):
+        return "HDD"
+    return "?"
+
+
+def combine(kinds: list[str]) -> str:
+    """Тип буквы из типов её дисков: если хоть один HDD, том работает со скоростью HDD."""
+    if "HDD" in kinds:
+        return "HDD"
+    if kinds and all(k == "SSD" for k in kinds):
+        return "SSD"
+    return "?"
+
+
+def parse_extents(raw: bytes) -> list[int]:
+    """Номера физических дисков из VOLUME_DISK_EXTENTS (DWORD, выравнивание, по 24 байта на кусок)."""
+    if not raw or len(raw) < 4:
+        return []
+    n = struct.unpack_from("<I", raw, 0)[0]
+    out = []
+    for i in range(n):
+        off = 8 + 24 * i
+        if off + 4 > len(raw):
+            break
+        out.append(struct.unpack_from("<I", raw, off)[0])
+    return list(dict.fromkeys(out))
+
+
+def parse_device(raw: bytes) -> tuple[str, str]:
+    """Шина и название модели из STORAGE_DEVICE_DESCRIPTOR."""
+    if not raw or len(raw) < 36:
+        return "", ""
+
+    def text(off):
+        if not off or off >= len(raw):
+            return ""
+        return raw[off:raw.index(b"\0", off) if b"\0" in raw[off:] else len(raw)].decode("ascii", "replace").strip()
+    vendor_off, product_off, _rev, _serial, bus = struct.unpack_from("<IIIII", raw, 12)
+    vendor, product = text(vendor_off), text(product_off)
+    model = (vendor + " " + product).strip() if vendor and not product.upper().startswith(vendor.upper()) else product
+    return BUS_NAMES.get(bus, ""), model
+
+
+def parse_penalty(raw: bytes):
+    if not raw or len(raw) < 9:
+        return None
+    return bool(raw[8])
+
+
+class _Win:
+    """Вопросы устройствам Windows. Открывает без права чтения и сразу закрывает."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes, self.wt = ctypes, wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateFileW.restype = wintypes.HANDLE
+        k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                  wintypes.DWORD, wintypes.HANDLE]
+        k.DeviceIoControl.restype = wintypes.BOOL
+        k.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                      wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+        self.k = k
+        self.invalid = ctypes.c_void_p(-1).value
+
+    def ask(self, path: str, code: int, inbuf: bytes = b"", size: int = 4096) -> bytes | None:
+        h = self.k.CreateFileW(path, 0, 3, None, 3, 0, None)  # 0: без чтения и записи; 3: общий доступ, OPEN_EXISTING
+        if not h or h == self.invalid:
+            return None
+        try:
+            ib = self.ctypes.create_string_buffer(inbuf, len(inbuf)) if inbuf else None
+            ob = self.ctypes.create_string_buffer(size)
+            got = self.wt.DWORD(0)
+            ok = self.k.DeviceIoControl(h, code, self.ctypes.byref(ib) if ib is not None else None, len(inbuf),
+                                        self.ctypes.byref(ob), size, self.ctypes.byref(got), None)
+            return ob.raw[:got.value] if ok else None
+        finally:
+            self.k.CloseHandle(h)
+
+    def fixed_letters(self) -> list[str]:
+        mask = self.k.GetLogicalDrives()
+        out = []
+        for i in range(26):
+            if mask & (1 << i):
+                letter = chr(65 + i) + ":"
+                if self.k.GetDriveTypeW(letter + "\\") == DRIVE_FIXED:
+                    out.append(letter)
+        return out
+
+
+def _query(prop: int) -> bytes:
+    return struct.pack("<ii4x", prop, 0)  # STORAGE_PROPERTY_QUERY: что спросить, стандартный вопрос
+
+
+def disks_native() -> list[dict]:
+    w = _Win()
+    out, cache = [], {}
+    for letter in w.fixed_letters():
+        nums = parse_extents(w.ask("\\\\.\\" + letter, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS))
+        kinds, models, buses = [], [], []
+        for n in nums:
+            if n not in cache:
+                dev = "\\\\.\\PhysicalDrive%d" % n
+                penalty = parse_penalty(w.ask(dev, IOCTL_STORAGE_QUERY_PROPERTY, _query(PROP_SEEK_PENALTY), 64))
+                bus, model = parse_device(w.ask(dev, IOCTL_STORAGE_QUERY_PROPERTY, _query(PROP_DEVICE), 1024))
+                cache[n] = (classify(penalty, bus, model), model, bus, penalty)
+            kind, model, bus, _ = cache[n]
+            kinds.append(kind)
+            models.append(model)
+            buses.append(bus)
+        out.append({"letter": letter, "kind": combine(kinds), "model": " + ".join(m for m in models if m),
+                    "bus": "/".join(dict.fromkeys(b for b in buses if b)), "disks": nums})
+    log.info("disks: %s", [(d["letter"], d["kind"], d["model"], d["bus"], d["disks"],
+                            [cache[n][3] for n in d["disks"] if n in cache]) for d in out])
+    return out
+
+
+PS_DISKS = ("$pd=@(Get-PhysicalDisk); Get-Partition | Where-Object { $_.DriveLetter -and [int][char]$_.DriveLetter -ne 0 } "
+            "| ForEach-Object { $p=$_; $disk=Get-Disk -Number $p.DiskNumber -ErrorAction SilentlyContinue; "
+            "$m=$pd | Where-Object { $_.DeviceId -eq [string]$p.DiskNumber } | Select-Object -First 1; "
+            "if (-not $m -and $disk -and $disk.SerialNumber) { $m=$pd | Where-Object { $_.SerialNumber -and "
+            "$_.SerialNumber.Trim() -eq $disk.SerialNumber.Trim() } | Select-Object -First 1 }; "
+            "[pscustomobject]@{letter=[string]$p.DriveLetter; media=[string]$m.MediaType; spindle=[string]$m.SpindleSpeed; "
+            "bus=[string]$m.BusType; model=[string]$(if ($disk) { $disk.FriendlyName } else { $m.FriendlyName })} } "
+            "| ConvertTo-Json -Compress")
+
+
+def ps_kind(d: dict) -> str:
+    """Тип по ответу PowerShell: MediaType, скорость вращения, шина, модель."""
+    media = (d.get("media") or "").upper()
+    if media == "HDD":
+        return "HDD"
+    spin = str(d.get("spindle") or "").strip()
+    if spin.isdigit() and 0 < int(spin) < 100000:  # 5400, 7200: вращается
+        return "HDD"
+    if media in ("SSD", "SCM"):
+        return "SSD"
+    return classify(None, d.get("bus") or "", d.get("model") or "")
+
+
+def disks_ps() -> list[dict]:
+    out = []
+    for d in _ps_json(PS_DISKS):
+        letter = (d.get("letter") or "").strip().upper()
+        if len(letter) == 1 and letter.isalpha():
+            out.append({"letter": letter + ":", "kind": ps_kind(d), "model": d.get("model") or "",
+                        "bus": d.get("bus") or "", "disks": []})
+    log.info("disks (PowerShell): %s", out)
+    return out
 
 
 def disks() -> list[dict]:
-    out = []
-    raw = _ps_json(PS_DISKS) if IS_WINDOWS else []
-    for d in raw:
-        letter = (d.get("letter") or "").strip().upper()
-        if not letter:
-            continue
-        media = (d.get("media") or "").upper()
-        kind = "SSD" if media == "SSD" or (d.get("bus") or "").upper() == "NVME" else "HDD" if media == "HDD" else "?"
+    if not IS_WINDOWS:
+        return []
+    try:
+        found = disks_native()
+    except Exception:
+        log.exception("disks native")
+        found = []
+    unknown = [d["letter"] for d in found if d["kind"] == "?"]
+    if not found or unknown:  # прямой способ не ответил: спросим PowerShell
+        ps = {d["letter"]: d for d in disks_ps()}
+        if not found:
+            found = list(ps.values())
+        for d in found:
+            if d["kind"] == "?" and d["letter"] in ps:
+                d["kind"] = ps[d["letter"]]["kind"]
+                d["model"] = d["model"] or ps[d["letter"]]["model"]
+    if not found:  # ни один способ не ответил: хотя бы буквы, чтобы тип можно было выбрать руками
         try:
-            u = shutil.disk_usage(letter + ":\\")
-            total, free = u.total, u.free
+            found = [{"letter": x, "kind": "?", "model": "", "bus": "", "disks": []} for x in _Win().fixed_letters()]
+        except Exception:
+            log.exception("disk letters")
+    for d in found:
+        try:
+            u = shutil.disk_usage(d["letter"] + "\\")
+            d["total"], d["free"] = u.total, u.free
         except OSError:
-            total = free = 0
-        out.append({"letter": letter + ":", "kind": kind, "model": d.get("model") or "", "total": total, "free": free})
-    return out
+            d["total"] = d["free"] = 0
+    return found
+
+
+def apply_kinds(data: dict, overrides: dict | None) -> dict:
+    """Тип дисков с поправками руками и тип у каждой программы. Можно звать повторно: определённый
+    сам тип хранится в «auto»."""
+    over = {str(k).upper(): v for k, v in (overrides or {}).items() if v in ("SSD", "HDD")}
+    for d in data.get("disks", []):
+        d.setdefault("auto", d.get("kind", "?"))
+        d["manual"] = d["letter"] in over
+        d["kind"] = over.get(d["letter"], d["auto"])
+    kinds = {d["letter"]: d["kind"] for d in data.get("disks", [])}
+    for it in data.get("items", []):
+        it["media"] = kinds.get(it.get("drive") or "", "?") if it.get("drive") else "?"
+    data["has_hdd"] = any(d["kind"] == "HDD" for d in data.get("disks", []))
+    data["has_ssd"] = any(d["kind"] == "SSD" for d in data.get("disks", []))
+    return data
 
 
 def registry_programs() -> list[dict]:
@@ -477,14 +701,14 @@ def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambd
         seen[key] = it
         uniq.append(it)
     items = uniq
-    need = [it for it in items if it.get("size") is None and it.get("location") and os.path.isdir(it["location"])
-            and it["kind"] != "store"]
+    need = [it for it in items if it.get("size") is None and it.get("location") and os.path.isdir(it["location"])]
     progress(f"Считаю размеры ({len(need)} папок)…")
     deadline = time.monotonic() + size_budget
     with ThreadPoolExecutor(6) as ex:
         sizes = list(ex.map(lambda it: NO_SIZE if should_stop() else tree_size(it["location"], deadline), need))
     for it, s in zip(need, sizes):
         it["size"] = s if s != NO_SIZE else (it.get("est_size") or None)
+    items = [it for it in items if not system_store_app(it)]
     for i, it in enumerate(items):
         it["id"] = str(i)
         loc = it.get("location") or ""

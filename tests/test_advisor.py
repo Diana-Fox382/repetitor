@@ -152,6 +152,26 @@ ds = dossier.build([p], lambda x: {"ok": True, "kind": "ok", "size": 1, "files":
 fm = dossier.for_model(ds[0])
 check("dossier: installed, neighbours, dates; no service fields", fm["installed"]["version"] == "3.12.10"
       and len(fm["neighbors"]) == 20 and "check" not in fm and fm["modified"] != "неизвестно")
+big = T / "repetitor-1.0.8"
+(big / "a" / "b").mkdir(parents=True)
+for rel, n in (("x.bin", 100), ("a/y.bin", 200), ("a/b/z.bin", 300)):
+    (big / rel).write_bytes(b"x" * n)
+check("measure: size and files of a folder", dossier.measure(str(big), time.monotonic() + 5) == (600, 3, True))
+check("measure: a file and a missing path", dossier.measure(str(big / "x.bin"), time.monotonic() + 5) == (100, 1, True)
+      and dossier.measure(str(big / "нет"), time.monotonic() + 5) == (0, 0, False))
+check("measure: out of time means «at least»", dossier.measure(str(big), time.monotonic() - 1)[2] is False)
+deny = lambda x: {"ok": False, "kind": "root", "reason": "корень", "size": 0, "files": 0, "is_dir": True, "exists": True}
+ds = dossier.build([str(big)], deny, sigs={}, programs=[])
+check("forbidden place: the dossier counts it itself", ds[0]["size"] == 600 and ds[0]["files"] == 3
+      and not ds[0].get("size_partial") and dossier.for_model(ds[0])["size"] == 600)
+old = dossier.MEASURE_TOTAL_SECONDS
+dossier.MEASURE_TOTAL_SECONDS = -1
+ds = dossier.build([str(big)], deny, sigs={}, programs=[])
+dossier.MEASURE_TOTAL_SECONDS = old
+check("forbidden place, no time: marked as partial for the model", ds[0].get("size_partial") is True
+      and dossier.for_model(ds[0])["size_partial"] is True)
+allowed = lambda x: {"ok": True, "kind": "ok", "size": 42, "files": 1, "is_dir": False, "exists": True}
+check("allowed place: the size of the check is kept", dossier.build([str(big / "x.bin")], allowed, sigs={}, programs=[])[0]["size"] == 42)
 check("content: text in cp1251", dossier.read_content(str(T / "Downloads" / "notes.txt"))["text"].startswith("Привет"))
 check("content: an exe is not shown", "error" in dossier.read_content(p))
 check("content: a picture", dossier.read_content(str(T / "a.PNG"))["kind"] == "image")

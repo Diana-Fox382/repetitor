@@ -672,8 +672,8 @@ class Cleaner:
         parent = os.path.dirname(rn)
         if parent == root_n.rstrip(os.sep) or parent + os.sep == root_n or parent == root_n:
             if root_n == z.system_root or root_n.rstrip(os.sep) == z.system_root.rstrip(os.sep):
-                return deny("root", "Это лежит прямо в корне системного диска: там загрузочные файлы Windows, "
-                                    "уборка их не трогает.")
+                return deny("root", "Это лежит прямо в корне системного диска. Там же загрузочные файлы Windows, "
+                                    "поэтому уборка корень системного диска не трогает совсем.")
             if self.backend.attrs(rp) & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM):
                 return deny("root", "Это скрытый или системный файл в корне диска.")
         if z.users and inside(rn, z.users) and rn != z.users and not inside(rn, z.profile):
