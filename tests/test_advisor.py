@@ -79,7 +79,7 @@ cfg = dict(core.DEFAULTS) | {"base_url": "https://a", "api_key": "K", "model": "
                              "guard_model": "other", "guard_api_key": "GK", "guard_price_in": 5, "stream": True}
 rc = advisor.role_cfg(cfg, "guard")
 check("guard: own model, key and prices, same address", rc["model"] == "other" and rc["api_key"] == "GK"
-      and rc["base_url"] == "https://a" and rc["price_in"] == 5 and rc["price_out"] == 2 and rc["stream"] is False)
+      and rc["base_url"] == "https://a" and rc["price_in"] == 5 and rc["price_out"] == 2 and rc["stream"] is True)
 ra = advisor.role_cfg(cfg, "advisor")
 check("advisor: everything shared when empty", ra["model"] == "main" and ra["api_key"] == "K" and ra["price_in"] == 1)
 
@@ -121,6 +121,59 @@ replies[:] = [json.dumps(A)]
 r = advisor.advise(cfg | {"guard_mode": "off"}, prompts, D, content={"kind": "text", "text": "hello"}, question="а это что?")
 check("guard off; content and question are sent", len(calls) == 1 and r["guard"] is None and "hello" in calls[0][2][0]
       and "а это что?" in calls[0][2][0])
+
+# ---------------------------------------------------------------- чей ключ не подошёл
+AUTH = "Ошибка 401. Ключ не подошёл. Проверь его в настройках. 无效的令牌"
+calls.clear()
+
+
+def auth_ask(cfg_, system, turns, on_delta=None, should_stop=None, on_retry=None, pin=None, usage=None):
+    calls.append((cfg_["model"], cfg_["api_key"], cfg_.get("stream")))
+    if on_delta:
+        on_delta("{")
+    if cfg_["api_key"] in BAD_KEYS:
+        raise core.ApiError(AUTH)
+    if usage is not None:
+        usage.update({"in": 1, "out": 1})
+    return replies.pop(0), False
+
+
+core.ask = auth_ask
+BAD_KEYS = {"GK"}
+replies[:] = [json.dumps(A), json.dumps({"agree": True, "verdict": "delete_ok", "confidence": 0.9, "issues": []})]
+r = advisor.advise(cfg | {"guard_mode": "always"}, prompts, D)
+check("guard's own key rejected: the main key and model answer instead, and it is said",
+      [c[:2] for c in calls] == [("main", "K"), ("other", "GK"), ("main", "K")] and r["final"]["verdict"] == "delete_ok"
+      and r["notes"] and "Подстраховщик: свои настройки не подошли" in r["notes"][0] and "Ошибка 401" in r["notes"][0]
+      and "«Подстраховщик: адрес и ключ»" in r["notes"][0], str(calls))
+check("answers come as a stream, like in the chat", all(c[2] is True for c in calls))
+calls.clear()
+BAD_KEYS = {"GK", "K"}
+replies[:] = []
+try:
+    advisor.advise(cfg, prompts, D)
+    check("advisor's key rejected: an error", False)
+except core.ApiError as e:
+    check("advisor's key rejected: the error says whose it is", str(e).startswith("Советчик (модель main): Ошибка 401")
+          and len(calls) == 1, str(e))
+calls.clear()
+BAD_KEYS = {"GK", "K2"}
+replies[:] = [json.dumps(A)]
+r = advisor.advise(cfg | {"api_key": "K2", "advisor_api_key": "K", "guard_mode": "always"}, prompts, D)
+check("guard and the main key both rejected: no crash, guard counted as «keep», the reason shown",
+      r["final"]["verdict"] == "keep" and not r["final"]["can_trash"] and r["guard"]["issues"]
+      and r["guard"]["issues"][0].startswith("Подстраховщик (модель other): Ошибка 401")
+      and "свой ключ" in r["guard"]["issues"][0], str(r.get("guard")))
+e = advisor.role_error(cfg | {"guard_api_key": "", "guard_model": "gemini-x"}, "guard", core.ApiError(AUTH))
+check("own model with the shared key: the hint says to give it its own key", "своя модель или адрес, а ключ общий" in str(e)
+      and "gemini-x" in str(e))
+e = advisor.role_error(cfg | {"advisor_api_key": "sk-1234567890abcd"}, "advisor", core.ApiError(AUTH))
+check("own key: the hint names its last characters only", "свой ключ на …abcd" in str(e) and "1234567890" not in str(e))
+check("other errors are not about the key", "ключ" not in str(advisor.role_error(cfg, "advisor", core.ApiError("Ошибка 500. упало"))))
+check("fatal errors are the ones that repeat", advisor.is_fatal_error(core.ApiError(AUTH))
+      and advisor.is_fatal_error(core.ApiError("Не получилось подключиться к x. Проверь адрес API и интернет."))
+      and not advisor.is_fatal_error(core.ApiError("Сервер слишком долго не отвечает. Попробуй ещё раз.")))
+core.ask = fake_ask
 
 # ---------------------------------------------------------------- досье
 T = Path(tempfile.gettempdir()) / "rep_adv_test"

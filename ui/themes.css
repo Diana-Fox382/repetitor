@@ -226,8 +226,8 @@ html[data-theme="glass"] .btn:active{transform:scale(.96)}
 html[data-theme="glass"] .btn:disabled{opacity:.6}
 html[data-theme="glass"] .btn.primary{border:0;color:#fff;background:linear-gradient(135deg,#cdb6ff,#8a63f2);box-shadow:0 0 16px rgba(170,130,255,.5)}
 html[data-theme="glass"] .btn.primary:hover{filter:brightness(1.08);box-shadow:var(--glow-strong)}
-html[data-theme="glass"] #chk:not(:empty){border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14)}
-html[data-theme="glass"] #chk .ok{color:#a8f0d0} html[data-theme="glass"] #chk .bad{color:#ffb0c6}
+html[data-theme="glass"] #chk:not(:empty),html[data-theme="glass"] #roleChk:not(:empty){border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14)}
+html[data-theme="glass"] #chk .ok,html[data-theme="glass"] #roleChk .ok{color:#a8f0d0} html[data-theme="glass"] #chk .bad,html[data-theme="glass"] #roleChk .bad{color:#ffb0c6}
 
 /* своя шапка окна: маленькие стеклянные пузыри */
 html[data-theme="glass"] .wctl{border-left:0;gap:7px;margin-left:2px;padding-left:4px}
@@ -509,8 +509,8 @@ html[data-theme^="soft"] .f input[type=range]:focus-visible::-webkit-slider-thum
 html[data-theme^="soft"] .btn{padding:8px 13px}
 html[data-theme^="soft"] .btn.primary{padding:8px 16px}
 html[data-theme^="soft"] .btn:disabled{opacity:.55}
-html[data-theme^="soft"] #chk:not(:empty){border:0;border-radius:14px;padding:10px 14px;background:var(--well);box-shadow:var(--in-s)}
-html[data-theme^="soft"] #chk .ok{color:var(--ok)} html[data-theme^="soft"] #chk .bad{color:var(--danger)}
+html[data-theme^="soft"] #chk:not(:empty),html[data-theme^="soft"] #roleChk:not(:empty){border:0;border-radius:14px;padding:10px 14px;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] #chk .ok,html[data-theme^="soft"] #roleChk .ok{color:var(--ok)} html[data-theme^="soft"] #chk .bad,html[data-theme^="soft"] #roleChk .bad{color:var(--danger)}
 
 /* своя шапка окна: маленькие выпуклые кружки, при нажатии вдавливаются */
 html[data-theme^="soft"] .wctl{border-left:0;gap:9px;margin-left:3px;padding-left:2px}
@@ -795,8 +795,8 @@ html[data-theme="clay"] .f input[type=range]:focus-visible::-webkit-slider-thumb
 html[data-theme="clay"] .btn{padding:8px 12px}
 html[data-theme="clay"] .btn.primary{padding:8px 15px}
 html[data-theme="clay"] .btn:disabled{opacity:.6}
-html[data-theme="clay"] #chk:not(:empty){border:0;border-radius:16px;padding:10px 14px;background:var(--cream);box-shadow:var(--clay-in)}
-html[data-theme="clay"] #chk .ok{color:var(--ok)} html[data-theme="clay"] #chk .bad{color:var(--danger)}
+html[data-theme="clay"] #chk:not(:empty),html[data-theme="clay"] #roleChk:not(:empty){border:0;border-radius:16px;padding:10px 14px;background:var(--cream);box-shadow:var(--clay-in)}
+html[data-theme="clay"] #chk .ok,html[data-theme="clay"] #roleChk .ok{color:var(--ok)} html[data-theme="clay"] #chk .bad,html[data-theme="clay"] #roleChk .bad{color:var(--danger)}
 
 /* своя шапка окна: маленькие войлочные пуговки за строчкой */
 html[data-theme="clay"] .wctl{gap:8px;margin-left:4px;padding-left:10px;border-left:var(--stitch)}

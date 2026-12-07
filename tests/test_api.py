@@ -947,6 +947,30 @@ while not any("advItem" in c and '"final"' in c for c in win.calls) and time.tim
 check("show content: the text and the question go to the advisor", seen[-1][1] == {"kind": "text", "text": "hello"}
       and seen[-1][2] == "а это что?")
 check("a closed job is explained", "закрыт" in api.adv_more("nope", 0).get("error", ""))
+real_ask = tutor.core.ask
+role_asks = []
+
+
+def role_ask(cfg, system, turns, on_delta=lambda d: None, should_stop=lambda: False, on_retry=None, pin=None, usage=None):
+    role_asks.append((cfg["model"], cfg["api_key"], cfg.get("stream")))
+    if str(cfg["api_key"]).startswith("BAD"):
+        raise tutor.core.ApiError("Ошибка 401. Ключ не подошёл. Проверь его в настройках. 无效的令牌")
+    return "Есть", False
+
+
+tutor.core.ask = role_ask
+rc = api.check_roles({"advisor_model": "", "advisor_api_key": "", "guard_model": "cheap-model", "guard_api_key": "BADKEY1234"})
+tutor.core.ask = real_ask
+check("role check: each role asked with its own settings, nothing replaced", [x[:2] for x in role_asks]
+      == [(api._cfg["model"], api._cfg["api_key"]), ("cheap-model", "BADKEY1234")], str(role_asks))
+check("role check: the advisor answers on the shared key", rc["advisor"]["ok"] and rc["advisor"]["text"] == "Есть"
+      and not rc["advisor"]["own_key"])
+check("role check: the guard's own key rejected, said whose and where to fix", not rc["guard"]["ok"]
+      and rc["guard"]["error"].startswith("Подстраховщик (модель cheap-model): Ошибка 401")
+      and "«Подстраховщик: адрес и ключ»" in rc["guard"]["error"] and rc["guard"]["key_tail"] == "1234"
+      and "BADKEY" not in json.dumps(rc, ensure_ascii=False), str(rc))
+check("role check does not save the form", api._cfg.get("guard_api_key", "") != "BADKEY1234")
+
 rootdir = CC / "repetitor-1.0.8"  # папка прямо в корне системного диска: место запрещено, но размер нужен
 (rootdir / "sub").mkdir(parents=True, exist_ok=True)
 for name, n in (("a.bin", 1000), ("b.bin", 2000), ("sub/c.bin", 3000)):

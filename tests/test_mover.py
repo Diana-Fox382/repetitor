@@ -156,7 +156,12 @@ def fake_ask(cfg_, system, turns, on_delta=None, should_stop=None, on_retry=None
     calls.append((system, turns[0].text))
     if usage is not None:
         usage.update({"in": 10, "out": 5})
-    return plan.pop(0)(turns[0].text), False
+    answer = plan.pop(0)(turns[0].text)
+    if isinstance(answer, Exception):
+        raise answer
+    if on_delta:
+        on_delta(answer)
+    return answer, False
 
 
 core.ask = fake_ask
@@ -183,13 +188,40 @@ check("two batches, each checked by the guard", [c[0] for c in calls] == ["MV", 
 check("disks and target go with the list", "D:\\\\Программы" in calls[0][1] or "D:\\Программы" in calls[0][1])
 check("first batch: guard objection respected", r["3"]["verdict"] == "keep_ssd" and r["0"]["verdict"] == "move_hdd")
 check("second batch: guard failed, so nothing moves and it is said", r[str(mover.BATCH + 1)]["verdict"] == "keep_ssd"
-      and any("подстраховщик не ответил" in e for e in res["errors"]))
+      and any("подстраховщик ответил не по формату" in e for e in res["errors"]), str(res["errors"]))
 check("usage counted by role", len(res["usage"]["advisor"]) == 2 and len(res["usage"]["guard"]) == 3)
 calls.clear()
 plan[:] = [lambda t: json.dumps({"items": [{"id": "0", "verdict": "keep_ssd", "method": "none", "risk": "low", "reason": "x"}]})]
 res = mover.advise(cfg | {"guard_mode": "risky"}, prompts, many[:2])
 check("risky: nothing bold, no guard; a skipped item stays on SSD", len(calls) == 1 and res["results"]["1"]["verdict"] == "keep_ssd"
       and res["results"]["1"]["reason"].startswith("Советчик"))
+
+# ошибки: таймаут одной части не роняет остальные, ключ советчика останавливает, ключ подстраховщика выключает его
+AUTH = core.ApiError("Ошибка 401. Ключ не подошёл. Проверь его в настройках. 无效的令牌")
+SLOW = core.ApiError("Сервер слишком долго не отвечает. Попробуй ещё раз.")
+seen_progress = []
+calls.clear()
+plan[:] = [lambda t: SLOW, adv_ans, grd_ans]
+res = mover.advise(cfg, prompts, many, progress=seen_progress.append)
+check("a slow part is skipped with a reason, the next part goes on", [c[0] for c in calls] == ["MV", "MV", "MG"]
+      and res["results"][str(mover.BATCH)]["verdict"] == "move_hdd" and res["results"]["0"]["verdict"] == "keep_ssd"
+      and any(e.startswith("Часть 1: Советчик (модель m): Сервер слишком долго") for e in res["errors"]), str(res["errors"]))
+check("progress shows the answer is being written", any("уже" in p_ and "знаков" in p_ for p_ in seen_progress), str(seen_progress[:5]))
+calls.clear()
+plan[:] = [lambda t: AUTH]
+try:
+    mover.advise(cfg, prompts, many)
+    check("advisor key rejected: the run stops", False)
+except core.ApiError as e:
+    check("advisor key rejected: the run stops at once, the error says whose key", len(calls) == 1
+          and str(e).startswith("Советчик (модель m): Ошибка 401"), str(e))
+calls.clear()
+plan[:] = [adv_ans, lambda t: AUTH, adv_ans]
+res = mover.advise(cfg, prompts, many)
+check("guard key rejected: the guard is not asked again, nothing is suggested to move",
+      [c[0] for c in calls] == ["MV", "MG", "MV"] and all(x["verdict"] == "keep_ssd" for x in res["results"].values())
+      and any(e.startswith("Подстраховщик (модель m): Ошибка 401") and "переносить ничего не советую" in e
+              for e in res["errors"]), str([c[0] for c in calls]) + str(res["errors"]))
 
 # ---------------------------------------------------------------- диски: SSD или HDD
 check("seek penalty decides: spinning is HDD, none is SSD", mover.classify(True, "SATA", "Kingston SNV3S1000G") == "HDD"

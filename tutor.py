@@ -1196,11 +1196,41 @@ class Api:
             info["restart_note"] = "Рамка окна поменяется, когда репетитор запустится заново."
         return info
 
-    def check(self, data: dict) -> dict:
+    def _form_cfg(self, data: dict) -> dict:
+        """Настройки с тем, что сейчас в форме (ещё не сохранено)."""
         cfg = dict(self._cfg)
         for k in SETTING_KEYS:
             if k in (data or {}):
                 cfg[k] = str(data[k]).strip()
+        return cfg
+
+    def check_roles(self, data: dict) -> dict:
+        """Проверка связи советчика и подстраховщика (уборка): у них могут быть свои модель, адрес и ключ.
+        Каждой роли один короткий вопрос с её настройками, без замены на общие."""
+        cfg = self._form_cfg(data)
+        if core.needs_setup(cfg):
+            return {"error": "Сначала заполни основные адрес, ключ и модель."}
+        out = {}
+        for role in ("advisor", "guard"):
+            o = advisor.own(cfg, role)
+            rc = advisor.role_cfg(cfg, role) | {"max_tokens": 50, "retry_attempts": 1}
+            res = {"model": o["model"], "own_model": o["own_model"], "own_url": o["own_url"], "own_key": o["own_key"],
+                   "key_tail": o["key_tail"], "ok": False}
+            try:
+                text, _ = core.ask(rc, "Отвечай очень коротко.", [core.Turn("user", "Ответь одним словом: связь есть?")])
+                res["ok"], res["text"] = bool(text.strip()), text.strip()[:120]
+                if not res["ok"]:
+                    res["error"] = "Модель вернула пустой ответ."
+            except core.ApiError as e:
+                res["error"] = str(advisor.role_error(cfg, role, e))
+            except Exception as e:
+                log.exception("check role")
+                res["error"] = str(e)
+            out[role] = res
+        return out
+
+    def check(self, data: dict) -> dict:
+        cfg = self._form_cfg(data)
         if core.needs_setup(cfg):
             return {"text_ok": False, "error": "Заполни адрес, ключ и модель."}
         try:

@@ -72,6 +72,10 @@ window.pywebview = {api: {
   adv_more: async (job, i, q, c) => { CALLS.push(['more', job, i, q, c]); return {ok: true}; },
   adv_speak: async t => { CALLS.push(['speak', t]); return {ok: true}; },
   shell_menu: async on => { CALLS.push(['shell', on]); return {on: on === null ? false : !!on, windows: true}; },
+  check_roles: async d => { CALLS.push(['roles', d.guard_model, d.guard_api_key]);
+    return {advisor: {ok: true, text: 'Есть', model: 'main-model', own_model: false, own_url: false, own_key: false, key_tail: ''},
+            guard: {ok: false, model: 'other-model', own_model: true, own_url: false, own_key: true, key_tail: '1234',
+                    error: 'Подстраховщик (модель other-model): Ошибка 401. Ключ не подошёл. Проверь его в настройках. 无效的令牌 У него свой ключ на …1234: проверь его в «Подстраховщик: адрес и ключ» или сотри, чтобы взялся общий.'}}; },
   get_settings: async () => ({program: 'illustrator', base_url: 'x', api_key: 'k', model: 'm', voice: {state: 'off'},
                               files: {models: [], indexes: []}, cleanup_tools: true, quarantine_days: 7,
                               guard_mode: 'always', guard_model: 'other-model', advisor_price_in: 1.5}),
@@ -133,6 +137,8 @@ with sync_playwright() as p:
 
     pg.evaluate("app.advItem('J1', 2, Object.assign({}, window.__res[2], {size: 10097996194, files: 36781, size_partial: true}))")
     r["counted only partly: «at least»"] = pg.inner_text(".acard[data-i='2'] .am").endswith("не меньше 9,4 ГБ")
+    pg.evaluate("app.advItem('J1', 1, Object.assign({}, window.__res[1], {notes: ['Подстраховщик: свои настройки не подошли (Ошибка 401), поэтому ответила основная модель m.']}))")
+    r["a note when the main model answered for a role"] = "поэтому ответила основная модель" in pg.inner_text(".acard[data-i='1']")
     pg.click(".acard[data-i='1'] details summary")
     r["«what was sent» shows the dossier"] = "эскиз_финал_2.ai" in pg.inner_text(".acard[data-i='1'] details pre")
     pg.click(".acard[data-i='1'] .aacts .btn:has-text('Спросить ещё')")
@@ -180,6 +186,12 @@ with sync_playwright() as p:
     r["settings: guard mode and models shown"] = (pg.input_value("#sGuardMode") == "always"
                                                    and pg.input_value("#sGuardModel") == "other-model"
                                                    and pg.input_value("#sAdvPin") == "1,5" and ["shell", None] in calls())
+    pg.click("#sRoleCheck")
+    pg.wait_for_timeout(200)
+    rtext = pg.inner_text("#roleChk")
+    r["role check: both roles, whose key failed and where to fix"] = (
+        ["roles", "other-model", ""] in calls() and "✓ Советчик отвечает (модель main-model (общая), ключ общий): «Есть»" in rtext
+        and "✕ Подстраховщик (модель other-model): Ошибка 401" in rtext and "«Подстраховщик: адрес и ключ»" in rtext), rtext
     pg.check("#sShell")
     pg.wait_for_timeout(100)
     r["the context-menu item is added by the tick"] = ["shell", True] in calls() and pg.is_checked("#sShell")

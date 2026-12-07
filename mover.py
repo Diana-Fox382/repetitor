@@ -25,6 +25,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import advisor
+import core
 
 log = logging.getLogger("tutor")
 IS_WINDOWS = sys.platform == "win32"
@@ -32,7 +33,7 @@ VERDICTS = ("move_hdd", "keep_ssd", "dont_touch")          # от смелого
 CAUTION = {v: i for i, v in enumerate(VERDICTS)}
 METHODS = ("steam_move", "store_move", "epic_move", "reinstall", "junction", "comfy_models", "none")
 RISKS = ("low", "medium", "high")
-BATCH = 40
+BATCH = 25         # программ за один вопрос: ответ короче и приходит быстрее
 SIZE_BUDGET = 90.0       # секунд на подсчёт размеров папок всего
 ANTICHEAT = ("easyanticheat", "battleye", "eac", "vanguard", "nprotect", "xigncode")
 NO_SIZE = -1
@@ -807,23 +808,45 @@ def merge(it: dict, adv: dict | None, grd: dict | None, guard_on: bool, guard_fa
 
 
 def advise(cfg: dict, prompts: dict, items: list[dict], progress=lambda t: None, should_stop=lambda: False) -> dict:
-    """Пачками по BATCH: советчик, потом подстраховщик на ту же пачку."""
+    """Пачками по BATCH: советчик, потом подстраховщик на ту же пачку. Ответы идут потоком, в окне видно,
+    что модель пишет. Сбой одной пачки не роняет остальные; ошибка ключа или адреса останавливает разбор
+    (она повторилась бы на каждой пачке), а у подстраховщика выключает его до конца разбора."""
     usage = {"advisor": [], "guard": []}
     mode = str(cfg.get("guard_mode") or "risky")
     mode = mode if mode in advisor.GUARD_MODES else "risky"
-    acfg = advisor.role_cfg(cfg, "advisor") | {"max_tokens": 8000}
-    gcfg = advisor.role_cfg(cfg, "guard") | {"max_tokens": 8000}
+    extra = {"max_tokens": 8000}
     ctx = "Диски: " + json.dumps(cfg.get("_disks", []), ensure_ascii=False) + \
         "\nКуда переносить на HDD: " + (cfg.get("_target") or "не задано")
-    adv_all, grd_all, errors, guard_failed_ids = {}, {}, [], set()
+    adv_all, grd_all, errors, notes, guard_failed_ids = {}, {}, [], [], set()
+    guard_dead = ""
     batches = [items[i:i + BATCH] for i in range(0, len(items), BATCH)]
+
+    def live(what: str):
+        """Ход ответа: сколько знаков уже пришло (не чаще раза в секунду)."""
+        got, last = [0], [0.0]
+
+        def on_delta(d: str) -> None:
+            got[0] += len(d)
+            now = time.monotonic()
+            if now - last[0] > 1.0:
+                last[0] = now
+                progress(f"{what}, уже {got[0]} знаков…")
+        return on_delta
+
     for n, batch in enumerate(batches, 1):
         if should_stop():
             break
-        progress(f"Советчик смотрит программы: часть {n} из {len(batches)}…")
+        what = f"Советчик смотрит программы: часть {n} из {len(batches)}"
+        progress(what + "…")
         text = ctx + "\n\nПрограммы:\n" + json.dumps([for_model(it) for it in batch], ensure_ascii=False)
-        got = advisor._ask_json(acfg, prompts["mover"], text, None, lambda d: _items_of(d, False) or None,
-                                usage["advisor"], should_stop)
+        try:
+            got = advisor.call_role(cfg, "advisor", prompts["mover"], text, None, lambda d: _items_of(d, False) or None,
+                                    usage["advisor"], should_stop, live(what), extra, notes)
+        except core.ApiError as e:
+            if advisor.is_fatal_error(e.__cause__ or e) or should_stop():
+                raise
+            errors.append(f"Часть {n}: {e}")
+            continue
         if got is None:
             errors.append(f"Часть {n}: советчик ответил не по формату.")
             continue
@@ -832,13 +855,27 @@ def advise(cfg: dict, prompts: dict, items: list[dict], progress=lambda t: None,
         bold = any(x["verdict"] == "move_hdd" for x in got)
         if mode == "off" or (mode == "risky" and not bold) or should_stop():
             continue
-        progress(f"Подстраховщик проверяет: часть {n} из {len(batches)}…")
+        if guard_dead:
+            guard_failed_ids.update(it["id"] for it in batch)
+            continue
+        what = f"Подстраховщик проверяет: часть {n} из {len(batches)}"
+        progress(what + "…")
         gtext = text + "\n\nМнение советчика:\n" + json.dumps(got, ensure_ascii=False)
-        g = advisor._ask_json(gcfg, prompts["mover_guard"], gtext, None, lambda d: _items_of(d, True) or None,
-                              usage["guard"], should_stop)
+        try:
+            g = advisor.call_role(cfg, "guard", prompts["mover_guard"], gtext, None, lambda d: _items_of(d, True) or None,
+                                  usage["guard"], should_stop, live(what), extra, notes)
+        except core.ApiError as e:
+            g = None
+            if advisor.is_fatal_error(e.__cause__ or e):
+                guard_dead = str(e)
+                errors.append(f"{e} Пока это так, переносить ничего не советую.")
+            else:
+                errors.append(f"Часть {n}: {e} Переносить из неё ничего не советую.")
+            guard_failed_ids.update(it["id"] for it in batch)
+            continue
         if g is None:
             guard_failed_ids.update(it["id"] for it in batch)
-            errors.append(f"Часть {n}: подстраховщик не ответил, переносить из неё ничего не советую.")
+            errors.append(f"Часть {n}: подстраховщик ответил не по формату, переносить из неё ничего не советую.")
             continue
         for x in g:
             grd_all[x["id"]] = x
@@ -846,7 +883,7 @@ def advise(cfg: dict, prompts: dict, items: list[dict], progress=lambda t: None,
     for it in items:
         results[it["id"]] = merge(it, adv_all.get(it["id"]), grd_all.get(it["id"]), mode != "off",
                                   it["id"] in guard_failed_ids)
-    return {"results": results, "errors": errors, "usage": usage}
+    return {"results": results, "errors": notes + errors, "usage": usage}
 
 
 def default_target(disks_: list[dict]) -> str:

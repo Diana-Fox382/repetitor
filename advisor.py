@@ -9,10 +9,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 import core
 import dossier
+
+log = logging.getLogger("tutor")
 
 VERDICTS = ("delete_ok", "quarantine", "keep", "never")  # от смелого к осторожному
 CAUTION = {v: i for i, v in enumerate(VERDICTS)}
@@ -22,19 +25,88 @@ ACTIONS = ("trash", "quarantine", "none")
 LOW_CONFIDENCE = 0.6
 GUARD_MODES = ("risky", "always", "off")
 ROLE_KEYS = ("base_url", "api_key", "model", "api_format", "price_in", "price_out")
+ROLE_NAMES = {"advisor": "Советчик", "guard": "Подстраховщик"}
+FIELD_NAMES = {"advisor": "«Советчик: адрес и ключ»", "guard": "«Подстраховщик: адрес и ключ»"}
 
 
 def role_cfg(cfg: dict, role: str) -> dict:
-    """Настройки для роли (advisor или guard): свои модель, ключ и цены, если заданы, иначе общие."""
+    """Настройки для роли (advisor или guard): свои модель, ключ и цены, если заданы, иначе общие.
+    Ответ идёт потоком, как в чате: большой ответ пишется долго, а без потока соединение
+    обрывается по таймауту, пока модель ещё пишет."""
     out = dict(cfg)
     for k in ROLE_KEYS:
         v = cfg.get(f"{role}_{k}")
         if v not in (None, "", 0, 0.0):
-            out[k] = v
-    out["stream"] = False
+            out[k] = str(v).strip() if isinstance(v, str) else v
     out["max_tokens"] = min(int(cfg.get("max_tokens", 4096) or 4096), 2000)
     out["retry_attempts"] = min(int(cfg.get("retry_attempts", 20) or 20), 4)
     return out
+
+
+def main_cfg(cfg: dict) -> dict:
+    """Общие настройки без своих у ролей: на них роль отвечает, если её ключ не подошёл."""
+    return {k: v for k, v in cfg.items() if not k.startswith(("advisor_", "guard_"))}
+
+
+def own(cfg: dict, role: str) -> dict:
+    """Что у роли своё: модель, адрес, ключ (для подсказок и журнала, сам ключ не показывается)."""
+    rc = role_cfg(cfg, role)
+    key = str(rc.get("api_key") or "")
+    return {"model": str(rc.get("model") or ""), "own_model": bool(str(cfg.get(f"{role}_model") or "").strip()),
+            "own_url": bool(str(cfg.get(f"{role}_base_url") or "").strip()),
+            "own_key": bool(str(cfg.get(f"{role}_api_key") or "").strip()),
+            "key_tail": key[-4:] if len(key) >= 8 else ""}
+
+
+def is_auth_error(e: Exception) -> bool:
+    return str(e).startswith(("Ошибка 401", "Ошибка 403"))
+
+
+def is_fatal_error(e: Exception) -> bool:
+    """Ошибка, которая повторится на каждом запросе: ключ, доступ, адрес."""
+    t = str(e)
+    return is_auth_error(e) or t.startswith(("Ошибка 404", "Не получилось подключиться"))
+
+
+def role_error(cfg: dict, role: str, e: Exception) -> core.ApiError:
+    """Ошибка с подписью, чья она: иначе непонятно, какой ключ проверять."""
+    o = own(cfg, role)
+    who = ROLE_NAMES[role] + (f" (модель {o['model']})" if o["model"] else "")
+    hint = ""
+    if is_auth_error(e):
+        if o["own_key"]:
+            hint = (f" У него свой ключ{' на …' + o['key_tail'] if o['key_tail'] else ''}: проверь его в "
+                    f"{FIELD_NAMES[role]} или сотри, чтобы взялся общий.")
+        elif o["own_model"] or o["own_url"]:
+            hint = (f" У него своя модель или адрес, а ключ общий. Если у провайдера на эту модель отдельный ключ, "
+                    f"впиши его в {FIELD_NAMES[role]}, или сотри свою модель, чтобы взялась общая.")
+    return core.ApiError(f"{who}: {e}{hint}")
+
+
+def call_role(cfg: dict, role: str, system: str, text: str, images, clean, usage_out: list, should_stop,
+              on_delta=None, extra: dict | None = None, notes: list | None = None):
+    """Спросить роль. Если её свои ключ, модель или адрес не подошли (401, 403), спрашивает основной
+    моделью и пишет об этом заметку. Другие ошибки уходят наверх с подписью роли."""
+    rc = role_cfg(cfg, role) | (extra or {})
+    try:
+        return _ask_json(rc, system, text, images, clean, usage_out, should_stop, on_delta)
+    except core.ApiError as e:
+        o = own(cfg, role)
+        log.warning("%s failed: model=%s own_model=%s own_url=%s own_key=%s key_tail=%s: %s", role, o["model"],
+                    o["own_model"], o["own_url"], o["own_key"], o["key_tail"], e)
+        mc = role_cfg(main_cfg(cfg), role) | (extra or {})
+        differs = any(str(mc.get(k) or "") != str(rc.get(k) or "") for k in ("base_url", "api_key", "model", "api_format"))
+        if not (is_auth_error(e) and differs) or should_stop():
+            raise role_error(cfg, role, e) from e
+        try:
+            got = _ask_json(mc, system, text, images, clean, usage_out, should_stop, on_delta)
+        except core.ApiError as e2:
+            log.warning("%s fallback to the main model failed: %s", role, e2)
+            raise role_error(cfg, role, e) from e
+        if notes is not None:
+            notes.append(f"{ROLE_NAMES[role]}: свои настройки не подошли ({str(e)[:160]}), поэтому ответила основная "
+                         f"модель {mc.get('model')}. Проверь {FIELD_NAMES[role]} в настройках.")
+        return got
 
 
 def _num01(v, default=0.5) -> float:
@@ -129,12 +201,13 @@ def merge(advice: dict, guard: dict | None, safety_ok: bool) -> dict:
             "low_confidence": low, "disagree": disagree}
 
 
-def _ask_json(cfg: dict, system: str, text: str, images, clean, usage_out: list, should_stop) -> dict | None:
+def _ask_json(cfg: dict, system: str, text: str, images, clean, usage_out: list, should_stop,
+              on_delta=None) -> dict | None:
     """Спрашивает и разбирает JSON. Если не разобралось, просит ещё раз, один раз."""
     turns = [core.Turn("user", text, list(images or []))]
     for attempt in range(2):
         u: dict = {}
-        reply, _ = core.ask(cfg, system, turns, should_stop=should_stop, usage=u)
+        reply, _ = core.ask(cfg, system, turns, on_delta=on_delta or (lambda d: None), should_stop=should_stop, usage=u)
         usage_out.append(u)
         got = clean(extract_json(reply))
         if got or should_stop():
@@ -162,21 +235,26 @@ def advise(cfg: dict, prompts: dict, d: dict, content=None, images=None, questio
     """Полный разбор одного файла: советчик, при надобности подстраховщик, итог.
     Возвращает {"advice", "guard", "final", "usage": {"advisor": [...], "guard": [...]}, "error"}."""
     usage = {"advisor": [], "guard": []}
+    notes: list[str] = []
     text = dossier_text(d, content, question)
-    acfg = role_cfg(cfg, "advisor")
-    advice = _ask_json(acfg, prompts["advisor"], text, images, clean_advice, usage["advisor"], should_stop)
+    advice = call_role(cfg, "advisor", prompts["advisor"], text, images, clean_advice, usage["advisor"], should_stop,
+                       notes=notes)
     if not advice:
-        return {"error": "Советчик ответил не по формату. Попробуй ещё раз или выбери другую модель.", "usage": usage}
+        return {"error": "Советчик ответил не по формату. Попробуй ещё раз или выбери другую модель.", "usage": usage,
+                "notes": notes}
     guard = None
     mode = str(cfg.get("guard_mode") or "risky")
     mode = mode if mode in GUARD_MODES else "risky"
     if need_guard(mode, advice, _num01(cfg.get("guard_min_confidence"), 0.7)) and not should_stop():
         gtext = text + "\n\nМнение советчика:\n" + json.dumps(advice, ensure_ascii=False, indent=1)
-        guard = _ask_json(role_cfg(cfg, "guard"), prompts["guard"], gtext, images, clean_guard, usage["guard"],
-                          should_stop)
+        problem = "Подстраховщик не смог ответить, поэтому удаление не предлагаю."
+        try:
+            guard = call_role(cfg, "guard", prompts["guard"], gtext, images, clean_guard, usage["guard"], should_stop,
+                              notes=notes)
+        except core.ApiError as e:
+            guard, problem = None, f"{e} Поэтому удаление не предлагаю."
         if guard is None:
             # подстраховщик не ответил: считаем, что он не согласен, и не удаляем
-            guard = {"agree": False, "verdict": "keep", "confidence": 0.0,
-                     "issues": ["Подстраховщик не смог ответить, поэтому удаление не предлагаю."]}
+            guard = {"agree": False, "verdict": "keep", "confidence": 0.0, "issues": [problem]}
     final = merge(advice, guard, bool(d.get("safety", {}).get("allowed")))
-    return {"advice": advice, "guard": guard, "final": final, "usage": usage}
+    return {"advice": advice, "guard": guard, "final": final, "usage": usage, "notes": notes}

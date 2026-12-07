@@ -365,9 +365,9 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .btn{padding:7px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--ink);font-weight:600}
-#chk{font-size:12.5px;white-space:pre-wrap}
-#chk:not(:empty){margin-top:10px;padding:9px 11px;border-radius:9px;background:var(--panel2);border:1px solid var(--line)}
-#chk .ok{color:var(--ok)} #chk .bad{color:var(--danger)}
+#chk,#roleChk{font-size:12.5px;white-space:pre-wrap}
+#chk:not(:empty),#roleChk:not(:empty){margin-top:10px;padding:9px 11px;border-radius:9px;background:var(--panel2);border:1px solid var(--line)}
+#chk .ok,#roleChk .ok{color:var(--ok)} #chk .bad,#roleChk .bad{color:var(--danger)}
 
 /* голос */
 .ib.muted{color:#6f686d}
@@ -777,6 +777,8 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="sGuardModel">Подстраховщик: своя модель</label><input id="sGuardModel" placeholder="пусто: та же, что у репетитора" spellcheck="false"></div>
     <div class="f"><label for="sGuardUrl">Подстраховщик: адрес и ключ</label><div class="trio"><input id="sGuardUrl" placeholder="адрес (пусто: общий)" spellcheck="false"><input id="sGuardKey" type="password" placeholder="ключ (пусто: общий)" spellcheck="false" autocomplete="off"></div></div>
     <div class="f"><label for="sGuardPin">Подстраховщик: цена за миллион токенов, вход и выход</label><div class="trio"><input id="sGuardPin" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sGuardPout" inputmode="decimal" placeholder="выход" spellcheck="false"></div></div>
+    <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sRoleCheck" type="button">Проверить советчика и подстраховщика</button></div>
+    <div id="roleChk"></div>
 
     <h3 class="sec">Обновления</h3>
     <div class="f chk"><label><input type="checkbox" id="sUpd"> Проверять обновления при запуске</label></div>
@@ -1607,6 +1609,23 @@ function checkHtml(r){
   else h += '\n<span class="bad">? Похоже, картинки модель не видит</span> (ответ: «' + esc(r.image) + '»). Попробуй другую модель или другой формат API.';
   return h;
 }
+function roleCheckHtml(r){  // у советчика и подстраховщика могут быть свои модель и ключ: проверяем каждого
+  if (r.error) return '<span class="bad">✕ ' + esc(r.error) + '</span>';
+  return [['advisor', 'Советчик'], ['guard', 'Подстраховщик']].map(([k, name]) => {
+    const x = r[k] || {};
+    const what = [x.model ? 'модель ' + x.model + (x.own_model ? '' : ' (общая)') : '',
+                  x.own_url ? 'свой адрес' : '', x.own_key ? 'свой ключ' + (x.key_tail ? ' на …' + x.key_tail : '') : 'ключ общий']
+                 .filter(Boolean).join(', ');
+    return x.ok ? '<span class="ok">✓ ' + name + ' отвечает</span> (' + esc(what) + '): «' + esc(x.text || '') + '»'
+                : '<span class="bad">✕ ' + esc(x.error || name + ': нет ответа.') + '</span>';
+  }).join('\n');
+}
+$('#sRoleCheck').onclick = async () => {
+  if (!api()) return;
+  const btn = $('#sRoleCheck'); btn.disabled = true; $('#roleChk').textContent = 'Проверяю обоих, это займёт несколько секунд…';
+  try { $('#roleChk').innerHTML = roleCheckHtml(await api().check_roles(formData())); }
+  finally { btn.disabled = false; }
+};
 $('#sCheck').onclick = async () => {
   if (!api()) return;
   const btn = $('#sCheck'); btn.disabled = true; $('#chk').textContent = 'Проверяю, это займёт несколько секунд…';
@@ -2262,6 +2281,7 @@ function advRenderOne(i){
     c.appendChild(p);
   }
   if (r.error && !r.thinking) c.appendChild(el('div', 'abad', r.error));
+  if (!r.thinking) (r.notes || []).forEach(n => c.appendChild(el('div', 'awarn', n)));  // например, ответила основная модель
   const a = r.advice, g = r.guard, f = r.final;
   if (a && f && !r.thinking){
     if (it.ok) c.appendChild(el('span', 'vplate ' + f.verdict, f.title));
