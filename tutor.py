@@ -1518,6 +1518,7 @@ class Api:
             "swipe_undo_seconds": _clamp(self._cfg.get("swipe_undo_seconds", 5), 1, 60, 5, int),
             "swipe_subfolders": bool(self._cfg.get("swipe_subfolders", False)),
             "swipe_order": self._cfg.get("swipe_order") if self._cfg.get("swipe_order") in swipe.ORDERS else "name",
+            "swipe_sound": bool(self._cfg.get("swipe_sound", False)),
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
@@ -2392,6 +2393,14 @@ class Api:
             return {"error": "Папка не открыта."}
         return sw.set_order(self._swipe_order_cfg(str(order or "")))
 
+    def swipe_sound(self, on: bool) -> dict:
+        """Видео в Свайпалке со звуком или без: запоминается, следующие видео идут так же."""
+        on = bool(on)
+        if bool(self._cfg.get("swipe_sound", False)) != on:
+            self._cfg["swipe_sound"] = on
+            self._save_cfg()
+        return {"ok": True, "sound": on}
+
     def swipe_mark(self, iid: str, mark: str) -> dict:
         return self._swipe().mark(iid, mark)
 
@@ -3225,8 +3234,19 @@ def ask_args(argv: list[str]) -> list[str] | None:
     return [a for a in argv[argv.index("--ask") + 1:] if a.strip()]
 
 
+AUTOPLAY_ARG = "--autoplay-policy=no-user-gesture-required"
+
+
+def allow_autoplay() -> None:
+    """Видео в Свайпалке должно сразу играть со звуком, если он включён: иначе WebView2 ждёт щелчка по самому видео."""
+    cur = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+    if "--autoplay-policy" not in cur:
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (cur + " " + AUTOPLAY_ARG).strip()
+
+
 def main() -> None:
     ask = ask_args(sys.argv[1:])
+    allow_autoplay()
     lock = instance.Lock(APP_DIR / "instance.lock")
     deadline = time.monotonic() + 20
     while not lock.acquire():  # Репетитор уже открыт: передаём ему пути (или просто просим показаться)

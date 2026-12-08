@@ -363,6 +363,8 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .swbar{display:flex;align-items:center;gap:8px;padding:5px 10px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .swbar select{width:auto;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-size:12.5px;outline:none}
 #swAnal{flex:1;min-width:0}
+.swsound{padding:3px 10px;font-size:12.5px;white-space:nowrap}
+.swsound.on{border-color:var(--accent);color:var(--text)}
 .swtags{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;padding:8px 12px 0}
 .swtags[hidden]{display:none}
 .swchip{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel2)}
@@ -719,7 +721,7 @@ body.voice .act[data-act=speak]{display:grid}
 
 <div id="swipe">
   <div class="swtop"><button class="btn" id="swClose" type="button">✕ Закрыть</button><div id="swCount"></div><button class="btn primary" id="swFinish" type="button">Итог</button></div>
-  <div class="swbar" id="swBar"><label for="swOrderTop">Порядок</label><select id="swOrderTop"><option value="name">По имени</option><option value="junk">Сначала мусор</option><option value="months">По месяцам</option><option value="size">Сначала большие</option></select><span id="swAnal"></span></div>
+  <div class="swbar" id="swBar"><label for="swOrderTop">Порядок</label><select id="swOrderTop"><option value="name">По имени</option><option value="junk">Сначала мусор</option><option value="months">По месяцам</option><option value="size">Сначала большие</option></select><span id="swAnal"></span><button class="btn swsound" id="swSound" type="button" title="Видео со звуком или без (клавиша M)"></button></div>
   <div class="swtags" id="swTags" hidden></div>
   <div class="swstage" id="swStage"><div class="swcard" id="swCard"></div>
     <div class="swwait" id="swWait" hidden><span class="athink"></span><b id="swWaitTitle"></b><span id="swWaitText"></span><div class="bar"><i id="swWaitBar"></i></div>
@@ -2959,6 +2961,7 @@ function mvRow(r, target){
 const SW = {items: [], pos: 0, hist: [], views: {}, tab: 'del', busy: false, undoT: null,
             order: 'name', want: 'name', tags: {}, series: {}, months: {}, waiting: false, pending: null, folder: ''};
 function openSwipeStart(){
+  swSoundShow();
   $('#swSub').checked = !!S.info.swipe_subfolders; $('#swOrder').value = S.info.swipe_order || 'name';
   $('#swStart').classList.add('open');
 }
@@ -3076,6 +3079,24 @@ function swKeepBest(it){
   if (SW.pos >= SW.items.length) swEnd(); else swShow();
 }
 function swPause(){ const v = $('#swCard video'); if (v) v.pause(); }
+// звук видео: один выбор на все видео; включила звук в самом плеере, значит и дальше со звуком
+function swSoundShow(){ const b = $('#swSound'), on = !!S.info.swipe_sound;
+  b.textContent = on ? '🔊 Со звуком' : '🔇 Без звука'; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+function swSound(on, fromPlayer){
+  on = !!on;
+  if (on === !!S.info.swipe_sound) return;
+  S.info.swipe_sound = on; swSoundShow();
+  const v = $('#swCard video');
+  if (v && !fromPlayer){ v.muted = !on; if (on && v.paused) v.play().catch(() => {}); }
+  if (api() && api().swipe_sound) api().swipe_sound(on);
+}
+function swPlay(vd){  // со звуком Windows может не дать запустить без щелчка: тогда тихо, а звук по кнопке
+  vd.muted = !S.info.swipe_sound;
+  const p = vd.play();
+  if (p && p.catch) p.catch(() => { vd.muted = true; vd.play().catch(() => {}); });
+  vd.addEventListener('volumechange', () => { if (vd.dataset.auto !== '1') swSound(!vd.muted, true); });
+}
+$('#swSound').onclick = () => swSound(!S.info.swipe_sound);
 function swCounts(){
   const it = SW.items, del = it.filter(x => x.mark === 'del');
   return {seen: it.filter(x => x.mark).length, del: del.length, size: del.reduce((a, x) => a + x.size, 0),
@@ -3109,7 +3130,7 @@ async function swShow(){
   if (SW.items[SW.pos] !== it || it.id !== want) return;
   const box = card.firstElementChild;
   if (v.kind === 'image'){ const img = new Image(); img.alt = ''; img.draggable = false; img.src = v.url; box.replaceWith(img); }
-  else if (v.kind === 'video'){ const vd = document.createElement('video'); vd.src = v.url; vd.controls = true; vd.autoplay = true; vd.muted = true; vd.loop = true; box.replaceWith(vd); }
+  else if (v.kind === 'video'){ const vd = document.createElement('video'); vd.src = v.url; vd.controls = true; vd.loop = true; vd.playsInline = true; vd.dataset.auto = '1'; box.replaceWith(vd); swPlay(vd); setTimeout(() => { vd.dataset.auto = ''; }, 400); }
   else box.innerHTML = '<i>' + (it.kind === 'other' ? '🎞️' : '🖼️') + '</i>' + esc(it.name) + '<br>' + bytesText(it.size) + (v.note ? '<br>' + esc(v.note) : '');
 }
 async function swDecide(mark, dir){
@@ -3168,6 +3189,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight'){ e.preventDefault(); swDecide('keep', 'right'); }
   else if (e.key === 'ArrowUp'){ e.preventDefault(); swDecide('later', 'up'); }
   else if (e.key === ' '){ e.preventDefault(); swFull(!$('#swipe').classList.contains('full')); }
+  else if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey){ e.preventDefault(); swSound(!S.info.swipe_sound); }
 });
 (() => {  // перетаскивание мышью: карточка едет за курсором и улетает, если отпустить подальше
   const card = $('#swCard'); let x0 = 0, y0 = 0, on = false;

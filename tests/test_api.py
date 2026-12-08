@@ -648,6 +648,15 @@ mo = api.swipe_order("months")
 check("another order: at once, nothing more to analyse", not mo["analyzing"] and mo["order"] == "months"
       and set(mo["months"].values()) >= {"Март 2024"})
 check("an unknown order becomes «by name»", api.swipe_order("random")["order"] == "name" and api._cfg["swipe_order"] == "name")
+
+check("swipe: no sound by default", api._info()["swipe_sound"] is False)
+check("swipe: sound on is saved", api.swipe_sound(True)["sound"] is True and api._cfg["swipe_sound"] is True and api._info()["swipe_sound"] is True)
+check("swipe: sound off is saved", api.swipe_sound(0)["sound"] is False and api._cfg["swipe_sound"] is False)
+import os as _os  # noqa: E402
+_os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--foo"
+tutor.allow_autoplay(); tutor.allow_autoplay()
+check("video may start with sound (once, other flags kept)",
+      _os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] == "--foo --autoplay-policy=no-user-gesture-required")
 sd = api.swipe_done([])
 check("after deleting: the order comes with the new list", sd["order"] == "name" and sd["seq"] == [it["id"] for it in sd["items"]])
 api.swipe_order("junk")
