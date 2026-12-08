@@ -139,6 +139,16 @@ def inside(path: str, folder: str) -> bool:
     return p == f or p.startswith(f + os.sep)
 
 
+def real_drive(path: str) -> str:
+    """Диск, где папка лежит на самом деле: после переноса со ссылкой адрес на C:, а файлы на HDD."""
+    if not path:
+        return ""
+    try:
+        return drive_of(os.path.realpath(path)) or drive_of(path)
+    except (OSError, ValueError):
+        return drive_of(path)
+
+
 def drive_of(path: str) -> str:
     m = re.match(r"([A-Za-z]:)", path or "")
     return m.group(1).upper() if m else ""
@@ -880,7 +890,7 @@ def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambd
         loc = it.get("location") or ""
         if it.get("size") is None:
             it["size"] = it.get("est_size") or None
-        it["drive"] = drive_of(loc)
+        it["drive"] = real_drive(loc)
         it["media"] = kinds.get(it["drive"], "?") if it["drive"] else "?"
         it["last_src"] = "launcher" if it.get("last_used") else ""
         if not it.get("last_used"):
@@ -1167,7 +1177,7 @@ def extras(should_stop=lambda: False, env=None, known=None, budget: float = EXTR
         if not path or not os.path.isdir(path) or should_stop():
             continue
         size, complete = measure_dir(path, deadline)
-        folders.append({"key": key, "title": title, "path": path, "drive": drive_of(path), "size": size,
+        folders.append({"key": key, "title": title, "path": path, "drive": real_drive(path), "size": size,
                         "partial": not complete, "onedrive": "onedrive" in path.lower()})
     caches, seen = [], set()
     for key, title, var, places, tip in CACHES:
@@ -1179,7 +1189,7 @@ def extras(should_stop=lambda: False, env=None, known=None, budget: float = EXTR
             seen.add(norm)
             size, complete = measure_dir(path, deadline)
             if size >= CACHE_MIN:
-                caches.append({"key": key, "title": title, "path": path, "drive": drive_of(path), "size": size,
+                caches.append({"key": key, "title": title, "path": path, "drive": real_drive(path), "size": size,
                                "partial": not complete, "tip": tip, "by_var": bool(var and env.get(var) == path)})
     caches.sort(key=lambda c: -c["size"])
     root = (env.get("SystemDrive") or "C:").rstrip("\\/") + os.sep

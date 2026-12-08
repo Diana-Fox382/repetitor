@@ -37,6 +37,7 @@ CLEAN_LOG_PATH = APP_DIR / "cleanup_log.jsonl"
 SWIPE_DIR = APP_DIR / "swipe"  # Свайпалка: пометки по папкам, чтобы продолжить с того же места  # журнал уборки: что, откуда, куда, когда
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
+RELOC_PATH = APP_DIR / "relocations.json"  # журнал переносов со ссылкой
 MOVER_REUSE_SECONDS = 30 * 60  # после поправки типа диска собранный список программ годится полчаса
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
                 "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
@@ -90,6 +91,7 @@ try:
     import instance
     import mouse
     import mover
+    import relocate
     import overlay
     import safety
     import shellmenu
@@ -142,6 +144,8 @@ class Api:
         self._cleaner = None
         self._drop_hooked = False
         self._pending_ask: list[str] = []
+        self._relocator = None  # перенос со ссылкой: журнал relocations.json
+        self._reloc_notes: list[str] = []  # что доделано после сбоя: покажется в панели переселения
         self._check_lock = threading.Lock()  # перепроверка ответов: какие сейчас проверяются
         self._checking: set[int] = set()  # пути из меню правой кнопки, пока окно не готово
         # переселение на HDD: идёт ли разбор, его итог, собранный список (на случай поправки типа диска)
@@ -1956,6 +1960,12 @@ class Api:
                                                      "size", "last_used", "last_src", "services", "drivers", "anticheat",
                                                      "appid")}
                             | {"last_text": mover.last_text(it), "pin_key": mover.pin_key(it)} | r)
+            for row in rows:  # можно ли перенести со ссылкой (этап 5б: папки в профиле)
+                ok, why = self._reloc_place(row.get("location") or "") if row.get("location") else (False, "")
+                row["reloc_ok"], row["reloc_why"] = ok and row.get("kind") == "program", why
+            for c in (data.get("extras") or {}).get("caches", []):
+                ok, why = self._reloc_place(c.get("path") or "")
+                c["reloc_ok"], c["reloc_why"] = ok, why
             rows.sort(key=lambda r: (-(r["freed"] or 0), -(r["size"] or 0)))
             sent = [mover.for_model(it) for it in cands] if data["has_hdd"] else []
             last = {"disks": data["disks"], "rows": rows, "target": target, "errors": res["errors"], "spent": spent,
@@ -2061,6 +2071,145 @@ class Api:
         except Exception as e:
             return {"error": f"Не открылось: {e}"}
         return {"ok": True}
+
+    # ------------------------------------------------------------ перенос со ссылкой (этап 5б)
+    # Переносит только код, только по кнопке и после подтверждения; ИИ и агентные режимы сюда не дотягиваются.
+    def _reloc(self):
+        if self._relocator is None:
+            self._relocator = relocate.Relocator(RELOC_PATH)
+        return self._relocator
+
+    def _reloc_recover(self) -> None:
+        try:
+            self._reloc_notes += self._reloc().recover()
+        except Exception:
+            log.exception("relocate recover")
+
+    def _reloc_place(self, src: str) -> tuple[bool, str]:
+        known = [x for x in (safety.known_folder(g) for g in safety.KNOWN_FOLDERS.values()) if x]
+        return relocate.place_ok(src, os.environ.get("USERPROFILE", ""), str(APP_DIR), known)
+
+    def _hdd_letters(self) -> set[str]:
+        last = self._mover.get("last")
+        disks = last["disks"] if last else mover.apply_kinds({"disks": mover.disks(), "items": []},
+                                                             self._cfg.get("disk_types"))["disks"]
+        return {d["letter"] for d in disks if d.get("kind") == "HDD"}
+
+    def _reloc_dst(self, src: str, kind: str) -> str:
+        """Куда переносить: папка из настроек (или самый свободный HDD), для кэшей «Кэши» на том же диске."""
+        last = self._mover.get("last") or {}
+        base = str(self._cfg.get("hdd_target_dir") or "").strip() or last.get("target") or \
+            mover.default_target(mover.apply_kinds({"disks": mover.disks(), "items": []}, self._cfg.get("disk_types"))["disks"])
+        if not base:
+            return ""
+        if kind == "cache":
+            base = os.path.join(os.path.splitdrive(base)[0] + os.sep, "Кэши")
+        name = relocate.safe_name(os.path.basename(src.rstrip("\\/")))
+        dst, n = os.path.join(base, name), 2
+        while os.path.lexists(dst):
+            dst, n = os.path.join(base, f"{name} ({n})"), n + 1
+        return dst
+
+    def reloc_state(self) -> dict:
+        notes, self._reloc_notes = self._reloc_notes, []
+        r = self._reloc()
+        return {"records": r.public(), "notes": notes, "busy": r.busy()}
+
+    def reloc_plan(self, src: str, title: str = "", kind: str = "program") -> dict:
+        """Проверка перед переносом: можно ли, куда, сколько места. Ничего не меняет."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        src = str(src or "").strip()
+        kind = "cache" if kind == "cache" else "program"
+        ok, why = self._reloc_place(src)
+        if not ok:
+            return {"error": why}
+        dst = self._reloc_dst(src, kind)
+        if not dst:
+            return {"error": "HDD не нашёлся: переносить некуда."}
+        if mover.drive_of(dst) not in self._hdd_letters():
+            return {"error": f"Папка для переноса ({dst}) не на HDD. Поправь её в настройках или тип диска."}
+        chk = self._reloc().check(src, dst)
+        return chk | {"src": src, "dst": dst, "title": title or os.path.basename(src), "kind": kind}
+
+    def reloc_start(self, src: str, dst: str, title: str = "", kind: str = "program") -> dict:
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        ok, why = self._reloc_place(str(src or ""))
+        if not ok:
+            return {"error": why}
+        if mover.drive_of(str(dst or "")) not in self._hdd_letters():
+            return {"error": "Папка для переноса не на HDD."}
+        try:
+            rec = self._reloc().start(str(src), str(dst), str(title or ""), "cache" if kind == "cache" else "program")
+        except relocate.RelocError as e:
+            return {"error": str(e)}
+        threading.Thread(target=self._reloc_job, args=("run", rec["id"]), daemon=True).start()
+        return {"ok": True, "id": rec["id"]}
+
+    def _reloc_job(self, what: str, rid: str) -> None:
+        r = self._reloc()
+        progress = lambda step, done, total, files: self._js("relocProgress", rid,
+                                                             {"step": step, "done": done, "total": total, "files": files})
+        try:
+            if what == "run":
+                r.run(rid, progress)
+            elif what == "confirm":
+                r.confirm(rid, progress)
+            elif what == "return":
+                r.give_back(rid, progress)
+        except (relocate.RelocError, OSError) as e:
+            log.exception("relocate %s", what)
+            rec = r.get(rid)
+            self._js("relocDone", rid, (next((x for x in r.public() if x["id"] == rid), {}) if rec else {})
+                     | {"error_now": str(e)})
+            return
+        self._js("relocDone", rid, next((x for x in r.public() if x["id"] == rid), {}))
+
+    def reloc_stop(self) -> dict:
+        self._reloc().stop.set()
+        return {"ok": True}
+
+    def reloc_confirm(self, rid: str) -> dict:
+        """«Работает»: старая копия на SSD удаляется насовсем (копия на HDD сверена и работает)."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        rec = self._reloc().get(str(rid))
+        if not rec or rec["state"] != "linked":
+            return {"error": "Этот перенос сейчас нельзя подтвердить."}
+        threading.Thread(target=self._reloc_job, args=("confirm", rec["id"]), daemon=True).start()
+        return {"ok": True}
+
+    def reloc_rollback(self, rid: str) -> dict:
+        """«Не работает, верни как было». Работает и при выключенной уборке (это откат), но не при «Проведи мышкой»."""
+        if self._mouse_running:
+            return {"error": "Пока работает «Проведи мышкой», уборка ничего не удаляет и не переносит."}
+        try:
+            self._reloc().rollback(str(rid))
+        except (relocate.RelocError, OSError) as e:
+            return {"error": str(e)}
+        rec = next((x for x in self._reloc().public() if x["id"] == rid), {})
+        self._js("relocDone", rid, rec)
+        return {"ok": True, "record": rec}
+
+    def reloc_return(self, rid: str) -> dict:
+        """«Вернуть на SSD»: обратный перенос со сверкой."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        rec = self._reloc().get(str(rid))
+        if not rec or rec["state"] != "done":
+            return {"error": "Эту программу сейчас нельзя вернуть."}
+        if self._reloc().busy():
+            return {"error": "Уже идёт другой перенос, дождись его."}
+        threading.Thread(target=self._reloc_job, args=("return", rec["id"]), daemon=True).start()
+        return {"ok": True}
+
+    def reloc_forget(self, rid: str) -> dict:
+        return {"ok": self._reloc().forget(str(rid)), "records": self._reloc().public()}
 
     def mover_folder_props(self, key: str) -> dict:
         """Свойства папки пользователя сразу на вкладке «Расположение»: там Windows сама переносит папку
@@ -2803,6 +2952,7 @@ class Api:
             if self._cfg.get("update_check", True):
                 threading.Thread(target=self._update_loop, daemon=True).start()
             threading.Thread(target=self._clean_watch, daemon=True).start()
+            threading.Thread(target=self._reloc_recover, daemon=True).start()
         except Exception:
             log.exception("start")
         finally:

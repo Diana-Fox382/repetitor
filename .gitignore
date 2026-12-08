@@ -32,3 +32,5 @@ update_result.json
 .update_backup/
 instance.json
 instance.lock
+relocations.json
+relocations.tmp

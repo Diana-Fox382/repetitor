@@ -485,6 +485,76 @@ api.save_settings({"answer_check": "nonsense"})
 check("answer check setting kept sane", api._cfg["answer_check"] == "button")
 tutor.core.ask = real_ask_g
 
+# ------------------------------------------------------------------ перенос со ссылкой (этап 5б)
+import os  # noqa: E402
+import relocate  # noqa: E402
+RT = Path(tempfile.gettempdir()) / "rep_api_reloc"
+shutil.rmtree(RT, ignore_errors=True)
+old_profile = os.environ.get("USERPROFILE")
+os.environ["USERPROFILE"] = str(RT / "Users" / "Diana")
+app_dir = RT / "Users" / "Diana" / "AppData" / "Local" / "CapCut"
+(app_dir / "Apps").mkdir(parents=True)
+(app_dir / "CapCut.exe").write_bytes(b"x" * 4000)
+(app_dir / "Apps" / "a.dll").write_bytes(b"y" * 1000)
+(RT / "HDD").mkdir()
+api._relocator = relocate.Relocator(RT / "relocations.json", relocate.PosixLinker(), procs=lambda p: [], free=lambda p: 10 ** 12)
+saved_hdd = api._hdd_letters
+api._hdd_letters = lambda: {"", "D:"}  # вне Windows у путей нет буквы диска
+api._cfg["hdd_target_dir"] = str(RT / "HDD" / "Программы")
+
+
+def wait_reloc(state_words, n=1):
+    t0 = time.time()
+    while sum(1 for c in win.calls if "relocDone" in c and any(w in c for w in state_words)) < n and time.time() - t0 < 10:
+        time.sleep(0.05)
+    return [c for c in win.calls if "relocDone" in c]
+
+
+pl = api.reloc_plan(str(app_dir), "CapCut", "program")
+check("relocate plan: allowed, the HDD folder chosen, size counted", pl.get("ok") and pl["dst"] == str(RT / "HDD" / "Программы" / "CapCut")
+      and pl["size"] == 5000 and pl["files"] == 2, str(pl))
+check("relocate plan: user folders refused", "Расположение" in api.reloc_plan(str(RT / "Users" / "Diana" / "Downloads" / "x")).get("error", ""))
+win.calls.clear()
+st = api.reloc_start(pl["src"], pl["dst"], "CapCut", "program")
+done = wait_reloc(['"linked"'])
+check("relocate: copied, checked, linked; waits for her check", st.get("ok") and done and '"linked"' in done[-1]
+      and os.path.islink(app_dir) and any("relocProgress" in c for c in win.calls), str(done)[-300:])
+rid = st["id"]
+win.calls.clear()
+check("confirm starts", api.reloc_confirm(rid).get("ok"))
+done = wait_reloc(['"done"'])
+recs = api.reloc_state()["records"]
+check("«works»: the old copy deleted, space freed, listed as moved", recs[0]["state"] == "done" and recs[0]["freed"] == 5000
+      and not any(p.name.startswith("CapCut.перенос") for p in app_dir.parent.iterdir()))
+win.calls.clear()
+check("back to SSD starts", api.reloc_return(rid).get("ok"))
+wait_reloc(['"returned"'])
+check("back to SSD: a real folder again", not os.path.islink(app_dir) and (app_dir / "CapCut.exe").exists()
+      and api.reloc_state()["records"][0]["state"] == "returned")
+st2 = api.reloc_start(str(app_dir), pl["dst"], "CapCut", "program")
+wait_reloc(['"linked"'], 1)
+rb = api.reloc_rollback(st2["id"])
+check("«doesn't work»: as it was", rb.get("ok") and rb["record"]["state"] == "rolled_back" and not os.path.islink(app_dir))
+check("finished records can be cleared from the list", api.reloc_forget(st2["id"])["ok"])
+api._mouse_running = True
+check("relocation is blocked while the mouse works", "мышкой" in api.reloc_plan(str(app_dir)).get("error", "")
+      and "мышкой" in api.reloc_start(str(app_dir), pl["dst"]).get("error", "")
+      and "мышкой" in api.reloc_confirm(rid).get("error", "") and "мышкой" in api.reloc_rollback(rid).get("error", "")
+      and "мышкой" in api.reloc_return(rid).get("error", ""))
+api._mouse_running = False
+api._relocator.records.append({"id": "crash", "title": "Сбой", "kind": "program", "src": str(app_dir), "dst": str(RT / "HDD" / "x"),
+                               "old": str(app_dir) + ".перенос-x", "state": "copying", "created": 1})
+api._reloc_recover()
+stt = api.reloc_state()
+check("after a crash: fixed on start and told once", stt["notes"] and "прервался" in stt["notes"][0]
+      and not api.reloc_state()["notes"])
+api._hdd_letters = saved_hdd
+if old_profile is None:
+    os.environ.pop("USERPROFILE", None)
+else:
+    os.environ["USERPROFILE"] = old_profile
+shutil.rmtree(RT, ignore_errors=True)
+
 # ------------------------------------------------------------------ свободный режим: просто общаться
 was_clean = api._cfg.get("cleanup_tools", None)
 r = api.save_settings({"program": "free"})

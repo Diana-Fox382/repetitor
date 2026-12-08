@@ -200,7 +200,7 @@ with sync_playwright() as p:
     pg.click("#mvTabs .ctab:has-text('Не трогать')")
     pg.click("#mvList .mvrow:nth-child(1) .mvhead")
     r["services explained"] = "NVIDIA Display" in pg.inner_text("#mvList")
-    pg.click("#mover details summary")
+    pg.click("#mvBody details summary")
     r["what was sent"] = "The Witcher 3" in pg.inner_text("#mvSent") and "9000" not in pg.inner_text("#mvSent") \
         and "10500" in pg.inner_text("#mvSpent")
     pg.evaluate("""app.moverDone(Object.assign({}, window.__last, {freed: 0, errors: ['HDD не нашёлся: переносить некуда.'],
