@@ -309,6 +309,9 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 #rlBody .rlbar.busy i{width:30%!important;transition:none;animation:rlbusy 1.3s ease-in-out infinite}
 @keyframes rlbusy{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
 #rlBody .awarn{font-size:12.5px;color:#e2b35b;line-height:1.45;margin-top:6px}
+#rlBody .how{margin:8px 0;padding:8px 10px;border-radius:9px;border:1px dashed var(--accent);font-size:12.5px;line-height:1.5}
+#mvMovedList small{display:block;flex-basis:100%;color:var(--muted);font-size:11.5px;line-height:1.4}
+#mvMovedList small.rlissue{color:#e2b35b}
 #rlBtns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
 #mvMoved{margin:10px 0}
 #mvMoved[hidden]{display:none}
@@ -646,7 +649,7 @@ body.voice .act[data-act=speak]{display:grid}
 <div id="mover">
   <div class="card">
     <h3>Переселение на HDD</h3>
-    <p class="sub">Репетитор соберёт список программ и игр с размерами и датами запуска, советчик разделит их на «оставить на SSD», «можно на HDD» и «не трогать», а подстраховщик проверит. Обычно Репетитор подсказывает, как перенести программу. Папки в твоём профиле и кэши он умеет переносить сам («Перенести со ссылкой»), но только по кнопке и после твоего подтверждения. Модели уходит список программ (названия, папки, размеры, даты запуска, службы), без содержимого файлов.</p>
+    <p class="sub">Репетитор соберёт список программ и игр с размерами и датами запуска, советчик разделит их на «оставить на SSD», «можно на HDD» и «не трогать», а подстраховщик проверит. Обычно Репетитор подсказывает, как перенести программу. Папки программ (в профиле, в Program Files и на диске C:) и кэши он умеет переносить сам («Перенести со ссылкой»), но только по кнопке и после твоего подтверждения. Модели уходит список программ (названия, папки, размеры, даты запуска, службы), без содержимого файлов.</p>
     <div id="mvDisks"></div>
     <p class="sub" id="mvDiskHint" hidden>Тип диска определился неверно? Выбери его сама на плашке диска: SSD или HDD.</p>
     <div class="cnote" id="mvNote" hidden><span id="mvNoteText"></span></div>
@@ -2449,7 +2452,7 @@ function mvHow(r, target){
     update_to_hdd: ['Самый лёгкий способ для небольшой программы:\n1. Когда она в следующий раз попросит обновиться (или прямо сейчас), скачай установщик с её сайта.\n2. При установке выбери папку на HDD, например:\n' + dir + '\n3. Если старая версия осталась в списке приложений, удали её в Параметрах → Приложения.\nСвои настройки программа обычно хранит отдельно, они не потеряются.', 'apps', 'Открыть Параметры'],
     junction: r.reloc_ok
       ? ['Эту папку Репетитор перенесёт сам: кнопка «Перенести со ссылкой» ниже. Программа переедет на HDD, а на старом месте останется ссылка, так что ярлыки и настройки продолжат работать.', '', '']
-      : ['Перенос «со ссылкой» (программа переезжает, а на старом месте остаётся указатель) для Program Files и корня диска Репетитор научится делать позже. Пока надёжнее переустановить:\n1. Сохрани свои файлы и настройки.\n2. Параметры → Приложения → удалить.\n3. Установи заново в ' + dir, 'apps', 'Открыть Параметры'],
+      : ['Перенос «со ссылкой» (программа переезжает, а на старом месте остаётся указатель) здесь не подойдёт: почему, написано ниже. Надёжнее переустановить:\n1. Сохрани свои файлы и настройки.\n2. Параметры → Приложения → удалить.\n3. Установи заново в ' + dir, 'apps', 'Открыть Параметры'],
     comfy_models: ['Модели можно держать в двух местах: частые на SSD, редкие на HDD. Создай на HDD папку ' + (target || 'D:').slice(0, 2) + '\\ComfyUI-models с подпапками checkpoints, loras и vae, перенеси туда редкие модели и рядом с ComfyUI создай файл extra_model_paths.yaml (образец лежит там же: extra_model_paths.yaml.example):', '', ''],
   };
   return T[r.method] || null;
@@ -2569,9 +2572,9 @@ function mvCacheRow(c, last){
                                  kind === 'HDD' ? 'on_hdd' : 'move_hdd');
   row.dataset.key = 'cache:' + c.key;
   more.appendChild(el('div', 'am', c.path));
-  if (kind !== 'HDD' && rlMoved(c.path)) more.appendChild(el('div', 'am', 'Уже перенесена со ссылкой: см. «Перенесено со ссылкой».'));
+  if (kind !== 'HDD' && rlRec(c.path)) more.appendChild(el('div', 'am', rlRec(c.path).state === 'repair' ? 'Перенос не доделан: нажми «Починить» в списке «Перенесено со ссылкой».' : 'Уже перенесена со ссылкой: см. «Перенесено со ссылкой».'));
   if (kind !== 'HDD') more.appendChild(el('div', 'how', c.tip));
-  if (kind !== 'HDD' && c.reloc_ok && !rlMoved(c.path)){
+  if (kind !== 'HDD' && c.reloc_ok && !rlRec(c.path)){
     const m = el('button', 'btn primary', 'Перенести со ссылкой'); m.type = 'button';
     m.title = 'Папка переедет на HDD, а программы будут находить её по старому адресу';
     m.onclick = () => rlOpen(c.path, c.title, 'cache'); more.appendChild(m);
@@ -2617,11 +2620,14 @@ function mvDisks(disks){  // плашки дисков: тип можно поп
 }
 /* ---------- перенос со ссылкой ---------- */
 // Шаги: проверка → подтверждение → копия и сверка → ссылка → «Работает» / «Не работает» → удалить старую копию.
-const RL = {plan: null, rid: null, recs: []};
+const RL = {plan: null, rid: null, recs: [], fixing: null};
 const RL_STATE = {linked: 'Ждёт проверки', done: 'На HDD со ссылкой', failed: 'Не удалось', cancelled: 'Остановлено',
                   rolled_back: 'Отменено, как было', returned: 'Вернули на SSD', copying: 'Копируется', verifying: 'Сверяется',
                   linking: 'Делается ссылка', deleting: 'Удаляется старая копия', returning: 'Возвращается на SSD',
-                  swapping: 'Возвращается на SSD', cleaning: 'Возвращается на SSD', unlinking: 'Отменяется'};
+                  swapping: 'Возвращается на SSD', cleaning: 'Возвращается на SSD', unlinking: 'Отменяется',
+                  repair: 'Нужно починить', stale: 'Снова на SSD'};
+const lc1 = t => t.charAt(0).toLowerCase() + t.slice(1);
+const RL_UAC = 'Windows покажет своё окно «Разрешить этому приложению вносить изменения на вашем устройстве?». В нём будет написано «Python»: на нём работает Репетитор. Нажми «Да».';
 function rlShow(title, parts, buttons){
   $('#rlTitle').textContent = title;
   const body = $('#rlBody'); body.innerHTML = '';
@@ -2642,8 +2648,10 @@ async function rlOpen(src, title, kind){
     'Репетитор скопирует папку на HDD, сверит каждый файл, а на старом месте оставит ссылку: ' + (kind === 'cache'
       ? 'программы будут находить всё по старому адресу.' : 'программа, ярлыки и настройки будут находить всё по старому адресу, переустанавливать ничего не нужно.'),
     'Потом ты проверишь, что всё работает, и только тогда старая копия на SSD удалится.',
+    ...(p.admin ? [el('div', 'how', 'Папка в Program Files: переименовать её, сделать ссылку, а потом удалить старую копию может только администратор. На этих шагах ' + RL_UAC)] : []),
+    ...((p.stale || []).length ? [el('div', 'awarn', 'На HDD осталась копия прошлого переноса: ' + p.stale.join(', ') + '. Её можно убрать в списке «Перенесено со ссылкой».')] : []),
     el('div', 'awarn', (kind === 'cache' ? 'Закрой программы, которые пользуются этой папкой. ' : 'Закрой программу перед переносом. ')
-      + 'С HDD она будет загружаться медленнее. Если программа при обновлении пересоздаст свою папку, она тихо вернётся на SSD: это будет видно при следующем «Посмотреть программы».')
+      + 'С HDD она будет загружаться медленнее. Если программа при обновлении пересоздаст свою папку, она тихо вернётся на SSD: Репетитор это заметит и скажет.')
   ], [['Перенести', rlGo, 'primary'], ['Отмена', rlClose]]);
 }
 async function rlGo(){
@@ -2653,27 +2661,49 @@ async function rlGo(){
   RL.rid = r.id;
   rlProgressView('Переношу «' + p.title + '»', 'Начинаю…', true);
 }
+function rlStopBtn(){
+  const b = el('button', 'btn rlstop', 'Остановить'); b.type = 'button';
+  b.onclick = () => { api().reloc_stop(); const t = $('#rlBody .rltext'); if (t) t.textContent = 'Останавливаю…'; };
+  return b;
+}
 function rlProgressView(title, text, canStop){
   const bar = el('div', 'rlbar busy'); bar.appendChild(el('i'));  // бегает, пока не придёт первый ход
-  rlShow(title, [el('p', 'rltext', text), bar], canStop ? [['Остановить', () => { api().reloc_stop(); $('#rlBody .rltext').textContent = 'Останавливаю…'; }]] : []);
+  rlShow(title, [el('p', 'rltext', text), bar], []);
+  if (canStop) $('#rlBtns').appendChild(rlStopBtn());
 }
 app.relocProgress = (rid, p) => {
   if (rid !== RL.rid || !$('#rl').classList.contains('open')) return;
-  const t = $('#rlBody .rltext'), bar = $('#rlBody .rlbar i');
+  const t = $('#rlBody .rltext'), bar = $('#rlBody .rlbar i'), bt = $('#rlBtns');
   if (!t) return;
+  if (p.step === 'admin'){  // ждём ответа в окне Windows: остановить его отсюда нельзя
+    t.textContent = 'Жду разрешения Windows. ' + RL_UAC;
+    if (bar){ bar.parentNode.classList.add('busy'); bar.style.width = ''; }
+    bt.innerHTML = '';
+    return;
+  }
   const pct = p.total ? Math.min(100, Math.round(p.done / p.total * 100)) : 0;
   if (p.step === 'copy') t.textContent = 'Копирую: ' + bytesText(p.done) + ' из ' + bytesText(p.total) + ' (' + p.files + ' файлов)';
   else if (p.step === 'verify') t.textContent = 'Сверяю копию: ' + bytesText(p.done) + ' из ' + bytesText(p.total);
   else if (p.step === 'link') t.textContent = 'Делаю ссылку на старом месте…';
   else if (p.step === 'delete') t.textContent = 'Удаляю старую копию с SSD…';
   if (bar){ bar.parentNode.classList.remove('busy'); bar.style.width = (p.step === 'link' || p.step === 'delete' ? 100 : pct) + '%'; }
-  if ((p.step === 'link' || p.step === 'delete') && $('#rlBtns')) $('#rlBtns').innerHTML = '';
+  if (p.step === 'copy' || p.step === 'verify'){ if (!bt.querySelector('.rlstop')) bt.appendChild(rlStopBtn()); }
+  else bt.innerHTML = '';
 };
+const RL_FIXED = {done: 'Старая копия на SSD удалена до конца.', failed: 'Папка программы снова на месте, всё как было.',
+                  rolled_back: 'Папка программы снова на месте, всё как было.', returned: 'Программа снова на SSD, копия с HDD убрана.'};
 app.relocDone = (rid, rec) => {
   rlRefresh();
   if (rid !== RL.rid) return;
-  const name = '«' + (rec.title || '') + '»';
+  const name = '«' + (rec.title || '') + '»', fixing = RL.fixing === rid;
+  RL.fixing = null;
   if (rec.error_now){ rlShow('Не получилось', [rec.error_now], [['Закрыть', rlClose]]); return; }
+  if (rec.fix || rec.state === 'repair'){
+    rlShow('Нужно доделать', [rec.error || 'Шаг не доделан.'].concat(rec.fix && rec.admin ? ['Для этого ' + lc1(RL_UAC)] : []),
+           rec.fix ? [['Починить', () => rlFix(rec), 'primary'], ['Позже', rlClose]] : [['Закрыть', rlClose]]);
+    return;
+  }
+  if (fixing){ rlShow('Починено', [name + ': ' + lc1(RL_FIXED[rec.state] || 'всё в порядке.')], [['Закрыть', rlClose]]); return; }
   if (rec.state === 'linked') rlShow(name + ' уже на HDD', [
       'Запусти ' + (rec.kind === 'cache' ? 'программу, которая пользуется этой папкой,' : 'программу') + ' и проверь, что всё на месте и работает.',
       'Старая копия пока лежит на SSD рядом, ничего не потеряно.'],
@@ -2690,7 +2720,7 @@ function rlWorks(rec){
   RL.rid = rec.id;
   rlShow('Удалить старую копию с SSD насовсем?', [
     'Освободится ' + bytesText(rec.size) + '. Копия на HDD сверена файл за файлом, и ' + (rec.kind === 'cache' ? 'программы с ней работают.' : 'программа с ней работает.'),
-    'Вернуть на SSD можно будет кнопкой «Вернуть на SSD» в списке «Перенесено со ссылкой».'],
+    'Вернуть на SSD можно будет кнопкой «Вернуть на SSD» в списке «Перенесено со ссылкой».'].concat(rec.admin ? ['Для удаления ' + lc1(RL_UAC)] : []),
     [['Удалить старую копию', async () => {
       const r = await api().reloc_confirm(rec.id);
       if (r.error){ rlShow('Не получилось', [r.error], [['Закрыть', rlClose]]); return; }
@@ -2705,12 +2735,25 @@ async function rlUndo(rec){
 }
 function rlReturn(rec){
   RL.rid = rec.id;
-  rlShow('Вернуть «' + rec.title + '» на SSD?', ['Понадобится ' + bytesText(rec.size) + ' на SSD. Репетитор скопирует папку обратно, сверит, уберёт ссылку и удалит копию с HDD. Закрой программу перед этим.'],
+  rlShow('Вернуть «' + rec.title + '» на SSD?', ['Понадобится ' + bytesText(rec.size) + ' на SSD. Репетитор скопирует папку обратно, сверит, уберёт ссылку и удалит копию с HDD. Закрой программу перед этим.']
+    .concat(rec.admin ? ['Программа в Program Files, поэтому ' + lc1(RL_UAC)] : []),
     [['Вернуть', async () => {
       const r = await api().reloc_return(rec.id);
       if (r.error){ rlShow('Не получилось', [r.error], [['Закрыть', rlClose]]); return; }
       rlProgressView('Возвращаю «' + rec.title + '» на SSD', 'Начинаю…', true);
     }, 'primary'], ['Отмена', rlClose]]);
+}
+async function rlFix(rec){  // «Починить»: доделать шаг, оставшийся после сбоя
+  RL.rid = rec.id; RL.fixing = rec.id;
+  rlProgressView('Починка «' + rec.title + '»', rec.admin ? 'Сейчас Windows спросит права администратора…' : 'Довожу дело до конца…', false);
+  const r = await api().reloc_fix(rec.id);
+  if (r.error){ RL.fixing = null; rlShow('Не получилось', [r.error], [['Закрыть', rlClose]]); }
+}
+async function rlStaleClean(rec){  // устаревшая копия на HDD: обычной уборкой, в Корзину или Карантин
+  const plan = await api().clean_check([rec.dst]);
+  if (plan.error){ toast(plan.error, 5000); return; }
+  CLEAN.after = async res => { if (res && res.done) await api().reloc_forget(rec.id); rlRefresh(); };
+  showAsk(plan);
 }
 const RL_ACTIVE = ['copying', 'verifying', 'linking', 'deleting', 'unlinking', 'returning', 'swapping', 'cleaning'];
 async function rlRefresh(){
@@ -2722,7 +2765,8 @@ async function rlRefresh(){
   }
   const box = $('#mvMoved'), list = $('#mvMovedList'); list.innerHTML = '';
   box.hidden = !RL.recs.length;
-  if (RL.recs.some(r => r.state === 'linked' || RL_ACTIVE.indexOf(r.state) >= 0)) box.open = true;  // ждёт её проверки или идёт сейчас
+  if (RL.recs.some(r => r.state === 'linked' || r.state === 'repair' || r.fix || r.issue || RL_ACTIVE.indexOf(r.state) >= 0))
+    box.open = true;  // ждёт её проверки, починки или идёт сейчас
   const active = RL.recs.filter(r => r.state === 'done' || r.state === 'linked');
   $('#mvMovedSum').textContent = 'Перенесено со ссылкой: ' + active.length + (active.length
     ? ', освобождено ' + bytesText(active.reduce((n, r) => n + (r.freed || 0), 0)) : '');
@@ -2730,27 +2774,33 @@ async function rlRefresh(){
     const row = el('div', 'mvrow'), head = el('div', 'mvhead'), name = el('div');
     name.appendChild(el('b', '', rec.title)); name.appendChild(el('small', '', rec.src + ' → ' + rec.dst)); head.appendChild(name);
     head.appendChild(el('span', 'num', bytesText(rec.size))); head.appendChild(el('span', 'num', ''));
-    head.appendChild(el('span', 'vtag ' + (rec.state === 'done' ? 'move_hdd' : rec.state === 'linked' ? 'keep_ssd' : 'on_hdd'), RL_STATE[rec.state] || rec.state));
+    const broken = rec.state === 'repair' || rec.fix;
+    const label = broken ? 'Нужно починить' : rec.state === 'stale' && rec.stale === 'gone' ? 'Программы больше нет' : RL_STATE[rec.state] || rec.state;
+    head.appendChild(el('span', 'vtag ' + (broken ? 'dont_touch' : rec.state === 'done' ? 'move_hdd' : rec.state === 'linked' ? 'keep_ssd' : 'on_hdd'), label));
     row.appendChild(head);
     const acts = el('div', 'mvpins'); acts.style.padding = '0 10px 8px';
-    const btn = (t, fn) => { const b = el('button', 'btn', t); b.type = 'button'; b.onclick = fn; acts.appendChild(b); };
-    if (rec.state === 'linked'){ btn('Работает', () => rlWorks(rec)); btn('Не работает, верни как было', () => rlUndo(rec)); }
+    const btn = (t, fn, cls) => { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), t); b.type = 'button'; b.onclick = fn; acts.appendChild(b); };
+    const forget = () => btn('Убрать из списка', async () => { await api().reloc_forget(rec.id); rlRefresh(); });
+    if (rec.fix) btn('Починить' + (rec.admin ? ' (права администратора)' : ''), () => rlFix(rec), 'primary');
+    else if (rec.state === 'linked'){ btn('Работает', () => rlWorks(rec)); btn('Не работает, верни как было', () => rlUndo(rec)); }
     else if (rec.state === 'done') btn('Вернуть на SSD', () => rlReturn(rec));
-    else if (['failed', 'cancelled', 'rolled_back', 'returned'].indexOf(rec.state) >= 0)
-      btn('Убрать из списка', async () => { await api().reloc_forget(rec.id); rlRefresh(); });
+    else if (rec.state === 'stale'){ if (rec.dst_exists) btn('Убрать копию с HDD', () => rlStaleClean(rec)); forget(); }
+    else if (['failed', 'cancelled', 'rolled_back', 'returned'].indexOf(rec.state) >= 0) forget();
     else if (RL_ACTIVE.indexOf(rec.state) >= 0) btn('Показать ход', () => {  // окно закрыли, а перенос идёт: открыть снова
       RL.rid = rec.id;
       const back = ['returning', 'swapping', 'cleaning'].indexOf(rec.state) >= 0;
       rlProgressView((back ? 'Возвращаю «' : 'Переношу «') + rec.title + '»', RL_STATE[rec.state] + '…',
                      ['copying', 'verifying', 'returning'].indexOf(rec.state) >= 0);
     });
-    if (rec.error && rec.state !== 'done') acts.appendChild(el('small', '', rec.error));
+    if (rec.error && (rec.state !== 'done' || rec.fix)) acts.appendChild(el('small', '', rec.error));
+    if (rec.issue) acts.appendChild(el('small', 'rlissue', rec.issue));
     if (acts.childNodes.length) row.appendChild(acts);
     list.appendChild(row);
   });
   if (MV.last && $('#mover').classList.contains('open')) mvRenderList(true);  // у перенесённых вместо кнопки пометка
 }
-const rlMoved = src => RL.recs.some(r => (r.state === 'done' || r.state === 'linked') && r.src.toLowerCase() === String(src || '').toLowerCase());
+// перенос этой папки, который сейчас в силе (или ждёт «Починить»)
+const rlRec = src => RL.recs.find(r => ['done', 'linked', 'repair'].indexOf(r.state) >= 0 && r.src.toLowerCase() === String(src || '').toLowerCase()) || null;
 async function mvPin(r, verdict){
   const res = await api().mover_pin(r.pin_key, verdict);
   if (res.error){ toast(res.error, 5000); return; }
@@ -2797,9 +2847,12 @@ function mvRow(r, target){
       if (r.method === 'comfy_models') more.appendChild(el('pre', '', 'hdd:\n    base_path: ' + (target || 'D:\\').slice(0, 2).replace('\\', '') + '/ComfyUI-models/\n    checkpoints: checkpoints/\n    loras: loras/\n    vae: vae/'));
       if (h[1]){ const b = el('button', 'btn', h[2]); b.type = 'button'; b.onclick = () => api().mover_open(h[1], r.appid || null).then(x => x && x.error && toast(x.error, 4000)); more.appendChild(b); }
     }
-    if (r.kind === 'program' && rlMoved(r.location)) more.appendChild(el('div', 'am', 'Уже перенесена со ссылкой: см. «Перенесено со ссылкой».'));
+    const moved = r.kind === 'program' ? rlRec(r.location) : null;
+    if (moved) more.appendChild(el('div', 'am', moved.state === 'repair' ? 'Перенос не доделан: нажми «Починить» в списке «Перенесено со ссылкой».'
+                                                                       : 'Уже перенесена со ссылкой: см. «Перенесено со ссылкой».'));
     else if (r.reloc_ok){
       if (r.method !== 'junction') more.appendChild(el('div', 'am', 'Или проще: Репетитор сам перенесёт папку на HDD и оставит на старом месте ссылку, переустанавливать ничего не нужно.'));
+      if (r.reloc_admin) more.appendChild(el('div', 'am', 'Папка в Program Files: для ссылки и для удаления старой копии Windows спросит права администратора (в её окне будет «Python»: на нём работает Репетитор).'));
       const b = el('button', 'btn primary', 'Перенести со ссылкой'); b.type = 'button';
       b.title = 'Репетитор сам перенесёт папку на HDD и оставит ссылку: переустанавливать не нужно';
       b.onclick = () => rlOpen(r.location, r.name, 'program'); more.appendChild(b);

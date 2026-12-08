@@ -548,6 +548,75 @@ api._reloc_recover()
 stt = api.reloc_state()
 check("after a crash: fixed on start and told once", stt["notes"] and "прервался" in stt["notes"][0]
       and not api.reloc_state()["notes"])
+
+# этап 5в: Program Files через помощника с правами администратора, «Починить», «снова на SSD»
+PFR = RT / "C" / "Program Files"
+blender = PFR / "Blender Foundation" / "Blender"
+(blender / "bin").mkdir(parents=True)
+(blender / "blender.exe").write_bytes(b"b" * 3000)
+(blender / "bin" / "core.dll").write_bytes(b"c" * 500)
+locked = RT / "C" / "Games" / "Locked"
+locked.mkdir(parents=True)
+pf_scope = lambda: relocate.Scope(os.environ["USERPROFILE"], str(tutor.APP_DIR), [], pf=[str(PFR)], root=str(RT / "C"),
+                                  installed=[str(blender), str(locked)], services=[],
+                                  protected=lambda p: relocate.inside(p, PFR) or relocate.inside(p, locked),
+                                  windir=str(RT / "C" / "Windows"))
+saved_scope = api._reloc_scope
+api._reloc_scope = pf_scope
+uac_calls = []
+
+
+def fake_uac(op, args, progress=None, stop=None):
+    uac_calls.append(op)
+    d = tempfile.mkdtemp(prefix="rep-api-uac-")
+    try:
+        job = os.path.join(d, "job.json")
+        relocate._write_json(job, {"op": op, "args": args})
+        relocate.helper_main([job], scope=pf_scope(), linker=relocate.PosixLinker())
+        res = relocate._read_json(os.path.join(d, "result.json")) or {}
+        if not res.get("ok"):
+            raise relocate.RelocError(res.get("error") or "помощник не справился")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+api._relocator.elevate = fake_uac
+plb = api.reloc_plan(str(blender), "Blender", "program")
+check("Program Files: the plan says Windows will ask for admin rights", plb.get("ok") and plb.get("admin") is True, str(plb))
+check("disk C: a folder only admins can change: refused with the reason", "защищена" in api.reloc_plan(str(locked)).get("error", ""))
+win.calls.clear()
+stb = api.reloc_start(plb["src"], plb["dst"], "Blender", "program")
+done = wait_reloc(['"linked"'])
+check("Program Files: moved through the helper; the window shows it is waiting for Windows",
+      stb.get("ok") and done and os.path.islink(blender) and uac_calls == ["link"]
+      and any("relocProgress" in c and '"admin"' in c for c in win.calls), str(done)[-300:])
+bid = stb["id"]
+win.calls.clear()
+api.reloc_confirm(bid)
+wait_reloc(['"done"'])
+check("«works» in Program Files: the helper deleted the old copy", uac_calls[-1] == "delete_old"
+      and api._relocator.get(bid)["state"] == "done")
+check("nothing to fix: said so", "нечего" in api.reloc_fix(bid).get("error", ""))
+rec_b = api._relocator.get(bid)
+os.makedirs(rec_b["old"])
+api._relocator._set(rec_b, "done", fix="delete_old", after_fix="done", freed=0)
+win.calls.clear()
+check("«Починить» starts", api.reloc_fix(bid).get("ok"))
+wait_reloc(['"done"'])
+check("«Починить»: finished by the helper, space counted", not os.path.exists(rec_b["old"]) and not rec_b.get("fix")
+      and rec_b["freed"] == rec_b["size"])
+api._mouse_running = True
+check("«Починить» is blocked while the mouse works", "мышкой" in api.reloc_fix(bid).get("error", ""))
+api._mouse_running = False
+os.unlink(blender)
+(blender / "bin").mkdir(parents=True)  # программа обновилась и создала свою папку заново
+stt = api.reloc_state()
+rb = next(x for x in stt["records"] if x["id"] == bid)
+check("«снова на SSD»: found when the panel opens, the HDD copy offered for cleaning", rb["state"] == "stale"
+      and rb.get("dst_exists") and any("снова на SSD" in n for n in stt["notes"]))
+plb2 = api.reloc_plan(str(blender), "Blender", "program")
+check("moving it again: the plan mentions the old HDD copy", plb2.get("stale") == [rec_b["dst"]], str(plb2.get("stale")))
+api._reloc_scope = saved_scope
 api._hdd_letters = saved_hdd
 if old_profile is None:
     os.environ.pop("USERPROFILE", None)

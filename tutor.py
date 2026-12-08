@@ -1960,12 +1960,16 @@ class Api:
                                                      "size", "last_used", "last_src", "services", "drivers", "anticheat",
                                                      "appid")}
                             | {"last_text": mover.last_text(it), "pin_key": mover.pin_key(it)} | r)
-            for row in rows:  # можно ли перенести со ссылкой (этап 5б: папки в профиле)
-                ok, why = self._reloc_place(row.get("location") or "") if row.get("location") else (False, "")
-                row["reloc_ok"], row["reloc_why"] = ok and row.get("kind") == "program", why
+            scope = self._reloc_scope()  # можно ли перенести со ссылкой: сам или с правами администратора
+            for row in rows:
+                if row.get("kind") == "program" and row.get("location") and row.get("media") != "HDD":
+                    mode, why = self._reloc_place(row["location"], scope)
+                else:
+                    mode, why = "", ""
+                row["reloc_ok"], row["reloc_admin"], row["reloc_why"] = bool(mode), mode == "admin", why
             for c in (data.get("extras") or {}).get("caches", []):
-                ok, why = self._reloc_place(c.get("path") or "")
-                c["reloc_ok"], c["reloc_why"] = ok, why
+                mode, why = self._reloc_place(c.get("path") or "", scope)
+                c["reloc_ok"], c["reloc_admin"], c["reloc_why"] = bool(mode), mode == "admin", why
             rows.sort(key=lambda r: (-(r["freed"] or 0), -(r["size"] or 0)))
             sent = [mover.for_model(it) for it in cands] if data["has_hdd"] else []
             last = {"disks": data["disks"], "rows": rows, "target": target, "errors": res["errors"], "spent": spent,
@@ -2072,11 +2076,13 @@ class Api:
             return {"error": f"Не открылось: {e}"}
         return {"ok": True}
 
-    # ------------------------------------------------------------ перенос со ссылкой (этап 5б)
+    # ------------------------------------------------------------ перенос со ссылкой (этапы 5б и 5в)
     # Переносит только код, только по кнопке и после подтверждения; ИИ и агентные режимы сюда не дотягиваются.
+    # Папки в Program Files: шаги с правами администратора делает relohelper.py после окна Windows (UAC).
     def _reloc(self):
         if self._relocator is None:
-            self._relocator = relocate.Relocator(RELOC_PATH)
+            self._relocator = relocate.Relocator(RELOC_PATH, elevate=relocate.Elevator(str(APP_DIR / "relohelper.py"),
+                                                                                   hwnd=self._own))
         return self._relocator
 
     def _reloc_recover(self) -> None:
@@ -2085,9 +2091,18 @@ class Api:
         except Exception:
             log.exception("relocate recover")
 
-    def _reloc_place(self, src: str) -> tuple[bool, str]:
+    def _reloc_scope(self):
+        """Где и как можно переносить. Один на разбор: реестр (программы, службы) читается один раз."""
         known = [x for x in (safety.known_folder(g) for g in safety.KNOWN_FOLDERS.values()) if x]
-        return relocate.place_ok(src, os.environ.get("USERPROFILE", ""), str(APP_DIR), known)
+        return relocate.Scope(os.environ.get("USERPROFILE", ""), str(APP_DIR), known)
+
+    def _reloc_place(self, src: str, scope=None) -> tuple[str, str]:
+        """(«direct» | «admin» | «», почему нельзя)."""
+        try:
+            return (scope or self._reloc_scope()).mode(src)
+        except Exception as e:  # реестр или права папки не прочитались: тогда просто не переносим
+            log.exception("relocate scope")
+            return "", f"Не получилось проверить папку: {e}"
 
     def _hdd_letters(self) -> set[str]:
         last = self._mover.get("last")
@@ -2111,19 +2126,30 @@ class Api:
         return dst
 
     def reloc_state(self) -> dict:
-        notes, self._reloc_notes = self._reloc_notes, []
         r = self._reloc()
-        return {"records": r.public(), "notes": notes, "busy": r.busy()}
+        try:
+            found, issues = r.audit()  # «снова на SSD», HDD не подключён
+        except Exception:
+            log.exception("relocate audit")
+            found, issues = [], {}
+        notes, self._reloc_notes = self._reloc_notes + found, []
+        recs = r.public()
+        for x in recs:
+            if issues.get(x["id"]):
+                x["issue"] = issues[x["id"]]
+            if x["state"] == "stale":
+                x["dst_exists"] = os.path.isdir(x["dst"] or "")
+        return {"records": recs, "notes": notes, "busy": r.busy()}
 
     def reloc_plan(self, src: str, title: str = "", kind: str = "program") -> dict:
-        """Проверка перед переносом: можно ли, куда, сколько места. Ничего не меняет."""
+        """Проверка перед переносом: можно ли, куда, сколько места, нужны ли права администратора. Ничего не меняет."""
         block = self._clean_block()
         if block:
             return {"error": block}
         src = str(src or "").strip()
         kind = "cache" if kind == "cache" else "program"
-        ok, why = self._reloc_place(src)
-        if not ok:
+        mode, why = self._reloc_place(src)
+        if not mode:
             return {"error": why}
         dst = self._reloc_dst(src, kind)
         if not dst:
@@ -2131,28 +2157,35 @@ class Api:
         if mover.drive_of(dst) not in self._hdd_letters():
             return {"error": f"Папка для переноса ({dst}) не на HDD. Поправь её в настройках или тип диска."}
         chk = self._reloc().check(src, dst)
-        return chk | {"src": src, "dst": dst, "title": title or os.path.basename(src), "kind": kind}
+        stale = [x["dst"] for x in self._reloc().records if x["state"] == "stale" and relocate.norm(x["src"]) == relocate.norm(src)
+                 and os.path.isdir(x["dst"])]
+        return chk | {"src": src, "dst": dst, "title": title or os.path.basename(src), "kind": kind,
+                      "admin": mode == "admin", "stale": stale}
 
     def reloc_start(self, src: str, dst: str, title: str = "", kind: str = "program") -> dict:
         block = self._clean_block()
         if block:
             return {"error": block}
-        ok, why = self._reloc_place(str(src or ""))
-        if not ok:
+        mode, why = self._reloc_place(str(src or ""))
+        if not mode:
             return {"error": why}
         if mover.drive_of(str(dst or "")) not in self._hdd_letters():
             return {"error": "Папка для переноса не на HDD."}
         try:
-            rec = self._reloc().start(str(src), str(dst), str(title or ""), "cache" if kind == "cache" else "program")
+            rec = self._reloc().start(str(src), str(dst), str(title or ""), "cache" if kind == "cache" else "program",
+                                      admin=mode == "admin")
         except relocate.RelocError as e:
             return {"error": str(e)}
         threading.Thread(target=self._reloc_job, args=("run", rec["id"]), daemon=True).start()
         return {"ok": True, "id": rec["id"]}
 
+    def _reloc_progress(self, rid: str):
+        return lambda step, done, total, files: self._js("relocProgress", rid,
+                                                         {"step": step, "done": done, "total": total, "files": files})
+
     def _reloc_job(self, what: str, rid: str) -> None:
         r = self._reloc()
-        progress = lambda step, done, total, files: self._js("relocProgress", rid,
-                                                             {"step": step, "done": done, "total": total, "files": files})
+        progress = self._reloc_progress(rid)
         try:
             if what == "run":
                 r.run(rid, progress)
@@ -2160,6 +2193,8 @@ class Api:
                 r.confirm(rid, progress)
             elif what == "return":
                 r.give_back(rid, progress)
+            elif what == "fix":
+                r.fix(rid, progress)
         except (relocate.RelocError, OSError) as e:
             log.exception("relocate %s", what)
             rec = r.get(rid)
@@ -2187,10 +2222,13 @@ class Api:
         """«Не работает, верни как было». Работает и при выключенной уборке (это откат), но не при «Проведи мышкой»."""
         if self._mouse_running:
             return {"error": "Пока работает «Проведи мышкой», уборка ничего не удаляет и не переносит."}
+        rid = str(rid)
         try:
-            self._reloc().rollback(str(rid))
+            self._reloc().rollback(rid, self._reloc_progress(rid))
         except (relocate.RelocError, OSError) as e:
-            return {"error": str(e)}
+            rec = next((x for x in self._reloc().public() if x["id"] == rid), {})
+            self._js("relocDone", rid, rec | {"error_now": str(e)})
+            return {"error": str(e), "record": rec}
         rec = next((x for x in self._reloc().public() if x["id"] == rid), {})
         self._js("relocDone", rid, rec)
         return {"ok": True, "record": rec}
@@ -2206,6 +2244,19 @@ class Api:
         if self._reloc().busy():
             return {"error": "Уже идёт другой перенос, дождись его."}
         threading.Thread(target=self._reloc_job, args=("return", rec["id"]), daemon=True).start()
+        return {"ok": True}
+
+    def reloc_fix(self, rid: str) -> dict:
+        """«Починить»: доделать шаг, оставшийся после сбоя (в Program Files с окном прав администратора).
+        Как и откат, работает при выключенной уборке, но не при «Проведи мышкой»."""
+        if self._mouse_running:
+            return {"error": "Пока работает «Проведи мышкой», уборка ничего не удаляет и не переносит."}
+        rec = self._reloc().get(str(rid))
+        if not rec or not rec.get("fix"):
+            return {"error": "Здесь нечего чинить."}
+        if self._reloc().busy():
+            return {"error": "Уже идёт другой перенос, дождись его."}
+        threading.Thread(target=self._reloc_job, args=("fix", rec["id"]), daemon=True).start()
         return {"ok": True}
 
     def reloc_forget(self, rid: str) -> dict:
