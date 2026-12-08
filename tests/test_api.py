@@ -1051,6 +1051,9 @@ check("mover: rows sorted by freed space, HDD ones marked", last and [r["name"] 
 check("mover: what was sent is kept, progress reached the window", len(last["sent"]) == 2
       and any("moverProgress" in c for c in win.calls) and not api.mover_state()["running"])
 check("mover: open only known places", "Неизвестно" in api.mover_open("cmd.exe").get("error", ""))
+check("mover: a Steam game page only by a numeric id", "Неизвестно" in api.mover_open("steam_game", "570; calc").get("error", "")
+      and "Неизвестно" not in api.mover_open("steam_game", "570").get("error", ""))
+check("mover: folder properties only for a known folder", "Неизвестная папка" in api.mover_folder_props("nope").get("error", ""))
 check("mover: disks known at once from the last result", [d["letter"] for d in api.mover_disks()["disks"]] == ["C:", "D:"])
 r = api.mover_disk_type("c:", "HDD")
 check("disk type fixed by hand: saved, shown, a re-run is offered", r.get("rerun") and api._cfg["disk_types"] == {"C:": "HDD"}

@@ -200,6 +200,8 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .ctab{padding:6px 12px;border-radius:9px;border:1px solid var(--line);background:none;color:var(--muted);font-size:13px}
 .ctab.on{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .ctab span{font-size:11.5px;opacity:.8}
+#mvTabs{flex-wrap:wrap}
+#mvTabs .ctab{flex:0 0 auto;white-space:nowrap}
 .cpane[hidden]{display:none}
 .crow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .crow .btn{padding:6px 11px;font-size:12.5px}
@@ -296,6 +298,8 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .mvmore pre{white-space:pre-wrap;font-size:11.5px;background:var(--panel3);padding:8px;border-radius:8px;margin:6px 0}
 .mvmore .btn{margin-top:6px;padding:5px 10px;font-size:12.5px}
 .mvpins{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.mvtip .mvmore{padding:10px}
+.mvtip b{display:block;margin-bottom:4px}
 .vtag.move_hdd{background:rgba(88,190,120,.16);color:#6fd394;border-color:rgba(88,190,120,.45)}
 .vtag.keep_ssd{background:rgba(120,160,230,.15);color:#8fb2ee;border-color:rgba(120,160,230,.45)}
 .vtag.dont_touch{background:rgba(232,137,159,.15);color:#ec93a8;border-color:rgba(232,137,159,.5)}
@@ -2360,7 +2364,9 @@ const MV_RISK = {low: 'риск низкий', medium: 'риск средний'
 function mvHow(r, target){
   const dir = (target || 'D:\\Программы') + '\\' + r.name.replace(/[\\/:*?"<>|]/g, '');
   const T = {
-    steam_move: ['Steam → Библиотека → правой кнопкой по игре → Свойства → Установленные файлы → «Переместить папку установки» и выбери библиотеку на HDD.\nЕсли её ещё нет: Steam → Настройки → Хранилище → «Добавить диск».', 'steam', 'Открыть Steam'],
+    steam_move: r.appid
+      ? ['Кнопка ниже откроет страницу этой игры в Steam. Там шестерёнка (Управление) → Свойства → Установленные файлы → «Переместить папку установки» и выбери библиотеку на HDD.\nЕсли библиотеки на HDD ещё нет: Steam → Настройки → Хранилище → «Добавить диск».', 'steam_game', 'Открыть игру в Steam']
+      : ['Steam → Библиотека → правой кнопкой по игре → Свойства → Установленные файлы → «Переместить папку установки» и выбери библиотеку на HDD.\nЕсли её ещё нет: Steam → Настройки → Хранилище → «Добавить диск».', 'steam', 'Открыть Steam'],
     epic_move: ['Epic Games Launcher → Библиотека → «⋯» у игры → Управление → «Переместить» и выбери папку на HDD.', 'epic', 'Открыть Epic'],
     store_move: ['Параметры → Приложения → Установленные приложения → «⋯» у приложения → «Переместить» и выбери диск HDD.', 'store', 'Открыть Параметры'],
     reinstall: ['1. Проверь, где программа хранит твои файлы и настройки (проекты, пресеты), и сохрани их.\n2. Параметры → Приложения → удалить программу.\n3. Скачай установщик с сайта программы и при установке выбери папку на HDD, например:\n' + dir, 'apps', 'Открыть Параметры'],
@@ -2407,6 +2413,9 @@ function mvShow(last){
   const analyzed = last.rows.some(r => r.verdict === 'move_hdd' || r.verdict === 'keep_ssd' || r.verdict === 'dont_touch');
   $('#mvTotal').textContent = last.freed ? 'Если перенести всё из «Можно на HDD», на SSD освободится примерно ' + bytesText(last.freed)
     : !analyzed ? 'Советов пока нет: причина ниже.' : 'Переносить на HDD ничего не советую.';
+  const exAll = [...((last.extras || {}).folders || []), ...((last.extras || {}).caches || [])].filter(x => mvKind(last, x.drive) !== 'HDD');
+  const exSum = exAll.reduce((n, x) => n + (x.size || 0), 0);
+  if (exSum > 1024 ** 3) $('#mvTotal').textContent += '. Ещё ' + bytesText(exSum) + ' в папках пользователя и кэшах: вкладки ниже.';
   const errs = (last.errors || []).concat(last.stopped ? ['Остановлено: разобрано не всё.'] : []);
   $('#mvErr').hidden = !errs.length; $('#mvErrText').textContent = errs.join(' ');
   const sp = last.spent || {};
@@ -2415,14 +2424,79 @@ function mvShow(last){
   $('#mvSent').textContent = JSON.stringify(last.sent || [], null, 1);
   const order = ['move_hdd', 'keep_ssd', 'dont_touch', 'on_hdd', 'unknown'];
   const counts = {}; last.rows.forEach(r => { counts[r.verdict] = (counts[r.verdict] || 0) + 1; });
-  if (!counts[MV.tab]) MV.tab = order.find(v => counts[v]) || 'move_hdd';
+  const ex = last.extras || {};
+  const extraTabs = [['folders', 'Папки пользователя', (ex.folders || []).length], ['caches', 'Кэши и модели', (ex.caches || []).length],
+                     ['tips', 'Ещё советы', mvTips(last).length]].filter(x => x[2]);
+  if (!counts[MV.tab] && !extraTabs.some(x => x[0] === MV.tab)) MV.tab = order.find(v => counts[v]) || 'move_hdd';
   const tabs = $('#mvTabs'); tabs.innerHTML = '';
   order.filter(v => counts[v]).forEach(v => {
     const t = el('button', 'ctab' + (v === MV.tab ? ' on' : ''), MV_TITLE[v] + ' '); t.type = 'button'; t.dataset.mv = v;
     t.appendChild(el('span', '', '(' + counts[v] + ')')); t.onclick = () => { MV.tab = v; mvShow(MV.last); }; tabs.appendChild(t);
   });
+  extraTabs.forEach(([v, title, n]) => {
+    const t = el('button', 'ctab mvx' + (v === MV.tab ? ' on' : ''), title + ' '); t.type = 'button'; t.dataset.mv = v;
+    t.appendChild(el('span', '', '(' + n + ')')); t.onclick = () => { MV.tab = v; mvShow(MV.last); }; tabs.appendChild(t);
+  });
   const list = $('#mvList'); list.innerHTML = '';
-  last.rows.filter(r => r.verdict === MV.tab).forEach(r => list.appendChild(mvRow(r, last.target)));
+  if (MV.tab === 'folders') (ex.folders || []).forEach(f => list.appendChild(mvFolderRow(f, last)));
+  else if (MV.tab === 'caches') (ex.caches || []).forEach(c => list.appendChild(mvCacheRow(c, last)));
+  else if (MV.tab === 'tips') mvTips(last).forEach(t => list.appendChild(t));
+  else last.rows.filter(r => r.verdict === MV.tab).forEach(r => list.appendChild(mvRow(r, last.target)));
+}
+const mvKind = (last, letter) => ((last.disks || []).find(d => d.letter === letter) || {}).kind || '?';
+const mvSize = x => (x.partial ? 'не меньше ' : '') + bytesText(x.size);
+function mvExtraRow(title, sub, size, tag, tagCls){  // строка как у программ: название, размер, метка
+  const row = el('div', 'mvrow'), head = el('div', 'mvhead'), name = el('div');
+  name.appendChild(el('b', '', title)); name.appendChild(el('small', '', sub)); head.appendChild(name);
+  head.appendChild(el('span', 'num', size)); head.appendChild(el('span', 'num', ''));
+  head.appendChild(el('span', 'vtag ' + tagCls, tag));
+  const more = el('div', 'mvmore'); more.hidden = true;
+  head.onclick = () => { more.hidden = !more.hidden; };
+  row.appendChild(head); row.appendChild(more);
+  return [row, more];
+}
+function mvFolderRow(f, last){
+  const kind = mvKind(last, f.drive), onHdd = kind === 'HDD';
+  const [row, more] = mvExtraRow(f.title, f.drive + (kind !== '?' ? ' · ' + kind : ''), mvSize(f), onHdd ? 'Уже на HDD' : 'Можно на HDD',
+                                 onHdd ? 'on_hdd' : 'move_hdd');
+  more.appendChild(el('div', 'am', f.path));
+  if (onHdd){ more.appendChild(el('div', '', 'Эта папка уже на HDD.')); return row; }
+  if (f.onedrive){
+    more.appendChild(el('div', 'awarn', 'Эта папка синхронизируется с OneDrive: переносить её лучше в настройках OneDrive, а не через «Расположение».'));
+    return row;
+  }
+  const to = (last.target || 'D:').slice(0, 2) + '\\' + f.title;
+  more.appendChild(el('div', 'how', 'Windows переносит такую папку сама, вместе со всем содержимым, и все программы продолжают её находить:\n1. Кнопка ниже откроет свойства папки на вкладке «Расположение».\n2. «Переместить…» → выбери или создай папку на HDD, например ' + to + '.\n3. «Применить» и согласись перенести файлы.\nВернуть можно там же кнопкой «По умолчанию».'));
+  const b = el('button', 'btn', 'Открыть «Расположение»'); b.type = 'button';
+  b.onclick = () => api().mover_folder_props(f.key).then(x => x && x.error && toast(x.error, 4000));
+  more.appendChild(b);
+  return row;
+}
+function mvCacheRow(c, last){
+  const kind = mvKind(last, c.drive);
+  const [row, more] = mvExtraRow(c.title, c.drive + (kind !== '?' ? ' · ' + kind : ''), mvSize(c), kind === 'HDD' ? 'Уже на HDD' : 'Можно на HDD',
+                                 kind === 'HDD' ? 'on_hdd' : 'move_hdd');
+  more.appendChild(el('div', 'am', c.path));
+  if (kind !== 'HDD') more.appendChild(el('div', 'how', c.tip));
+  const b = el('button', 'btn', 'Открыть папку'); b.type = 'button'; b.onclick = () => api().clean_reveal(c.path);
+  more.appendChild(b);
+  return row;
+}
+function mvTips(last){  // общие советы: каждый карточкой с кнопкой туда, где это делается
+  const ex = last.extras || {}, out = [];
+  const tip = (title, text, what, label) => {
+    const row = el('div', 'mvrow mvtip'), box = el('div', 'mvmore');
+    box.appendChild(el('b', '', title)); box.appendChild(el('div', 'how', text));
+    if (what){ const b = el('button', 'btn', label); b.type = 'button'; b.onclick = () => api().mover_open(what).then(x => x && x.error && toast(x.error, 4000)); box.appendChild(b); }
+    row.appendChild(box); out.push(row);
+  };
+  tip('Куда ставить новое', 'Windows может сразу класть на HDD новые приложения из Microsoft Store, игры Xbox, документы, музыку, фото и видео: Параметры → Хранилище → «Место сохранения нового содержимого». То, что уже установлено, останется где было.', 'savelocations', 'Открыть настройку');
+  tip('Библиотека Steam на HDD', 'Чтобы ставить и переносить игры Steam на HDD, там нужна библиотека: Steam → Настройки → Хранилище → «Добавить диск» и выбери HDD. При установке новой игры Steam спросит, в какую библиотеку её поставить.', 'steam', 'Открыть Steam');
+  tip('Adobe Creative Cloud', 'В Creative Cloud: Настройки (шестерёнка) → Приложения → «Место установки». Выбери папку на HDD, и новые программы Adobe будут ставиться туда. Уже установленные переедут, если удалить их и поставить заново из Creative Cloud.', '', '');
+  if (ex.hiberfil > 512 * 1024 * 1024)
+    tip('Файл гибернации', 'Сейчас он занимает ' + bytesText(ex.hiberfil) + ' на ' + (ex.system_drive || 'C:') + '. Если ты не пользуешься гибернацией (спящий режим при этом остаётся), её можно выключить, и файл исчезнет: открой «Командную строку» от имени администратора и введи\npowercfg /h off\nВместе с ней выключится «быстрый запуск» Windows, компьютер будет включаться чуть дольше. Вернуть: powercfg /h on.', '', '');
+  tip('Контроль памяти', 'Windows умеет сама по расписанию чистить временные файлы, Корзину и старые загрузки: Параметры → Система → Память → «Контроль памяти». Там же видно, что занимает место.', 'storage', 'Открыть «Память»');
+  return out;
 }
 function mvDisks(disks){  // плашки дисков: тип можно поправить, если программа определила его неверно
   const dk = $('#mvDisks'); dk.innerHTML = '';
@@ -2481,10 +2555,12 @@ function mvRow(r, target){
     if (r.method !== 'steam_move' && r.method !== 'epic_move' && r.method !== 'comfy_models')
       more.appendChild(el('div', 'am', 'С HDD программа будет запускаться заметно медленнее.'));
     const h = mvHow(r, target);
+    if (/adobe/i.test(r.publisher || '') && (r.method === 'reinstall' || r.method === 'update_to_hdd'))
+      more.appendChild(el('div', 'how', 'Для программ Adobe проще так: в Creative Cloud открой Настройки (шестерёнка) → Приложения → «Место установки» и выбери папку на HDD. Потом удали программу и поставь заново из Creative Cloud: она встанет туда, и следующие обновления тоже.'));
     if (h){
       more.appendChild(el('div', 'how', h[0]));
       if (r.method === 'comfy_models') more.appendChild(el('pre', '', 'hdd:\n    base_path: ' + (target || 'D:\\').slice(0, 2).replace('\\', '') + '/ComfyUI-models/\n    checkpoints: checkpoints/\n    loras: loras/\n    vae: vae/'));
-      if (h[1]){ const b = el('button', 'btn', h[2]); b.type = 'button'; b.onclick = () => api().mover_open(h[1]).then(x => x && x.error && toast(x.error, 4000)); more.appendChild(b); }
+      if (h[1]){ const b = el('button', 'btn', h[2]); b.type = 'button'; b.onclick = () => api().mover_open(h[1], r.appid || null).then(x => x && x.error && toast(x.error, 4000)); more.appendChild(b); }
     }
     if (r.kind === 'comfyui' || r.kind === 'program'){ const b = el('button', 'btn', 'Открыть папку'); b.type = 'button'; b.style.marginLeft = '6px';
       b.onclick = () => api().clean_reveal(r.location); more.appendChild(b); }

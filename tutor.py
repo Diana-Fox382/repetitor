@@ -1888,6 +1888,7 @@ class Api:
             rows.sort(key=lambda r: (-(r["freed"] or 0), -(r["size"] or 0)))
             sent = [mover.for_model(it) for it in cands] if data["has_hdd"] else []
             last = {"disks": data["disks"], "rows": rows, "target": target, "errors": res["errors"], "spent": spent,
+                    "extras": data.get("extras") or {},
                     "freed": sum(r["freed"] or 0 for r in rows), "time": time.time(), "stopped": stop(), "sent": sent}
             self._mover["last"] = last
             self._js("moverDone", last)
@@ -1971,16 +1972,44 @@ class Api:
         return {"ok": True} | self.mover_disks()
 
     OPEN_URIS = {"store": "ms-settings:appsfeatures", "apps": "ms-settings:appsfeatures",
-                 "steam": "steam://open/games", "epic": "com.epicgames.launcher://"}
+                 "steam": "steam://open/games", "epic": "com.epicgames.launcher://",
+                 "savelocations": "ms-settings:savelocations", "storage": "ms-settings:storagesense"}
 
-    def mover_open(self, what: str) -> dict:
-        """Открыть нужное место: Параметры → Приложения, Steam или Epic. Только из списка."""
-        uri = self.OPEN_URIS.get(str(what))
+    def mover_open(self, what: str, arg=None) -> dict:
+        """Открыть нужное место: Параметры, Steam (можно сразу страницу игры), Epic. Только из списка."""
+        what = str(what)
+        if what == "steam_game":  # страница игры в библиотеке Steam: оттуда до «Переместить» два клика
+            appid = str(arg or "")
+            uri = f"steam://nav/games/details/{appid}" if appid.isdigit() and len(appid) <= 10 else ""
+        else:
+            uri = self.OPEN_URIS.get(what)
         if not uri:
             return {"error": "Неизвестно, что открыть."}
         try:
             os.startfile(uri)  # type: ignore[attr-defined]
         except Exception as e:
+            return {"error": f"Не открылось: {e}"}
+        return {"ok": True}
+
+    def mover_folder_props(self, key: str) -> dict:
+        """Свойства папки пользователя сразу на вкладке «Расположение»: там Windows сама переносит папку
+        на другой диск вместе с содержимым. Сам Репетитор ничего не переносит."""
+        last = self._mover.get("last") or {}
+        folder = next((f for f in (last.get("extras") or {}).get("folders", []) if f.get("key") == key), None)
+        if not folder:
+            return {"error": "Неизвестная папка."}
+        if sys.platform != "win32":
+            return {"error": "Это бывает только в Windows."}
+        try:
+            import ctypes
+            page = "Расположение" if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x19 else "Location"
+            ctypes.windll.ole32.CoInitializeEx(None, 2)  # окну свойств нужен COM в этом потоке
+            sh = ctypes.windll.shell32
+            sh.SHObjectProperties.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p]
+            if not sh.SHObjectProperties(None, 2, folder["path"], page):  # 2: SHOP_FILEPATH
+                os.startfile(folder["path"], "properties")  # type: ignore[call-arg]
+        except Exception as e:
+            log.exception("folder props")
             return {"error": f"Не открылось: {e}"}
         return {"ok": True}
 

@@ -34,10 +34,20 @@ LAST = {"disks": [{"letter": "C:", "kind": "SSD", "auto": "SSD", "manual": False
                    "model": "WDC WD40EZAX-00C8UB0", "bus": "SATA"}],
         "target": "D:\\Программы", "errors": [], "spent": {"in": 9000, "out": 1500, "cost": 0.31, "currency": "₽"},
         "time": 0, "stopped": False, "sent": [{"id": "0", "name": "The Witcher 3"}],
-        "rows": [row(0, "The Witcher 3", "move_hdd", "steam_move", 50 * G, "steam", last_text="12.03.2025"),
+        "extras": {"folders": [{"key": "downloads", "title": "Загрузки", "path": "C:\\Users\\Диана\\Downloads", "drive": "C:",
+                                "size": 40 * G, "partial": False, "onedrive": False},
+                               {"key": "documents", "title": "Документы", "path": "C:\\Users\\Диана\\OneDrive\\Документы",
+                                "drive": "C:", "size": 2 * G, "partial": True, "onedrive": True},
+                               {"key": "videos", "title": "Видео", "path": "D:\\Видео", "drive": "D:", "size": 90 * G,
+                                "partial": False, "onedrive": False}],
+                   "caches": [{"key": "huggingface", "title": "Модели и наборы Hugging Face", "path": "C:\\Users\\Диана\\.cache\\huggingface",
+                               "drive": "C:", "size": 25 * G, "partial": False, "tip": "Задай переменную среды HF_HOME.", "by_var": False}],
+                   "hiberfil": 13 * G, "system_drive": "C:"},
+        "rows": [row(0, "The Witcher 3", "move_hdd", "steam_move", 50 * G, "steam", last_text="12.03.2025", appid="292030"),
                  row(1, "Blender", "move_hdd", "reinstall", 3 * G),
                  row(2, "ComfyUI (модели)", "move_hdd", "comfy_models", 80 * G, "comfyui"),
                  row(3, "Calculator", "move_hdd", "store_move", None, "store"),
+                 row(7, "Adobe Animate 2019", "move_hdd", "reinstall", 2 * G, publisher="Adobe Inc."),
                  row(4, "Adobe Illustrator", "keep_ssd", size=5 * G, advisor_verdict="move_hdd",
                      guard={"verdict": "keep_ssd", "reason": "запускается каждый день"}),
                  row(5, "NVIDIA App", "dont_touch", notes=["У программы есть службы: NVIDIA Display. Такие не переносят."]),
@@ -59,7 +69,8 @@ window.pywebview = {api: {
     return {ok: true, rerun: true, disks}; },
   mover_start: async () => { CALLS.push(['start']); return {ok: true}; },
   mover_stop: async () => { CALLS.push(['stop']); return {ok: true}; },
-  mover_open: async w => { CALLS.push(['open', w]); return {ok: true}; },
+  mover_open: async (w, a) => { CALLS.push(a ? ['open', w, a] : ['open', w]); return {ok: true}; },
+  mover_folder_props: async k => { CALLS.push(['props', k]); return {ok: true}; },
   mover_pin: async (k, v) => { CALLS.push(['pin', k, v]);
     const last = JSON.parse(JSON.stringify(window.__last));
     last.rows.forEach(r => { if (r.pin_key === k){ if (v){ r.verdict = v; r.pinned = v; r.reason = 'Ты отметила сама: нужна на SSD.'; r.freed = 0; }
@@ -104,7 +115,8 @@ with sync_playwright() as p:
     pg.wait_for_timeout(100)
     r["done: disks with types and free space"] = ("SSD" in pg.inner_text("#mvDisks") and "HDD" in pg.inner_text("#mvDisks")
                                                   and "40 ГБ" in pg.inner_text("#mvDisks") and not pg.is_visible("#mvProg"))
-    r["total to free"] = "133 ГБ" in pg.inner_text("#mvTotal")
+    r["total to free, plus folders and caches"] = ("135 ГБ" in pg.inner_text("#mvTotal")
+                                                    and "Ещё 67 ГБ в папках пользователя и кэшах" in pg.inner_text("#mvTotal")), pg.inner_text("#mvTotal")
     sel = pg.evaluate("[...document.querySelectorAll('#mvDisks select')].map(s => [s.value, [...s.options].map(o => o.textContent)])")
     r["disk chips: detected type, model, a choice to fix"] = (sel == [["auto", ["SSD", "SSD (руками)", "HDD (руками)"]],
                                                                        ["auto", ["HDD", "SSD (руками)", "HDD (руками)"]]]
@@ -116,15 +128,17 @@ with sync_playwright() as p:
                                                                    and pg.is_visible("#mvNote") and "C:" in pg.inner_text("#mvNote")
                                                                    and "пересчитывать не придётся" in pg.inner_text("#mvNote"))
     tabs = pg.evaluate("[...document.querySelectorAll('#mvTabs .ctab')].map(t => t.textContent)")
-    r["tabs by verdict with counts"] = tabs == ["Можно на HDD (4)", "Оставить на SSD (1)", "Не трогать (1)", "Уже на HDD (1)"], str(tabs)
+    r["tabs by verdict with counts, then folders, caches, tips"] = tabs == [
+        "Можно на HDD (5)", "Оставить на SSD (1)", "Не трогать (1)", "Уже на HDD (1)", "Папки пользователя (3)",
+        "Кэши и модели (1)", "Ещё советы (5)"], str(tabs)
     names = pg.evaluate("[...document.querySelectorAll('#mvList .mvhead b')].map(b => b.textContent)")
-    r["rows of the tab, size and last run"] = (names[:2] == ["The Witcher 3", "Blender"] and len(names) == 4
+    r["rows of the tab, size and last run"] = (names[:2] == ["The Witcher 3", "Blender"] and len(names) == 5
                                                and "12.03.2025" in pg.inner_text("#mvList") and "размер ?" in pg.inner_text("#mvList"))
     pg.screenshot(path=str(OUT / "ui_mover.png"), full_page=True)
     pg.click("#mvList .mvrow:nth-child(1) .mvhead")
     first = pg.inner_text("#mvList .mvrow:nth-child(1)")
-    r["Steam: where to click, open Steam"] = "Переместить папку установки" in first and "Открыть Steam" in first
-    pg.click("#mvList .mvrow:nth-child(1) .btn:has-text('Открыть Steam')")
+    r["Steam: the game's own page"] = "Переместить папку установки" in first and "Открыть игру в Steam" in first
+    pg.click("#mvList .mvrow:nth-child(1) .btn:has-text('Открыть игру в Steam')")
     pg.click("#mvList .mvrow:nth-child(2) .mvhead")
     second = pg.inner_text("#mvList .mvrow:nth-child(2)")
     r["reinstall: steps with the target folder, slower start warned"] = ("D:\\Программы\\Blender" in second
@@ -135,9 +149,41 @@ with sync_playwright() as p:
     r["ComfyUI: two folders and a yaml sample"] = "extra_model_paths.yaml" in third and "base_path: D:/ComfyUI-models/" in third
     pg.click("#mvList .mvrow:nth-child(4) .mvhead")
     pg.click("#mvList .mvrow:nth-child(4) .btn:has-text('Открыть Параметры')")
-    r["buttons open only named places"] = [c for c in calls() if c[0] == "open"] == [["open", "steam"], ["open", "apps"],
+    pg.click("#mvList .mvrow:nth-child(5) .mvhead")
+    animate = pg.inner_text("#mvList .mvrow:nth-child(5)")
+    r["Adobe: install location in Creative Cloud suggested"] = "Creative Cloud" in animate and "«Место установки»" in animate
+    r["buttons open only named places"] = [c for c in calls() if c[0] == "open"] == [["open", "steam_game", "292030"], ["open", "apps"],
                                                                                       ["open", "store"]], str(calls())
     pg.screenshot(path=str(OUT / "ui_mover_open.png"), full_page=True)
+    pg.click("#mvTabs .ctab:has-text('Папки пользователя')")
+    pg.wait_for_timeout(100)
+    pg.click("#mvList .mvrow:nth-child(1) .mvhead")
+    f1 = pg.inner_text("#mvList .mvrow:nth-child(1)")
+    r["user folders: size, how Windows moves it, the Location button"] = ("40 ГБ" in f1 and "«Расположение»" in f1
+                                                                         and "D:\\Загрузки" in f1)
+    pg.click("#mvList .mvrow:nth-child(1) .btn:has-text('Открыть «Расположение»')")
+    pg.click("#mvList .mvrow:nth-child(2) .mvhead")
+    f2 = pg.inner_text("#mvList .mvrow:nth-child(2)")
+    pg.click("#mvList .mvrow:nth-child(3) .mvhead")
+    f3 = pg.inner_text("#mvList .mvrow:nth-child(3)")
+    r["OneDrive folder: through OneDrive; a folder already on HDD says so"] = ("OneDrive" in f2 and "не меньше 2,0 ГБ" in f2
+                                                                              and "Открыть «Расположение»" not in f2
+                                                                              and "Уже на HDD" in f3 and "уже на HDD" in f3)
+    r["Location opened for the right folder"] = ["props", "downloads"] in calls()
+    pg.click("#mvTabs .ctab:has-text('Кэши и модели')")
+    pg.click("#mvList .mvrow:nth-child(1) .mvhead")
+    c1 = pg.inner_text("#mvList .mvrow:nth-child(1)")
+    r["caches: size, where, how to redirect"] = "25 ГБ" in c1 and "HF_HOME" in c1 and ".cache" in c1
+    pg.click("#mvTabs .ctab:has-text('Ещё советы')")
+    tips = pg.inner_text("#mvList")
+    r["tips: new content place, Steam library, Creative Cloud, hibernation, Storage Sense"] = all(
+        x in tips for x in ("Место сохранения нового содержимого", "«Добавить диск»", "Creative Cloud", "13 ГБ", "powercfg /h off",
+                            "Контроль памяти"))
+    pg.click("#mvList .mvrow:nth-child(1) .btn:has-text('Открыть настройку')")
+    r["tip buttons open their place"] = ["open", "savelocations"] in calls()
+    pg.screenshot(path=str(OUT / "ui_mover_tips.png"), full_page=True)
+    pg.click("#mvTabs .ctab:has-text('Можно на HDD')")
+    pg.click("#mvList .mvrow:nth-child(2) .mvhead")
     pg.click("#mvList .mvrow:nth-child(2) .btn:has-text('Мне нужна на SSD')")
     pg.wait_for_timeout(150)
     r["her pin: saved and the program moves to «keep on SSD» at once"] = (["pin", "program:blender", "keep_ssd"] in calls()

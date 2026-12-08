@@ -370,6 +370,38 @@ mp2 = (Path(__file__).resolve().parents[1] / "mover_prompt.txt").read_text("utf-
 check("prompt: work tools with an unknown date stay on SSD, old versions are kept on purpose",
       "при неизвестной дате запуска keep_ssd" in mp2 and "старые версии часто держат нарочно" in mp2 and "—" not in mp2)
 
+# ---------------------------------------------------------------- папки пользователя, кэши, гибернация
+prof = T / "prof"
+for d in ("Downloads", "OneDrive/Документы", ".cache/huggingface/hub", "AppData/Local/pip/Cache", "AppData/Local/npm-cache",
+          "sys/pinokio/cache"):
+    (prof / d).mkdir(parents=True, exist_ok=True)
+(prof / "Downloads" / "big.iso").write_bytes(b"x" * 3000)
+(prof / ".cache" / "huggingface" / "hub" / "model.bin").write_bytes(b"x" * 9000)
+(prof / "AppData" / "Local" / "pip" / "Cache" / "w.whl").write_bytes(b"x" * 10)
+(prof / "sys" / "hiberfil.sys").write_bytes(b"x" * 777)
+envx = {"USERPROFILE": str(prof), "LOCALAPPDATA": str(prof / "AppData" / "Local"), "APPDATA": str(prof / "AppData" / "Roaming"),
+        "SystemDrive": str(prof / "sys")}
+knownx = {"downloads": str(prof / "Downloads"), "documents": str(prof / "OneDrive" / "Документы"), "videos": str(prof / "нет")}
+old_min = mover.CACHE_MIN
+mover.CACHE_MIN = 100
+ex = mover.extras(env=envx, known=knownx)
+mover.CACHE_MIN = old_min
+check("user folders: sizes, missing skipped, OneDrive noticed", [(f["key"], f["size"], f["onedrive"]) for f in ex["folders"]]
+      == [("downloads", 3000, False), ("documents", 0, True)], str(ex["folders"]))
+check("caches: found by their usual places, tiny ones hidden, biggest first", [c["key"] for c in ex["caches"]] == ["huggingface"]
+      and ex["caches"][0]["size"] == 9000 and "HF_HOME" in ex["caches"][0]["tip"], str(ex["caches"]))
+check("hibernation file size read from the folder list", ex["hiberfil"] == 777)
+envx["HF_HOME"] = str(prof / "Downloads")
+mover.CACHE_MIN = 100
+ex2 = mover.extras(env=envx, known={})
+mover.CACHE_MIN = old_min
+hf = [c for c in ex2["caches"] if c["key"] == "huggingface"]
+check("a cache variable is shown, and the old cache in the usual place too", len(hf) == 2
+      and [c["path"] for c in hf if c["by_var"]] == [str(prof / "Downloads")])
+check("expand: missing variable gives nothing, the system drive gets its root", mover.expand(("NOPE", "x"), {}) == ""
+      and mover.expand(("SystemDrive", "pinokio"), {"SystemDrive": "C:"}) == os.path.join("C:" + os.sep, "pinokio"))
+check("measure: out of time counts as partial", mover.measure_dir(str(prof), time.monotonic() - 1)[1] is False)
+
 # ---------------------------------------------------------------- ComfyUI
 (T / "AI" / "ComfyUI_windows_portable" / "ComfyUI" / "models").mkdir(parents=True)
 (T / "Other" / "ComfyUI").mkdir(parents=True)  # без папки models: не она

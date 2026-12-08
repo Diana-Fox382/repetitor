@@ -838,7 +838,14 @@ def collect(progress=lambda text: None, should_stop=lambda: False, size_budget: 
     progress("Смотрю, когда что запускалось…")
     ua = userassist()
     ua.update({k: max(v, ua.get(k, 0.0)) for k, v in bam_times().items()})
-    return finish(items, ds, kinds, svc, ua, progress, should_stop, size_budget, data_folders())
+    data = finish(items, ds, kinds, svc, ua, progress, should_stop, size_budget, data_folders())
+    progress("Смотрю папки пользователя, кэши и модели…")
+    try:
+        data["extras"] = extras(should_stop)
+    except Exception:
+        log.exception("mover extras")
+        data["extras"] = {}
+    return data
 
 
 def finish(items, ds, kinds, svc, ua, progress=lambda t: None, should_stop=lambda: False, size_budget=SIZE_BUDGET,
@@ -1057,6 +1064,127 @@ def advise(cfg: dict, prompts: dict, items: list[dict], progress=lambda t: None,
         results[it["id"]] = merge(it, adv_all.get(it["id"]), grd_all.get(it["id"]), mode != "off",
                                   it["id"] in guard_failed_ids)
     return {"results": results, "errors": notes + errors, "usage": usage}
+
+
+# ------------------------------------------------------------------ папки пользователя, кэши, гибернация
+# Не программы, а то, что Windows и программы умеют переносить сами (вкладка «Расположение», настройка
+# папки кэша, переменная среды). Только размеры и подсказки, ничего не меняется.
+USER_FOLDERS = (("downloads", "Загрузки"), ("videos", "Видео"), ("documents", "Документы"), ("pictures", "Изображения"),
+                ("desktop", "Рабочий стол"), ("music", "Музыка"))
+EXTRAS_BUDGET = 40.0  # секунд на размеры папок и кэшей вместе
+CACHE_MIN = 50 * 1024 ** 2
+
+# ключ, название, переменная среды (главнее мест по умолчанию), места по умолчанию (переменная и части пути), подсказка
+CACHES = (
+    ("huggingface", "Модели и наборы Hugging Face", "HF_HOME", (("USERPROFILE", ".cache", "huggingface"),),
+     "Сюда скачивают модели программы для нейросетей (Applio, Pinokio, ComfyUI и другие). Чтобы новые модели качались "
+     "на HDD, задай переменную среды HF_HOME с папкой на HDD (Пуск → «Изменение переменных среды текущего пользователя»). "
+     "Частые модели с HDD грузятся дольше."),
+    ("ollama", "Модели Ollama", "OLLAMA_MODELS", (("USERPROFILE", ".ollama", "models"),),
+     "Ollama берёт папку моделей из переменной среды OLLAMA_MODELS: задай её с папкой на HDD и перезапусти Ollama."),
+    ("lmstudio", "Модели LM Studio", "", (("USERPROFILE", ".lmstudio", "models"), ("USERPROFILE", ".cache", "lm-studio", "models")),
+     "В LM Studio папку моделей можно сменить в самой программе (раздел моделей, «папка моделей»)."),
+    ("pinokio", "Кэш Pinokio", "", (("SystemDrive", "pinokio", "cache"),),
+     "Кэш скачанного для приложений Pinokio. Папку Pinokio целиком можно сменить в его настройках, "
+     "но тогда приложения в нём придётся поставить заново."),
+    ("pip", "Кэш пакетов Python (pip)", "PIP_CACHE_DIR", (("LOCALAPPDATA", "pip", "Cache"),),
+     "Это только кэш: его можно очистить командой pip cache purge, нужное скачается заново. Или задай переменную "
+     "PIP_CACHE_DIR с папкой на HDD."),
+    ("conda", "Скачанные пакеты conda", "", (("USERPROFILE", "miniconda3", "pkgs"), ("USERPROFILE", "anaconda3", "pkgs"),
+                                              ("USERPROFILE", "miniforge3", "pkgs"),
+                                              ("SystemDrive", "pinokio", "bin", "miniforge", "pkgs")),
+     "Архивы уже установленных пакетов: их убирает команда conda clean --all, установленное при этом не ломается."),
+    ("npm", "Кэш npm", "", (("LOCALAPPDATA", "npm-cache"),),
+     "Это только кэш: npm cache clean --force очищает его, нужное скачается заново."),
+    ("adobe_media", "Кэш медиаданных Adobe", "", (("APPDATA", "Adobe", "Common", "Media Cache Files"),
+                                                 ("APPDATA", "Adobe", "Common", "Media Cache")),
+     "Premiere Pro и After Effects: Настройки → «Кэш медиаданных» → выбери папку на HDD; старый кэш там же удаляется "
+     "кнопкой «Удалить». Кэш потом создаётся заново."),
+)
+
+
+def expand(place: tuple, env: dict) -> str:
+    """("USERPROFILE", ".cache") → C:\\Users\\Диана\\.cache; если переменной нет, пусто."""
+    var, *parts = place
+    base = env.get(var)
+    if not base:
+        return ""
+    if var == "SystemDrive":
+        base = base.rstrip("\\/") + os.sep  # «C:» без черты значит текущую папку диска, а не корень
+    return os.path.join(base, *parts)
+
+
+def measure_dir(path: str, deadline: float) -> tuple[int, bool]:
+    """Размер папки без ссылок; не успели: (сколько насчитали, False)."""
+    total, stack = 0, [path]
+    while stack:
+        if time.monotonic() > deadline:
+            return total, False
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_symlink():
+                        continue
+                    st = e.stat(follow_symlinks=False)
+                    if getattr(st, "st_file_attributes", 0) & 0x400:
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    else:
+                        total += st.st_size
+                except OSError:
+                    continue
+    return total, True
+
+
+def system_file_size(root: str, name: str) -> int:
+    """Размер системного файла (hiberfil.sys) из списка папки: сам файл открыть нельзя, а в списке размер виден."""
+    try:
+        with os.scandir(root) as it:
+            for e in it:
+                if e.name.lower() == name.lower():
+                    return e.stat(follow_symlinks=False).st_size
+    except OSError:
+        pass
+    return 0
+
+
+def extras(should_stop=lambda: False, env=None, known=None, budget: float = EXTRAS_BUDGET) -> dict:
+    """Папки пользователя, кэши и модели нейросетей, файл гибернации: где лежат и сколько весят."""
+    env = env if env is not None else os.environ
+    if known is None:
+        import safety
+        known = {k: safety.known_folder(g) for k, g in safety.KNOWN_FOLDERS.items()}
+    deadline = time.monotonic() + budget
+    folders = []
+    for key, title in USER_FOLDERS:
+        path = known.get(key) or ""
+        if not path or not os.path.isdir(path) or should_stop():
+            continue
+        size, complete = measure_dir(path, deadline)
+        folders.append({"key": key, "title": title, "path": path, "drive": drive_of(path), "size": size,
+                        "partial": not complete, "onedrive": "onedrive" in path.lower()})
+    caches, seen = [], set()
+    for key, title, var, places, tip in CACHES:
+        paths = ([env[var]] if var and env.get(var) else []) + [expand(t, env) for t in places]
+        for path in paths:
+            norm = os.path.normcase(os.path.normpath(path)) if path else ""
+            if not path or norm in seen or not os.path.isdir(path) or should_stop():
+                continue
+            seen.add(norm)
+            size, complete = measure_dir(path, deadline)
+            if size >= CACHE_MIN:
+                caches.append({"key": key, "title": title, "path": path, "drive": drive_of(path), "size": size,
+                               "partial": not complete, "tip": tip, "by_var": bool(var and env.get(var) == path)})
+    caches.sort(key=lambda c: -c["size"])
+    root = (env.get("SystemDrive") or "C:").rstrip("\\/") + os.sep
+    return {"folders": folders, "caches": caches, "hiberfil": system_file_size(root, "hiberfil.sys"),
+            "system_drive": drive_of(root)}
 
 
 PIN_VERDICTS = ("keep_ssd", "move_hdd")
