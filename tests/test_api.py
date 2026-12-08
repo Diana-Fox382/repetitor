@@ -750,6 +750,36 @@ check("frame change needs a restart", "заново" in r.get("restart_note", ""
 check("icon for every theme", all(tutor.icon_path(t) and tutor.icon_path(t).name == f"{t}.ico" for t in tutor.THEMES))
 check("unknown theme icon falls back", tutor.icon_path("nope").name == "classic.ico")
 
+# ------------------------------------------------------------------ тема «Special for sis»: картинка за чатом
+from PIL import Image as _Img  # noqa: E402
+_d = WORK / "bg_src"; _d.mkdir(exist_ok=True)
+_Img.new("RGB", (3000, 1500), "#6b1420").save(_d / "big.jpg")
+_Img.new("RGBA", (40, 60), (200, 10, 20, 100)).save(_d / "see.png")
+(_d / "note.txt").write_text("не картинка", "utf-8")
+r = tutor.import_chat_bg(_d / "big.jpg")
+check("bg: big picture shrinks to 2000", r.get("w") == 2000 and r.get("h") == 1000 and tutor.BG_RE.fullmatch(r["url"] or ""), str(r))
+big_url = r["url"]
+r2 = tutor.import_chat_bg(_d / "see.png")
+check("bg: transparency stays png", r2.get("url", "").endswith(".png") and (tutor.UI_DIR / r2["url"]).is_file(), str(r2))
+check("bg: not a picture is refused", "не картинка" in tutor.import_chat_bg(_d / "note.txt").get("error", ""))
+check("bg: same picture, same name", tutor.import_chat_bg(_d / "big.jpg")["url"] == big_url)
+r = api.save_settings({"theme": "sis", "chat_bg": big_url, "plate_alpha": 7, "pixel_headings": False})
+check("sis: theme saved with look", r.get("theme") == "sis" and r.get("chat_bg") == big_url and r.get("plate_alpha") == 30
+      and r.get("pixel_headings") is False, str({k: r.get(k) for k in ("theme", "chat_bg", "plate_alpha", "pixel_headings")}))
+check("sis: unsaved copies cleaned on save", not (tutor.UI_DIR / r2["url"]).exists() and (tutor.UI_DIR / big_url).is_file())
+check("sis: settings form gets the look", api.get_settings()["chat_bg"] == big_url and api.get_settings()["plate_alpha"] == 30)
+for bad in ("../config.json", "bg/chat-zzz.jpg", "C:\\x.jpg", "bg/chat-000000000000.jpg"):
+    api.save_settings({"chat_bg": bad})
+    check(f"sis: foreign path refused {bad}", api._cfg["chat_bg"] == "" and api._info()["chat_bg"] == "")
+check("sis: dropped picture deleted", not (tutor.UI_DIR / big_url).exists())
+big_url = tutor.import_chat_bg(_d / "big.jpg")["url"]
+api.save_settings({"chat_bg": big_url, "plate_alpha": "abc"})
+check("sis: bad density is default", api._cfg["plate_alpha"] == 90 and api._info()["chat_bg"] == big_url)
+(tutor.UI_DIR / big_url).unlink()
+check("sis: missing file is no picture", api._info()["chat_bg"] == "")
+api.save_settings({"theme": "classic", "chat_bg": "", "pixel_headings": True})
+check("gitignore keeps pictures out", "ui/bg/" in (SRC / ".gitignore").read_text("utf-8"))
+
 # ------------------------------------------------------------------ обновления
 upd = tutor.updates
 orig = (upd.check, upd.download, upd.unpack, upd.launch_installer, upd.IS_WINDOWS)

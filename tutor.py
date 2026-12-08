@@ -26,6 +26,8 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
 TMP_DIR = UI_DIR / "tmp"
+BG_DIR = UI_DIR / "bg"  # картинка за чатом (тема «Special for sis»): своя копия, в git не попадает
+BG_RE = re.compile(r"bg/chat-[0-9a-f]{12}\.(?:jpg|png)")
 CONFIG_PATH = APP_DIR / "config.json"
 PROMPT_PATH = APP_DIR / "prompt.txt"
 VOICE_PROMPT_PATH = APP_DIR / "voice_prompt.txt"
@@ -45,8 +47,8 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
                 "answer_check",
-                "hdd_target_dir")
-THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
+                "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
+THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
     "classic": (True, "#222023", "#ece8ea", None),
@@ -54,9 +56,10 @@ THEME_CHROME = {
     "soft": (False, "#e8ebef", "#3c4250", None),
     "soft-mint": (False, "#e6e3dc", "#34322e", None),
     "clay": (True, "#2f4386", "#fff6e6", None),
+    "sis": (True, "#2a070c", "#e6d8b5", "#0b0304"),
 }
 # фон окна, пока страница ещё грузится: без вспышки чужого цвета
-WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4"}
+WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4", "sis": "#1a0508"}
 VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
                       "tts_engine", "fish_api_key", "fish_voice", "mic_silence_ms", "voice_gender")
@@ -1236,6 +1239,9 @@ class Api:
         out["spend"] = self._ledger.totals()
         out["cleanup_tools"] = self._cleanup_on()  # «авто» уже решено: в 1С выключено, в остальных режимах нет
         out["quarantine_days"] = self._q_days()
+        out["chat_bg"] = self._chat_bg()
+        out["plate_alpha"] = _clamp(self._cfg.get("plate_alpha", 90), 30, 100, 90, int)
+        out["pixel_headings"] = bool(self._cfg.get("pixel_headings", True))
         return out
 
     def save_settings(self, data: dict) -> dict:
@@ -1250,6 +1256,7 @@ class Api:
                                 or new["voice_enabled"] != self._cfg.get("voice_enabled"))
         self._cfg = new
         self._save_cfg()
+        clean_chat_bg(new.get("chat_bg", ""))
         self._load_prompts()  # программа могла смениться
         if hotkey_changed:
             self._restart_hotkey(push=False)
@@ -1357,6 +1364,22 @@ class Api:
         threading.Thread(target=self._say_when_ready, args=(TEST_PHRASE,), daemon=True).start()
         return {"ok": True}
 
+    def pick_chat_bg(self) -> dict:
+        """Картинка за чатом: выбор файла, своя копия в ui/bg (большую уменьшаем). В настройки она
+        попадёт по кнопке «Сохранить», до этого только показывается."""
+        dialog = getattr(getattr(webview, "FileDialog", None), "OPEN", None)
+        if dialog is None:
+            dialog = getattr(webview, "OPEN_DIALOG", 10)
+        try:
+            res = self._window.create_file_dialog(dialog, allow_multiple=False, file_types=(
+                "Картинки (*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif)", "Все файлы (*.*)"))
+        except Exception as e:
+            log.exception("file dialog")
+            return {"error": f"Не открылось окно выбора файла: {e}"}
+        if not res:
+            return {"cancel": True}
+        return import_chat_bg(Path(res[0] if isinstance(res, (list, tuple)) else res))
+
     def pick_voice_file(self, kind: str) -> dict:
         """Выбор файла .pth или .index: копируем его в папку voices."""
         ext = ".index" if kind == "index" else ".pth"
@@ -1396,8 +1419,13 @@ class Api:
                 continue
             v = data[k]
             if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
-                     "show_cost", "cleanup_tools"):
+                     "show_cost", "cleanup_tools", "pixel_headings"):
                 new[k] = bool(v)
+            elif k == "plate_alpha":
+                new[k] = _clamp(v, 30, 100, 90, int)
+            elif k == "chat_bg":  # только своя копия из ui/bg, которую выбрали через pick_chat_bg
+                v = str(v or "").strip()
+                new[k] = v if BG_RE.fullmatch(v) and (UI_DIR / v).is_file() else ""
             elif k == "quarantine_days":
                 new[k] = _clamp(v, 1, 365, 7, int)
             elif k == "guard_mode":
@@ -1494,7 +1522,14 @@ class Api:
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
             "maxed": self._maxed,
+            "chat_bg": self._chat_bg(),
+            "plate_alpha": _clamp(self._cfg.get("plate_alpha", 90), 30, 100, 90, int),
+            "pixel_headings": bool(self._cfg.get("pixel_headings", True)),
         }
+
+    def _chat_bg(self) -> str:
+        v = str(self._cfg.get("chat_bg") or "")
+        return v if BG_RE.fullmatch(v) and (UI_DIR / v).is_file() else ""
 
     def _voice_status(self) -> dict:
         if self._voice is None:
@@ -3052,6 +3087,53 @@ class Api:
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 
 
+BG_MAX = 2000  # сторона картинки за чатом: хватает на окно во весь экран при масштабе 200%
+
+
+def import_chat_bg(src: Path) -> dict:
+    """Копия картинки в ui/bg под именем по содержимому: chat-<хэш>.jpg (или .png, если есть прозрачность)."""
+    import hashlib
+    import io
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(src) as im:
+            im.load()
+            im = ImageOps.exif_transpose(im)
+            alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+            im = im.convert("RGBA" if alpha else "RGB")
+    except Exception as e:  # не картинка, битый файл или слишком огромная
+        log.info("chat bg: %s: %s", src, e)
+        return {"error": f"Это не картинка, которую я умею открыть: {src.name}."}
+    if max(im.size) > BG_MAX:
+        im.thumbnail((BG_MAX, BG_MAX), Image.LANCZOS)
+    buf = io.BytesIO()
+    if alpha:
+        im.save(buf, "PNG", optimize=True)
+    else:
+        im.save(buf, "JPEG", quality=92, optimize=True)
+    data = buf.getvalue()
+    name = f"chat-{hashlib.sha1(data).hexdigest()[:12]}.{'png' if alpha else 'jpg'}"
+    try:
+        BG_DIR.mkdir(parents=True, exist_ok=True)
+        (BG_DIR / name).write_bytes(data)
+    except OSError as e:
+        log.exception("chat bg write")
+        return {"error": f"Не получилось сохранить картинку: {e}"}
+    return {"url": f"bg/{name}", "w": im.width, "h": im.height}
+
+
+def clean_chat_bg(keep: str) -> None:
+    """В ui/bg лежат только наши копии картинок; оставляем ту, что в настройках."""
+    if not BG_DIR.is_dir():
+        return
+    for p in BG_DIR.glob("chat-*"):
+        if f"bg/{p.name}" != keep and BG_RE.fullmatch(f"bg/{p.name}"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
 def icon_path(theme: str) -> Path | None:
     """Значок в цветах темы (icons/<тема>.ico), запасной: классический."""
     for name in (theme, "classic"):
@@ -3156,6 +3238,7 @@ def main() -> None:
     shutil.rmtree(TMP_DIR, ignore_errors=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     api = Api()
+    clean_chat_bg(api._chat_bg())  # копии картинок, которые так и не сохранили
     api._pending_ask = list(ask or [])[:15]
     server = instance.Server(APP_DIR, api._ipc)
     set_app_id()

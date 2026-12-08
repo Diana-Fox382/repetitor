@@ -23,7 +23,7 @@ DEMO_IMG = Path("/mnt/user-data/uploads/feb0f6d3-image.png")
 img = core.fit_image(Image.open(DEMO_IMG), 1568, 1150000) if DEMO_IMG.exists() else Image.new("RGB", (1280, 800), "#555")
 img.save(UI / "tmp" / "demo.png")
 att = {"id": "demo", "url": "tmp/demo.png", "w": img.width, "h": img.height, "label": "окно «Adobe Illustrator»"}
-THEMES = ["classic", "glass", "soft", "soft-mint", "clay"]
+THEMES = ["classic", "glass", "soft", "soft-mint", "clay", "sis"]
 
 A1 = core.render_reply("Через **File → Export → Export As**. В списке форматов выбери PNG, отметь *Use Artboards*, "
                        "если нужен только холст, и нажми Export.", [])

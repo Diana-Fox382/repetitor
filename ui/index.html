@@ -527,8 +527,12 @@ body.voice .act[data-act=speak]{display:grid}
 .rstop[hidden]{display:none}
 .msg.user[data-badge]::before{content:attr(data-badge);font-size:11.5px;color:var(--muted);margin:0 2px 3px}
 .who .persona{color:var(--text);font-weight:600}
+.bgpick{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bgthumb{width:42px;height:56px;flex:none;border:1px solid var(--line);background:var(--panel2) center/cover no-repeat}
+.bgthumb.none{background-image:none}
 </style>
 <link rel="stylesheet" href="themes.css">
+<link rel="stylesheet" href="pixels.css">
 </head>
 <body>
 <div class="top">
@@ -780,8 +784,16 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f chk"><label><input type="checkbox" id="sHist"> Сохранять разговоры в историю</label>
       <small>Разговоры со снимками лежат у тебя на компьютере, в папке history. Если открыть репетитор в течение трёх часов, разговор продолжится; старые открываются кнопкой с часами вверху.</small></div>
     <div class="f"><label for="sTheme">Оформление</label>
-      <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option></select>
+      <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option><option value="sis">Special for sis</option></select>
       <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
+    <div class="sisonly">
+      <div class="f"><label>Картинка за чатом</label>
+        <div class="bgpick"><span class="bgthumb" id="sBgThumb"></span><button class="btn" id="sBgPick" type="button">Выбрать…</button><button class="btn" id="sBgClear" type="button">Убрать</button></div>
+        <small id="sBgNote">Картинка лежит у тебя на компьютере, в папке программы, и в GitHub не попадает. Без картинки за чатом пиксельный камень.</small></div>
+      <div class="f"><label for="sPlate">Плотность плашек: <span id="sPlateV"></span></label><input type="range" id="sPlate" min="30" max="100" step="5">
+        <small>Меньше: картинка сильнее просвечивает сквозь ответы, но читать труднее.</small></div>
+      <div class="f chk"><label><input type="checkbox" id="sPixHead"> Заголовки в ответах пиксельным шрифтом</label></div>
+    </div>
     <div class="f"><label for="sFrame">Рамка окна</label>
       <select id="sFrame"><option value="custom">Своя шапка в цветах темы</option><option value="system">Обычная рамка Windows</option></select>
       <small>Поменяется, когда репетитор запустится заново.</small></div>
@@ -1502,7 +1514,7 @@ const app = {
     $('#mchip').classList.toggle('show', !!key);
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
-  setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top);
+  setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
     document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
     document.body.classList.toggle('nocheck', S.info.answer_check === 'off');  // кнопку «Перепроверить» убрали в настройках
     $('#bJour').hidden = !S.info.journals;
@@ -1658,6 +1670,8 @@ async function openSettings(){
   $('#sGuardPin').value = price(s.guard_price_in); $('#sGuardPout').value = price(s.guard_price_out);
   $('#sHddDir').value = s.hdd_target_dir || '';
   $('#sAnsCheck').value = ['button', 'always', 'off'].indexOf(s.answer_check) >= 0 ? s.answer_check : 'button';
+  $('#sBgPick').dataset.bg = s.chat_bg || ''; $('#sPlate').value = s.plate_alpha || 90; $('#sPixHead').checked = s.pixel_headings !== false;
+  syncLook();
   shellSync();
   $('#sSpend').textContent = spendText(s.spend, Number(s.price_in) > 0 || Number(s.price_out) > 0);
   syncEngine(); syncGender();
@@ -1665,8 +1679,34 @@ async function openSettings(){
   renderVoiceStatus();
   $('#set').classList.add('open'); setTimeout(() => (s.base_url ? $('#sModel') : $('#sUrl')).focus(), 50);
 }
-const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay'];
+const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay', 'sis'];
 const PROGRAMS = ['illustrator', '1c', 'free'];
+// клетка пиксельной темы: целое число точек экрана при любом масштабе Windows, иначе пиксели расплываются
+function pixelGrid(){
+  const r = window.devicePixelRatio || 1, st = document.documentElement.style;
+  st.setProperty('--px', Math.max(1, Math.round(2 * r)) / r + 'px');
+  st.setProperty('--px3', Math.max(1, Math.round(3 * r)) / r + 'px');
+}
+pixelGrid(); window.addEventListener('resize', () => { if (pixelGrid.r !== window.devicePixelRatio){ pixelGrid.r = window.devicePixelRatio; pixelGrid(); } });
+// своё в теме «Special for sis»: картинка за чатом, плотность плашек, шрифт заголовков
+function applyLook(l){
+  const root = document.documentElement, bg = (l && l.chat_bg) || '';
+  root.style.setProperty('--chat-bg', bg ? 'url("' + bg + '")' : 'none');
+  root.classList.toggle('nobg', !bg);
+  const a = Math.min(100, Math.max(30, parseInt(l && l.plate_alpha, 10) || 90));
+  root.style.setProperty('--plate', String(a / 100));
+  root.classList.toggle('plainhead', !!l && l.pixel_headings === false);
+}
+const lookForm = () => ({chat_bg: $('#sBgPick').dataset.bg || '', plate_alpha: parseInt($('#sPlate').value, 10) || 90,
+                         pixel_headings: $('#sPixHead').checked});
+function syncLook(){  // поля темы видны только у неё; всё меняется сразу, сохраняется по «Сохранить»
+  document.querySelectorAll('.sisonly').forEach(e => e.style.display = $('#sTheme').value === 'sis' ? '' : 'none');
+  const l = lookForm();
+  $('#sPlateV').textContent = l.plate_alpha + '%';
+  $('#sBgThumb').style.backgroundImage = l.chat_bg ? 'url("' + l.chat_bg + '")' : '';
+  $('#sBgThumb').classList.toggle('none', !l.chat_bg); $('#sBgClear').disabled = !l.chat_bg;
+  applyLook(l);
+}
 function applyTheme(t){
   if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
@@ -1682,7 +1722,7 @@ function setSilence(ms){  // своё значение из config.json тоже
   }
   sel.value = v;
 }
-const closeSettings = () => { $('#set').classList.remove('open'); applyTheme(S.info.theme); };
+const closeSettings = () => { $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info); };
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
 const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
   voice_reply: $('#vReply').value, voice_auto_send: $('#vAuto').checked, rvc_model: $('#vModel').value,
@@ -1706,7 +1746,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           guard_model: $('#sGuardModel').value.trim(), guard_base_url: $('#sGuardUrl').value.trim(),
                           guard_api_key: $('#sGuardKey').value.trim(), guard_price_in: $('#sGuardPin').value.trim(),
                           guard_price_out: $('#sGuardPout').value.trim(), hdd_target_dir: $('#sHddDir').value.trim(),
-                          answer_check: $('#sAnsCheck').value}, voiceForm());
+                          answer_check: $('#sAnsCheck').value}, lookForm(), voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1752,7 +1792,18 @@ $('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSett
 $('#vRate').oninput = showRate;
 $('#vEngine').onchange = () => { syncEngine(); syncGender(); };
 ['#vGender', '#vSpk', '#vModel', '#vOn'].forEach(s => $(s).addEventListener('change', syncGender));
-$('#sTheme').onchange = () => applyTheme($('#sTheme').value);
+$('#sTheme').onchange = () => { applyTheme($('#sTheme').value); syncLook(); };
+$('#sPlate').oninput = syncLook; $('#sPixHead').onchange = syncLook;
+$('#sBgClear').onclick = () => { $('#sBgPick').dataset.bg = ''; syncLook(); };
+$('#sBgPick').onclick = async () => {
+  if (!api()) return;
+  const b = $('#sBgPick'); b.disabled = true;
+  try {
+    const r = await api().pick_chat_bg();
+    if (r && r.error) toast(r.error, 4500);
+    else if (r && r.url){ b.dataset.bg = r.url; syncLook(); }
+  } finally { b.disabled = false; }
+};
 $('#sClean').onchange = () => { $('#sClean').dataset.touched = '1'; };
 $('#sProgram').addEventListener('change', () => {  // пока метлу не трогали руками, она следует за программой
   if (!$('#sClean').dataset.touched) $('#sClean').checked = $('#sProgram').value !== '1c';

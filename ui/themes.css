@@ -869,3 +869,244 @@ html[data-theme^="soft"] .swchip.best,html[data-theme="clay"] .swchip.best{color
 html[data-theme^="soft"] .swchip.shot,html[data-theme^="soft"] .swchip.dark,html[data-theme^="soft"] .swchip.sim,
 html[data-theme="clay"] .swchip.shot,html[data-theme="clay"] .swchip.dark,html[data-theme="clay"] .swchip.sim{color:#b5455f;border-color:#d27d92}
 html[data-theme^="soft"] .swchip.blur,html[data-theme="clay"] .swchip.blur{color:#94641a;border-color:#c9a25a}
+
+/* ================================================================== SPECIAL FOR SIS */
+/* Картинка за чатом остаётся как есть, всё остальное собрано из пиксельных блоков: рамки рисует
+   border-image по клеточкам, фактуры кладутся плиткой 16x16, значки вырезаны маской (ui/pixels.css,
+   собирает tools/pixel_art.py). --px: одна клетка (2 px при обычном масштабе), --px3: клетка крупных
+   заголовков; скрипт в index.html подгоняет обе под масштаб экрана, чтобы пиксели не расплывались.
+   Размеры кнопок в чётных клетках: значок 12x12 встаёт в них ровно, пиксель в пиксель с рамкой. */
+@font-face{font-family:"Tiny5";src:url("fonts/Tiny5.ttf") format("truetype");font-weight:100 900;font-display:swap}
+html[data-theme="sis"]{
+  --px:2px; --px3:3px; --plate:.9; --chat-bg:none;
+  --bg:#1a0508; --panel:#2a070c; --panel2:#3d0a12; --panel3:#4a0d16; --line:#5c111c;
+  --text:#e6d8b5; --strong:#fff3d6; --muted:#b5a27c; --accent:#d8213a; --accent2:#ff8597; --ink:#f6eed6;
+  --danger:#ff7b7b; --ok:#a9d99b; --warn:#ffcf70;
+  --bone:#e6d8b5; --bone-hi:#fbf4df; --bone-lo:#a8956a; --blood:#b3122a; --black:#0b0304;
+  --pix:"Tiny5","Segoe UI",sans-serif; --tile:calc(var(--px) * 16) auto;
+  --b2:calc(var(--px) * 2) solid transparent; --b3:calc(var(--px) * 3) solid transparent;
+  color-scheme:dark;
+}
+html[data-theme="sis"] *,html[data-theme="sis"] *::before,html[data-theme="sis"] *::after{border-radius:0!important}
+html[data-theme="sis"] body{background:var(--bg);color:var(--text)}
+html[data-theme="sis"] img,html[data-theme="sis"] .annot,html[data-theme="sis"] .annot *{image-rendering:auto}
+html[data-theme="sis"] ::selection{background:#b3122a;color:#fff6e6}
+html[data-theme="sis"] :focus-visible{outline:var(--px) solid var(--bone);outline-offset:var(--px)}
+html[data-theme="sis"] ::-webkit-scrollbar{width:calc(var(--px) * 6);height:calc(var(--px) * 6)}
+html[data-theme="sis"] ::-webkit-scrollbar-track{background:rgba(5,1,2,.6)}
+html[data-theme="sis"] ::-webkit-scrollbar-thumb{border:0;background:var(--bone);
+  box-shadow:inset var(--px) var(--px) 0 var(--bone-hi),inset calc(var(--px) * -1) calc(var(--px) * -1) 0 var(--bone-lo)}
+
+/* пиксельные надписи: Tiny5 ровно 8 клеток в высоту, тень на одну клетку */
+html[data-theme="sis"] .brand,html[data-theme="sis"] .who,html[data-theme="sis"] .btn,html[data-theme="sis"] .onscreen,
+html[data-theme="sis"] .airun,html[data-theme="sis"] .aititle,html[data-theme="sis"] .f label,html[data-theme="sis"] .card h3,
+html[data-theme="sis"] .kbd,html[data-theme="sis"] .empty h2,html[data-theme="sis"] #toast,html[data-theme="sis"] .mchip button,
+html[data-theme="sis"] .vbar button,html[data-theme="sis"] .aifix,html[data-theme="sis"] .err button,html[data-theme="sis"] .ctab,
+html[data-theme="sis"] .cmenu button span,html[data-theme="sis"] .rhead b,html[data-theme="sis"] .rmode b,html[data-theme="sis"] .rstop,
+html[data-theme="sis"] .jtitle b,html[data-theme="sis"] .jall b,html[data-theme="sis"] .act.armed::after,
+html[data-theme="sis"]:not(.plainhead) .md h1,html[data-theme="sis"]:not(.plainhead) .md h2,
+html[data-theme="sis"]:not(.plainhead) .md h3,html[data-theme="sis"]:not(.plainhead) .md h4{
+  font-family:var(--pix);font-weight:400;font-size:calc(var(--px) * 8);line-height:1.25;letter-spacing:0;text-shadow:var(--px) var(--px) 0 rgba(0,0,0,.7)}
+
+/* кнопки: без встроенного отступа, иначе значок съезжает вправо */
+html[data-theme="sis"] .ib,html[data-theme="sis"] .send,html[data-theme="sis"] .wb{padding:0}
+/* камень: обычные кнопки */
+html[data-theme="sis"] .ib,html[data-theme="sis"] .btn,html[data-theme="sis"] .onscreen,html[data-theme="sis"] .send.stop,
+html[data-theme="sis"] .send:disabled,html[data-theme="sis"] .mchip button,html[data-theme="sis"] .vbar button,html[data-theme="sis"] .err button,
+html[data-theme="sis"] .ctab,html[data-theme="sis"] .rstop{
+  color:var(--bone);background:var(--t-stone) 0 0/var(--tile) padding-box;image-rendering:pixelated;
+  border:var(--b2);border-image:var(--f-stone) 2 / calc(var(--px) * 2) / 0 stretch;box-shadow:none}
+html[data-theme="sis"] .ib:hover,html[data-theme="sis"] .btn:hover,html[data-theme="sis"] .onscreen:hover,html[data-theme="sis"] .send.stop:hover,
+html[data-theme="sis"] .mchip button:hover,html[data-theme="sis"] .vbar button:hover,html[data-theme="sis"] .err button:hover,
+html[data-theme="sis"] .ctab:hover,html[data-theme="sis"] .rstop:hover{border-image-source:var(--f-stone-hi);color:var(--bone-hi);background-color:transparent}
+html[data-theme="sis"] .ib:active,html[data-theme="sis"] .ib.on,html[data-theme="sis"] .btn:active,html[data-theme="sis"] .onscreen:active,
+html[data-theme="sis"] .ctab.on{border-image-source:var(--f-stone-down);background-image:var(--t-deep)}
+html[data-theme="sis"] .btn:disabled{opacity:.55;border-image-source:var(--f-stone)}
+/* кровь: главное действие */
+html[data-theme="sis"] .send,html[data-theme="sis"] .btn.primary,html[data-theme="sis"] .airun{
+  color:var(--bone-hi);background:var(--t-blood) 0 0/var(--tile) padding-box;image-rendering:pixelated;
+  border:var(--b2);border-image:var(--f-blood) 2 / calc(var(--px) * 2) / 0 stretch;box-shadow:none}
+html[data-theme="sis"] .send:hover:not(:disabled),html[data-theme="sis"] .btn.primary:hover,html[data-theme="sis"] .airun:hover:not(:disabled){
+  border-image-source:var(--f-blood-hi);filter:none}
+html[data-theme="sis"] .send:active:not(:disabled),html[data-theme="sis"] .btn.primary:active,html[data-theme="sis"] .airun:active{border-image-source:var(--f-blood-down)}
+/* кость: светлые кнопки */
+html[data-theme="sis"] .aifix{color:#2a070c;text-shadow:none;background:var(--t-bone) 0 0/var(--tile) padding-box;image-rendering:pixelated;
+  border:var(--b2);border-image:var(--f-bone) 2 / calc(var(--px) * 2) / 0 stretch}
+
+/* значки: свои пиксельные вместо линейных */
+html[data-theme="sis"] .ib>svg.i,html[data-theme="sis"] .send>svg,html[data-theme="sis"] .wb>svg{display:none}
+html[data-theme="sis"] .ib::before,html[data-theme="sis"] .send::before,html[data-theme="sis"] .wb::before{
+  content:"";width:calc(var(--px) * 12);height:calc(var(--px) * 12);background:currentColor;
+  -webkit-mask:var(--ico) center/100% 100% no-repeat;mask:var(--ico) center/100% 100% no-repeat}
+html[data-theme="sis"] .ib:active::before,html[data-theme="sis"] .send:active:not(:disabled)::before{transform:translateY(var(--px))}
+html[data-theme="sis"] #bSnap{--ico:var(--i-snap)} html[data-theme="sis"] #bMic{--ico:var(--i-mic)} html[data-theme="sis"] #bHist{--ico:var(--i-hist)}
+html[data-theme="sis"] #bNew{--ico:var(--i-new)} html[data-theme="sis"] #bPin{--ico:var(--i-pin)} html[data-theme="sis"] #bSet{--ico:var(--i-set)}
+html[data-theme="sis"] #bJour{--ico:var(--i-jour)} html[data-theme="sis"] #bClean{--ico:var(--i-clean)} html[data-theme="sis"] #bRate{--ico:var(--i-rate)}
+html[data-theme="sis"] #bVoice{--ico:var(--i-voice)} html[data-theme="sis"] #bVoice.muted{--ico:var(--i-muted)}
+html[data-theme="sis"] .send{--ico:var(--i-send)} html[data-theme="sis"] .send.stop{--ico:var(--i-stop)}
+html[data-theme="sis"] #wMin{--ico:var(--i-min)} html[data-theme="sis"] #wMax{--ico:var(--i-max)} html[data-theme="sis"] #wClose{--ico:var(--i-close)}
+html[data-theme="sis"] body.maxed #wMax{--ico:var(--i-restore)}
+html[data-theme="sis"] #bRate.standing::before{display:none}
+html[data-theme="sis"] #bRate.standing{border-image-source:var(--f-blood)}
+html[data-theme="sis"] #bRate .roff{border:var(--px) solid var(--black);background:var(--bone);color:#2a070c;font-family:var(--pix)}
+html[data-theme="sis"] #bRate .roff:hover{background:var(--blood);color:#fff}
+html[data-theme="sis"] .ib.on{color:#ff6b7e}
+html[data-theme="sis"] .ib.muted{color:#8f7f60}
+html[data-theme="sis"] .ib.mic.listening{color:#fff6e6;background-image:var(--t-blood);border-image-source:var(--f-blood);animation:sispulse 1s steps(2) infinite}
+html[data-theme="sis"] .ib.mic.recognizing{color:#ff6b7e;background-image:var(--t-deep)}
+@keyframes sispulse{50%{border-image-source:var(--f-blood-hi)}}
+
+/* шапка: камень, снизу чёрный шов; кнопки 18 клеток, внутри ровно 14 */
+html[data-theme="sis"] .top{gap:calc(var(--px) * 2);padding:calc(var(--px) * 3) calc(var(--px) * 3) calc(var(--px) * 3) calc(var(--px) * 5);
+  border:0;border-bottom:var(--px) solid var(--black);background:var(--t-stone) 0 0/var(--tile);image-rendering:pixelated;
+  box-shadow:inset 0 calc(var(--px) * -1) 0 #25060b,inset 0 var(--px) 0 #6b1824}
+html[data-theme="sis"] .brand{color:var(--bone);gap:calc(var(--px) * 4);min-width:0}
+html[data-theme="sis"] .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-theme="sis"] .brand b{flex:none;width:calc(var(--px) * 12);height:calc(var(--px) * 12);background:var(--bone);box-shadow:none;
+  -webkit-mask:var(--i-skull) center/100% 100% no-repeat;mask:var(--i-skull) center/100% 100% no-repeat}
+html[data-theme="sis"] .ib{width:calc(var(--px) * 18);height:calc(var(--px) * 18)}
+html[data-theme="sis"] .wctl{border-left:var(--px) solid var(--black);padding-left:calc(var(--px) * 3);gap:var(--px)}
+html[data-theme="sis"] .wb{width:calc(var(--px) * 16);height:calc(var(--px) * 16);color:var(--bone);border:var(--b2);background:transparent}
+html[data-theme="sis"] .wb:hover{background:var(--t-stone) 0 0/var(--tile) padding-box;border-image:var(--f-stone) 2 / calc(var(--px) * 2) / 0 stretch;color:var(--bone-hi)}
+html[data-theme="sis"] .wb.close:hover{background:var(--t-blood) 0 0/var(--tile) padding-box;border-image:var(--f-blood) 2 / calc(var(--px) * 2) / 0 stretch;color:#fff6e6}
+
+/* лента: картинка за чатом как есть, сообщения внутри её рамки; без картинки пиксельный камень */
+html[data-theme="sis"] #log{padding:calc(var(--px) * 8) 7% calc(var(--px) * 5);background:var(--chat-bg) center top/cover no-repeat,#1a0508;image-rendering:auto}
+html[data-theme="sis"].nobg #log{background:var(--t-deep) 0 0/var(--tile);image-rendering:pixelated}
+html[data-theme="sis"] .msg{margin-bottom:calc(var(--px) * 9)}
+html[data-theme="sis"] .dropping #log{outline:calc(var(--px) * 2) dashed var(--bone);outline-offset:calc(var(--px) * -4)}
+
+/* пустой экран: плашка внизу, чтобы картинку было видно */
+html[data-theme="sis"] #log:has(>.empty){display:flex;flex-direction:column}
+html[data-theme="sis"] .empty{margin:auto auto 0;max-width:calc(var(--px) * 190);padding:calc(var(--px) * 7) calc(var(--px) * 8) calc(var(--px) * 3);
+  color:var(--text);font-size:13px;line-height:1.5;background:rgba(12,3,5,var(--plate)) padding-box;
+  border:var(--b3);border-image:var(--f-plate) 3 / calc(var(--px) * 3) / 0 stretch}
+html[data-theme="sis"] .empty h2{font-size:calc(var(--px3) * 8);line-height:1.1;color:var(--bone-hi);text-shadow:var(--px3) var(--px3) 0 #000;margin-bottom:calc(var(--px) * 6)}
+html[data-theme="sis"] .empty p{margin-bottom:calc(var(--px) * 4)}
+html[data-theme="sis"] .kbd{padding:0 calc(var(--px) * 2);color:#2a070c;text-shadow:none;line-height:calc(var(--px) * 9);
+  background:var(--t-bone) 0 0/var(--tile) padding-box;image-rendering:pixelated;border:var(--b2);border-image:var(--f-bone) 2 / calc(var(--px) * 2) / 0 stretch}
+
+/* сообщения: вопрос на костяной плашке, ответ на тёмной, имя табличкой над ним */
+html[data-theme="sis"] .bubble{max-width:88%;padding:calc(var(--px) * 3) calc(var(--px) * 6);color:#2a070c;font-weight:600;
+  background:var(--t-bone) 0 0/var(--tile) padding-box;image-rendering:pixelated;border:var(--b2);border-image:var(--f-bone) 2 / calc(var(--px) * 2) / 0 stretch}
+html[data-theme="sis"] .msg.user.progress .bubble{border-image-source:var(--f-bone-hi)}
+html[data-theme="sis"] .thumbs img,html[data-theme="sis"] .att img{border:var(--px) solid var(--bone);box-shadow:0 0 0 var(--px) var(--black)}
+html[data-theme="sis"] .att button{border:var(--px) solid var(--black);background:var(--bone);color:#2a070c}
+html[data-theme="sis"] .who{width:fit-content;gap:calc(var(--px) * 3);margin:0 0 calc(var(--px) * 2);padding:var(--px) calc(var(--px) * 4) var(--px) calc(var(--px) * 3);
+  color:var(--bone);background:rgba(8,2,3,max(.7,var(--plate)))}
+html[data-theme="sis"] .who b{width:calc(var(--px) * 6);height:calc(var(--px) * 6);background:var(--bone);
+  -webkit-mask:var(--i-skull6) center/100% 100% no-repeat;mask:var(--i-skull6) center/100% 100% no-repeat}
+html[data-theme="sis"] .who .persona{color:var(--muted)}
+html[data-theme="sis"] .msg.ai .body{padding:calc(var(--px) * 5) calc(var(--px) * 7);background:rgba(16,4,7,var(--plate)) padding-box;
+  border:var(--b3);border-image:var(--f-plate) 3 / calc(var(--px) * 3) / 0 stretch}
+html[data-theme="sis"] .typing span{width:calc(var(--px) * 3);height:calc(var(--px) * 3);background:var(--accent);animation-timing-function:steps(2)}
+html[data-theme="sis"] .note,html[data-theme="sis"] .cost{color:var(--muted)}
+html[data-theme="sis"] .acts{gap:var(--px)}
+html[data-theme="sis"] .act{color:var(--bone);background:rgba(8,2,3,.78)}
+html[data-theme="sis"] .act svg{stroke-linecap:square;stroke-linejoin:miter}
+html[data-theme="sis"] .act:hover{background:#0b0304;color:var(--bone-hi);box-shadow:inset 0 0 0 var(--px) var(--bone-lo)}
+html[data-theme="sis"] .act.armed,html[data-theme="sis"] .act.armed:hover{background:var(--blood);color:#fff6e6;box-shadow:inset 0 0 0 var(--px) #0b0304}
+html[data-theme="sis"] .act.done{color:var(--ok)}
+html[data-theme="sis"] .editbox textarea{background:var(--t-slot) 0 0/var(--tile) padding-box}
+html[data-theme="sis"] .err{border-color:var(--accent);background:rgba(40,6,10,var(--plate))}
+
+/* разметка ответа */
+html[data-theme="sis"] .md strong{color:var(--strong)}
+html[data-theme="sis"] .md h1,html[data-theme="sis"] .md h2,html[data-theme="sis"] .md h3,html[data-theme="sis"] .md h4{color:var(--bone-hi)}
+html[data-theme="sis"] .md h1::before,html[data-theme="sis"] .md h2::before,html[data-theme="sis"] .md h3::before{content:"";display:inline-block;
+  width:calc(var(--px) * 3);height:calc(var(--px) * 3);margin-right:calc(var(--px) * 3);vertical-align:.15em;background:var(--accent);box-shadow:var(--px) var(--px) 0 #000}
+html[data-theme="sis"] .md a{color:var(--accent2)}
+html[data-theme="sis"] .md code{border:0;padding:0 calc(var(--px) * 2);background:#33090f;color:#ffd9b0;box-shadow:inset 0 calc(var(--px) * -1) 0 #000}
+html[data-theme="sis"] .md pre,html[data-theme="sis"] .aiscript pre{background:#0b0304;border:var(--px) solid #3a0a10;box-shadow:inset var(--px) var(--px) 0 #000}
+html[data-theme="sis"] .md pre code{background:none;box-shadow:none;padding:0}
+html[data-theme="sis"] .md blockquote{border-left:calc(var(--px) * 2) solid var(--accent);color:#d8c9a6;background:rgba(179,18,42,.12)}
+html[data-theme="sis"] .md li::marker,html[data-theme="sis"] .ailog li::marker{color:var(--accent)}
+html[data-theme="sis"] .md hr{height:calc(var(--px) * 7);border:0;margin:1em 0;background:var(--wire) 0 0/calc(var(--px) * 16) calc(var(--px) * 7) repeat-x;image-rendering:pixelated}
+html[data-theme="sis"] .md th,html[data-theme="sis"] .md td{border:var(--px) solid #4a0d16}
+html[data-theme="sis"] .md th{background:#33090f;color:var(--bone-hi)}
+html[data-theme="sis"] .annot{border:var(--px) solid var(--bone);box-shadow:0 0 0 var(--px) var(--black)}
+html[data-theme="sis"] .diagram{background:#f3ead2;box-shadow:0 0 0 var(--px) var(--black),inset 0 0 0 var(--px) var(--bone-lo)}
+
+/* карточки «Сделать в Illustrator», «Показать мышкой», подсказки под ответом */
+html[data-theme="sis"] .aiscript,html[data-theme="sis"] .ainext,html[data-theme="sis"] .acard{background:#26060b padding-box;border:var(--b3);
+  border-image:var(--f-window) 3 / calc(var(--px) * 3) / 0 stretch;box-shadow:none;outline:0}
+html[data-theme="sis"] .aititle{color:var(--bone-hi)}
+html[data-theme="sis"] .aires.ok{color:var(--ok)}
+html[data-theme="sis"] .onscreen{padding:calc(var(--px) * 2) calc(var(--px) * 5)}
+html[data-theme="sis"] .airun{padding:calc(var(--px) * 2) calc(var(--px) * 6)}
+html[data-theme="sis"] .mchip{background:#26060b padding-box;border:var(--b2);border-image:var(--f-plate) 3 / calc(var(--px) * 2) / 0 stretch;color:var(--text)}
+html[data-theme="sis"] .vbar{background:#26060b;border:var(--px) solid var(--black)}
+html[data-theme="sis"] .vbar .eq i{background:var(--accent)}
+
+/* низ: камень, поле ввода как вдавленная ячейка */
+html[data-theme="sis"] .composer{border-top:var(--px) solid var(--black);padding:calc(var(--px) * 4) calc(var(--px) * 5);
+  background:var(--t-stone) 0 0/var(--tile);image-rendering:pixelated;box-shadow:inset 0 var(--px) 0 #6b1824}
+html[data-theme="sis"] .row{gap:calc(var(--px) * 2)}
+html[data-theme="sis"] textarea{color:var(--text);min-height:calc(var(--px) * 20);padding:calc(var(--px) * 3) calc(var(--px) * 4);
+  background:var(--t-slot) 0 0/var(--tile) padding-box;border:var(--b2);border-image:var(--f-slot) 2 / calc(var(--px) * 2) / 0 stretch}
+html[data-theme="sis"] textarea:focus{border-image-source:var(--f-slot-hi)}
+html[data-theme="sis"] textarea:focus-visible{outline:none}
+html[data-theme="sis"] textarea::placeholder{color:#8a7a5a}
+html[data-theme="sis"] .send,html[data-theme="sis"] .composer .ib{width:calc(var(--px) * 20);height:calc(var(--px) * 20)}
+html[data-theme="sis"] .send:disabled{opacity:1;color:#6d5d45}
+html[data-theme="sis"] .hint{color:var(--muted)}
+
+/* подсказка внизу и просмотр картинки */
+html[data-theme="sis"] #toast{color:var(--bone-hi);background:#14040a padding-box;border:var(--b3);border-image:var(--f-tip) 3 / calc(var(--px) * 3) / 0 stretch}
+html[data-theme="sis"] #lb{background:rgba(5,1,2,.9)}
+html[data-theme="sis"] #lb>img{border:var(--px) solid var(--bone);box-shadow:0 0 0 var(--px) var(--black)}
+
+/* окна поверх: настройки, история, журналы, уборка, советчик, переселение */
+html[data-theme="sis"] #set,html[data-theme="sis"] #hist,html[data-theme="sis"] #jour,html[data-theme="sis"] #clean,
+html[data-theme="sis"] #adv,html[data-theme="sis"] #mover,html[data-theme="sis"] #cAsk,html[data-theme="sis"] #swipe{background:rgba(5,1,2,.82)}
+html[data-theme="sis"] .card,html[data-theme="sis"] .ratepop,html[data-theme="sis"] .cmenu{color:var(--text);
+  background:var(--t-stone) 0 0/var(--tile) padding-box;image-rendering:pixelated;box-shadow:none;
+  border:var(--b3);border-image:var(--f-window) 3 / calc(var(--px) * 3) / 0 stretch}
+html[data-theme="sis"] .card{padding:calc(var(--px) * 8) calc(var(--px) * 8) calc(var(--px) * 7)}
+html[data-theme="sis"] .card h3{font-size:calc(var(--px3) * 8);line-height:1.1;color:var(--bone-hi);text-shadow:var(--px3) var(--px3) 0 #000;margin-bottom:calc(var(--px) * 4)}
+html[data-theme="sis"] .card h3.sec{margin-top:calc(var(--px) * 10);padding-top:calc(var(--px) * 12);border-top:0;
+  background:var(--wire) 0 0/calc(var(--px) * 16) calc(var(--px) * 7) repeat-x}
+html[data-theme="sis"] .card .sub,html[data-theme="sis"] .f small{color:var(--muted)}
+html[data-theme="sis"] .f label{color:var(--bone)}
+html[data-theme="sis"] .f input:not([type=checkbox]):not([type=range]),html[data-theme="sis"] .f select{color:var(--text);
+  padding:calc(var(--px) * 3) calc(var(--px) * 4);background:var(--t-slot) 0 0/var(--tile) padding-box;image-rendering:pixelated;
+  border:var(--b2);border-image:var(--f-slot) 2 / calc(var(--px) * 2) / 0 stretch}
+html[data-theme="sis"] .f input:focus,html[data-theme="sis"] .f select:focus{border-image-source:var(--f-slot-hi)}
+html[data-theme="sis"] .f input:focus-visible,html[data-theme="sis"] .f select:focus-visible{outline:none}
+html[data-theme="sis"] .f input:disabled{opacity:.55}
+html[data-theme="sis"] .f select{appearance:none;padding-right:calc(var(--px) * 16);
+  background:var(--c-chev) right calc(var(--px) * 5) center/calc(var(--px) * 8) calc(var(--px) * 4) no-repeat,var(--t-slot) 0 0/var(--tile) padding-box}
+html[data-theme="sis"] .f select option{background:#1c0609;color:var(--text)}
+html[data-theme="sis"] .f.chk label{gap:calc(var(--px) * 4)}
+html[data-theme="sis"] .f.chk input{appearance:none;flex:none;width:calc(var(--px) * 10);height:calc(var(--px) * 10);margin:0;cursor:pointer;
+  background:var(--t-slot) 0 0/var(--tile) padding-box;image-rendering:pixelated;border:var(--b2);border-image:var(--f-slot) 2 / calc(var(--px) * 2) / 0 stretch}
+html[data-theme="sis"] .f.chk input::before{display:none}
+html[data-theme="sis"] .f.chk input:checked{border-image-source:var(--f-bone-down);
+  background:var(--c-check) center/calc(var(--px) * 6) calc(var(--px) * 4) no-repeat,var(--t-bone) 0 0/var(--tile) padding-box}
+html[data-theme="sis"] .f input[type=range]{accent-color:var(--blood);-webkit-appearance:none;appearance:none;background:none}
+html[data-theme="sis"] .f input[type=range]::-webkit-slider-runnable-track{height:calc(var(--px) * 4);background:#0b0304;box-shadow:inset 0 calc(var(--px) * -1) 0 #5c111c}
+html[data-theme="sis"] .f input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:calc(var(--px) * 6);height:calc(var(--px) * 10);margin-top:calc(var(--px) * -3);
+  background:var(--bone);border:var(--px) solid var(--black);box-shadow:inset var(--px) var(--px) 0 var(--bone-hi),inset calc(var(--px) * -1) calc(var(--px) * -1) 0 var(--bone-lo)}
+html[data-theme="sis"] .btns{gap:calc(var(--px) * 3)}
+html[data-theme="sis"] .btn{padding:calc(var(--px) * 2) calc(var(--px) * 6)}
+html[data-theme="sis"] .chk,html[data-theme="sis"] .cnote{background:rgba(5,1,2,.5);border:var(--px) solid #4a0d16}
+html[data-theme="sis"] #chk .ok,html[data-theme="sis"] #roleChk .ok{color:var(--ok)}
+/* списки в окнах: строки как ячейки */
+html[data-theme="sis"] .hitem,html[data-theme="sis"] .citem,html[data-theme="sis"] .caitem,html[data-theme="sis"] .mvrow,html[data-theme="sis"] .mvdisk,
+html[data-theme="sis"] .asrow,html[data-theme="sis"] .jall,html[data-theme="sis"] .jmerge{background:rgba(5,1,2,.45);border:var(--px) solid #4a0d16;box-shadow:none}
+html[data-theme="sis"] .hitem:hover,html[data-theme="sis"] .jall:hover{border-color:var(--bone-lo)}
+html[data-theme="sis"] .hitem.cur{border-color:var(--accent)}
+html[data-theme="sis"] .ctab{padding:calc(var(--px) * 2) calc(var(--px) * 5)}
+/* меню уборки, журналы, «Оценить работу» */
+html[data-theme="sis"] .cmenu button{color:var(--text);background:transparent;border:0}
+html[data-theme="sis"] .cmenu button:hover:not(:disabled){background:rgba(179,18,42,.35);color:var(--bone-hi)}
+html[data-theme="sis"] .jbar{background:#26060b;border-bottom:var(--px) solid var(--black);box-shadow:inset 0 calc(var(--px) * -1) 0 #4a0d16}
+html[data-theme="sis"] .jtitle b{color:var(--bone-hi)}
+html[data-theme="sis"] .rmode{background:rgba(5,1,2,.5);border:var(--b2);border-image:var(--f-stone) 2 / calc(var(--px) * 2) / 0 stretch;box-shadow:none}
+html[data-theme="sis"] .rmode:hover{border-image-source:var(--f-stone-hi)}
+html[data-theme="sis"] .rmode.last{border-image-source:var(--f-blood)}
+html[data-theme="sis"] .rmode b,html[data-theme="sis"] .rhead b{color:var(--bone-hi)}
+html[data-theme="sis"] .rfoot,html[data-theme="sis"] .rmode span,html[data-theme="sis"] .rhead span{color:var(--muted)}
+/* Свайпалка: пометки на карточке */
+html[data-theme="sis"] .swchip{border:var(--px) solid var(--black);font-family:var(--pix);font-size:calc(var(--px) * 8);font-weight:400}
+html[data-theme="sis"] .bgthumb{border:var(--px) solid var(--bone);box-shadow:0 0 0 var(--px) var(--black);background-color:#1c0609}
