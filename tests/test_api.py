@@ -443,7 +443,7 @@ guard_calls = []
 
 def ans_guard_ask(cfg, system, turns, on_delta=lambda d: None, should_stop=lambda: False, on_retry=None, pin=None, usage=None):
     if system.startswith("Ты подстраховщик в программе «Репетитор». Репетитор (другая модель)"):
-        guard_calls.append((cfg["model"], turns[0].text, len(turns[0].images)))
+        guard_calls.append((cfg["model"], turns[0].text, len(turns[0].images), system, cfg.get("max_tokens")))
         if usage is not None:
             usage.update({"in": 100, "out": 20})
         return json.dumps({"verdict": "issues", "issues": ["Нет пункта «Объект → Обводка»"], "fix": "Окно → Обводка",
@@ -483,6 +483,19 @@ check("check every answer: the guard looks by itself after the answer", len(guar
       and any('"verdict"' in c for c in rc_calls), str(len(guard_calls)))
 api.save_settings({"answer_check": "nonsense"})
 check("answer check setting kept sane", api._cfg["answer_check"] == "button")
+check("check detail: short by default, as before", api.get_settings()["answer_check_detail"] == "short"
+      and "Подробность ответа: коротко" in guard_calls[0][3] and guard_calls[0][4] == 1500)
+for detail, word, tokens in (("medium", "средне", 2500), ("full", "развёрнуто", 4500)):
+    api.save_settings({"answer_check_detail": detail})
+    n = len(guard_calls)
+    win.calls.clear()
+    api.recheck(aid)
+    wait_check()
+    check(f"check detail {detail}: saved, the guard is asked for it and given room",
+          api.get_settings()["answer_check_detail"] == detail and len(guard_calls) == n + 1
+          and f"Подробность ответа: {word}" in guard_calls[-1][3] and guard_calls[-1][4] == tokens, str(guard_calls[-1][3:])[-120:])
+api.save_settings({"answer_check_detail": "nonsense"})
+check("check detail: nonsense becomes short", api._cfg["answer_check_detail"] == "short")
 tutor.core.ask = real_ask_g
 
 # ------------------------------------------------------------------ перенос со ссылкой (этап 5б)

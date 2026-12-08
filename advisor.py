@@ -221,18 +221,45 @@ def _ask_json(cfg: dict, system: str, text: str, images, clean, usage_out: list,
 # ------------------------------------------------------------------ перепроверка обычных ответов Репетитора
 ANSWER_VERDICTS = ("ok", "issues", "wrong")
 ANSWER_CHECK_MODES = ("button", "always", "off")
+ANSWER_DETAILS = ("short", "medium", "full")  # подробность итога: коротко (как было), средне, развёрнуто
+ANSWER_DETAIL_TOKENS = {"short": 1500, "medium": 2500, "full": 4500}
+ANSWER_DETAIL_TEXT = {
+    "short": ("Подробность ответа: коротко. issues: каждая ошибка одной фразой, что не так и почему. "
+              "fix: 1–4 предложения. checked: оставь пустым."),
+    "medium": ("Подробность ответа: средне. issues: каждая ошибка в 1–2 предложениях: что именно неверно, почему и к чему "
+               "приведёт, если сделать как в ответе. fix: как правильно, 2–6 предложений, по шагам, если шагов несколько. "
+               "checked: 2–3 предложения: что именно ты проверил (пункты меню, шаги, утверждения) и на чём основан вывод. "
+               "checked заполняй и тогда, когда ошибок нет."),
+    "full": ("Подробность ответа: развёрнуто. Пройди ответ по порядку, шаг за шагом. issues: каждая ошибка в 2–4 "
+             "предложениях: что сказано в ответе, как на самом деле, почему ты так считаешь (что видно на снимке, как это "
+             "устроено в программе) и что случится, если сделать по ответу. fix: полный правильный порядок действий, "
+             "каждый шаг с новой строки и с номером («1. …»), с точными названиями меню и кнопок. checked: 4–8 предложений: "
+             "какие шаги и утверждения ты проверил и что с каждым из них, что не удалось проверить по снимку и вопросу и "
+             "насколько ты уверен. checked заполняй и тогда, когда ошибок нет. Не раздувай текст ради длины: пиши только "
+             "то, что поможет ученице."),
+}
+
+
+def answer_detail(v) -> str:
+    return v if v in ANSWER_DETAILS else "short"
+
+
+def answer_guard_prompt(base: str, detail: str) -> str:
+    """Задание подстраховщику ответов: общий текст и подробность, выбранная в настройках."""
+    return base.rstrip() + "\n\n" + ANSWER_DETAIL_TEXT[answer_detail(detail)]
 
 
 def clean_answer_check(d: dict | None) -> dict | None:
     if not d or d.get("verdict") not in ANSWER_VERDICTS:
         return None
     issues = d.get("issues") if isinstance(d.get("issues"), list) else []
-    issues = [str(x).strip()[:500] for x in issues if str(x).strip()][:8]
+    issues = [str(x).strip()[:1500] for x in issues if str(x).strip()][:10]
     verdict = d["verdict"]
     if verdict != "ok" and not issues and not str(d.get("fix") or "").strip():
         verdict = "ok"  # «есть ошибки», но ни одной не названо: считать нечего
     return {"verdict": verdict, "issues": issues if verdict != "ok" else [],
-            "fix": str(d.get("fix") or "").strip()[:1200] if verdict != "ok" else "", "confidence": _num01(d.get("confidence"))}
+            "fix": str(d.get("fix") or "").strip()[:4000] if verdict != "ok" else "",
+            "checked": str(d.get("checked") or "").strip()[:3000], "confidence": _num01(d.get("confidence"))}
 
 
 def answer_for_check(text: str) -> str:

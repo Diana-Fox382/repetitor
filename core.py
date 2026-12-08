@@ -275,6 +275,7 @@ DEFAULTS: dict = {
     "advisor_price_in": 0,
     "advisor_price_out": 0,
     "answer_check": "button",        # перепроверка ответов: button (кнопка под ответом), always (каждый ответ), off
+    "answer_check_detail": "short",  # подробность итога подстраховщика: short (коротко), medium (средне), full (развёрнуто)
     "guard_mode": "risky",           # подстраховщик: risky (когда предлагают удалить или не уверены), always, off
     "guard_min_confidence": 0.7,     # ниже этой уверенности советчика подстраховщик зовётся всегда
     "guard_model": "",               # подстраховщик: своя модель (лучше другая, чем у советчика)

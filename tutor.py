@@ -46,7 +46,7 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
-                "answer_check",
+                "answer_check", "answer_check_detail",
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
@@ -805,11 +805,12 @@ class Api:
         usage = {"guard": []}
         notes: list[str] = []
         try:
-            prompt = (APP_DIR / "answer_guard_prompt.txt").read_text("utf-8")
+            detail = advisor.answer_detail(self._cfg.get("answer_check_detail"))
+            prompt = advisor.answer_guard_prompt((APP_DIR / "answer_guard_prompt.txt").read_text("utf-8"), detail)
             title = core.PROGRAMS[core.program_of(self._cfg)]["title"]
             res = advisor.call_role(self._cfg, "guard", prompt, advisor.check_text(title, question, t.text), images,
                                     advisor.clean_answer_check, usage["guard"], lambda: False,
-                                    extra={"max_tokens": 1500}, notes=notes)
+                                    extra={"max_tokens": advisor.ANSWER_DETAIL_TOKENS[detail]}, notes=notes)
             if res is None:
                 out = {"error": "Подстраховщик ответил не по формату. Попробуй ещё раз или выбери ему другую модель."}
             else:
@@ -1242,6 +1243,7 @@ class Api:
         out["chat_bg"] = self._chat_bg()
         out["plate_alpha"] = _clamp(self._cfg.get("plate_alpha", 90), 30, 100, 90, int)
         out["pixel_headings"] = bool(self._cfg.get("pixel_headings", True))
+        out["answer_check_detail"] = advisor.answer_detail(self._cfg.get("answer_check_detail"))
         return out
 
     def save_settings(self, data: dict) -> dict:
@@ -1432,6 +1434,8 @@ class Api:
                 new[k] = v if v in advisor.GUARD_MODES else "risky"
             elif k == "answer_check":
                 new[k] = v if v in advisor.ANSWER_CHECK_MODES else "button"
+            elif k == "answer_check_detail":
+                new[k] = advisor.answer_detail(v)
             elif k in ("price_in", "price_out", "advisor_price_in", "advisor_price_out", "guard_price_in",
                        "guard_price_out"):
                 new[k] = round(min(spend._num(v), 1_000_000.0), 4)

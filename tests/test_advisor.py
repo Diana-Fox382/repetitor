@@ -177,7 +177,25 @@ core.ask = fake_ask
 
 # ---------------------------------------------------------------- перепроверка обычных ответов
 ok = advisor.clean_answer_check({"verdict": "ok", "issues": ["лишнее"], "fix": "x", "confidence": 2})
-check("answer check: ok drops issues and fix, confidence clamped", ok == {"verdict": "ok", "issues": [], "fix": "", "confidence": 1.0})
+check("answer check: ok drops issues and fix, confidence clamped", ok == {"verdict": "ok", "issues": [], "fix": "", "checked": "", "confidence": 1.0})
+ok2 = advisor.clean_answer_check({"verdict": "ok", "checked": "  Проверила путь Окно → Обводка и шаги.  "})
+check("answer check: «what was checked» kept even when all is right", ok2["checked"] == "Проверила путь Окно → Обводка и шаги.")
+long = advisor.clean_answer_check({"verdict": "issues", "issues": ["и" * 1400], "fix": "1. шаг\n" * 800, "checked": "п" * 5000})
+check("answer check: long detailed answers fit (with a sane cap)", len(long["issues"][0]) == 1400 and len(long["fix"]) == 4000
+      and len(long["checked"]) == 3000)
+base = "Ты подстраховщик.\nОтветь JSON."
+check("answer check detail: short is the old brief mode", advisor.answer_guard_prompt(base, "short").startswith(base)
+      and "коротко" in advisor.answer_guard_prompt(base, "short") and "оставь пустым" in advisor.answer_guard_prompt(base, "short"))
+check("answer check detail: medium explains and says what was checked", "средне" in advisor.answer_guard_prompt(base, "medium")
+      and "2–3 предложения" in advisor.answer_guard_prompt(base, "medium"))
+check("answer check detail: full goes step by step with numbered steps", "развёрнуто" in advisor.answer_guard_prompt(base, "full")
+      and "с номером" in advisor.answer_guard_prompt(base, "full"))
+check("answer check detail: unknown means short", advisor.answer_detail("huge") == "short"
+      and advisor.answer_guard_prompt(base, None) == advisor.answer_guard_prompt(base, "short"))
+check("answer check detail: room for longer answers", advisor.ANSWER_DETAIL_TOKENS["short"] < advisor.ANSWER_DETAIL_TOKENS["medium"]
+      < advisor.ANSWER_DETAIL_TOKENS["full"])
+for d in advisor.ANSWER_DETAILS:
+    check(f"answer check detail {d}: no long dashes", "—" not in advisor.ANSWER_DETAIL_TEXT[d])
 w = advisor.clean_answer_check({"verdict": "wrong", "issues": ["Нет такого пункта «Объект → Обводка»", ""], "fix": "Окно → Обводка"})
 check("answer check: wrong keeps what is wrong and how it should be", w["verdict"] == "wrong" and w["issues"] == ["Нет такого пункта «Объект → Обводка»"]
       and w["fix"] == "Окно → Обводка")

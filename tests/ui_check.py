@@ -26,7 +26,7 @@ window.pywebview = {api: {
   shell_menu: async on => ({on: false, windows: true}),
   get_settings: async () => ({program: 'illustrator', base_url: 'x', api_key: 'k', model: 'm', voice: {state: 'off'},
                               files: {models: [], indexes: []}, cleanup_tools: true, quarantine_days: 7, answer_check: 'button'}),
-  save_settings: async d => { CALLS.push(['save', d.answer_check]); window.__info = Object.assign({}, window.__info, {answer_check: d.answer_check});
+  save_settings: async d => { CALLS.push(['save', d.answer_check]); CALLS.push(['detail', d.answer_check_detail]); window.__info = Object.assign({}, window.__info, {answer_check: d.answer_check});
     return window.__info; },
 }};"""
 
@@ -71,6 +71,13 @@ with sync_playwright() as p:
                                                          and pg.locator(".msg.ai .chk").count() == 1)
     pg.evaluate("app.onRecheck(2, {error: 'Подстраховщик (модель x): Ошибка 401. Ключ не подошёл.'})")
     r["a failed check shows whose error"] = "Подстраховщик (модель x): Ошибка 401" in pg.inner_text(".msg.ai .chk")
+    pg.evaluate("""app.onRecheck(2, {verdict: 'issues', issues: ['Шаг 2 неверный: такого пункта нет.'],
+      fix: '1. Окно → Обводка.\\n2. Толщина 2 pt.', checked: 'Проверил путь к панели и толщину.', confidence: 0.8})""")
+    box = pg.inner_text(".msg.ai .chk")
+    r["detailed check: steps on their own lines and what was checked"] = ("Как правильно:\n1. Окно → Обводка.\n2. Толщина 2 pt." in box
+        and "Что проверил: Проверил путь к панели и толщину." in box)
+    pg.evaluate("app.onRecheck(2, {verdict: 'ok', issues: [], fix: '', checked: 'Все пункты меню на месте.', confidence: 0.9})")
+    r["no errors: still says what was checked"] = "Что проверил: Все пункты меню на месте." in pg.inner_text(".msg.ai .chk")
     pg.evaluate("""renderChat({id: 'c', title: 't', messages: [
       {role: 'user', turn: 1, text: 'Как?', atts: []},
       {role: 'assistant', turn: 2, html: '<p>Так.</p>', check: {verdict: 'issues', issues: ['неточно'], fix: 'вот так'}}]})""")
@@ -83,9 +90,13 @@ with sync_playwright() as p:
     r["settings: the guard has its own section with the three choices"] = (opts == ["button", "always", "off"]
                                                                             and pg.input_value("#sAnsCheck") == "button"
                                                                             and "Подстраховщик" in pg.inner_text("#set"))
+    dopts = pg.evaluate("[...document.querySelectorAll('#sAnsDetail option')].map(o => o.value)")
+    r["settings: detail of the check, short by default"] = dopts == ["short", "medium", "full"] and pg.input_value("#sAnsDetail") == "short"
+    pg.select_option("#sAnsDetail", "full")
     pg.select_option("#sAnsCheck", "off")
     pg.click("#sSave")
     pg.wait_for_timeout(250)
+    r["the chosen detail is saved"] = ["detail", "full"] in calls()
     r["choosing «off» saves and hides the button under answers"] = (["save", "off"] in calls()
                                                                      and pg.evaluate("document.body.classList.contains('nocheck')")
                                                                      and pg.evaluate("getComputedStyle(document.querySelector('.msg.ai .act[data-act=check]')).display") == "none")

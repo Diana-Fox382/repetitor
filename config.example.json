@@ -75,5 +75,6 @@
   "hdd_target_dir": "",
   "disk_types": {},
   "mover_pins": {},
-  "answer_check": "button"
+  "answer_check": "button",
+  "answer_check_detail": "short"
 }
