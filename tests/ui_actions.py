@@ -68,7 +68,7 @@ with sync_playwright() as p:
     check("user message gets its turn", pg.evaluate("document.querySelector('.msg.user').dataset.turn") == "1")
     answer(pg, "<p>File, Export.</p><figure class='annot'><svg></svg></figure><button class='onscreen'>Показать</button>", 2)
     check("answer gets its turn", pg.evaluate("document.querySelector('.msg.ai').dataset.turn") == "2")
-    check("answer actions", pg.evaluate("[...document.querySelectorAll('.msg.ai .act')].map(b => b.dataset.act).join(',')") == "copy,regen,speak,del")
+    check("answer actions", pg.evaluate("[...document.querySelectorAll('.msg.ai .act')].map(b => b.dataset.act).join(',')") == "copy,regen,speak,check,del")
     check("user actions", pg.evaluate("[...document.querySelectorAll('.msg.user .act')].map(b => b.dataset.act).join(',')") == "edit,del")
     check("speak hidden without voice", not pg.is_visible(".msg.ai .act[data-act=speak]"))
     ask(pg, "а в пнг с прозрачным фоном")

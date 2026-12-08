@@ -432,6 +432,59 @@ check("standing persona saved", r == {"ok": True, "review_mode": "fan"} and api.
 check("unknown persona is none", api.set_review("evil")["review_mode"] is None and api._info()["review_mode"] is None)
 api.set_review(None)
 
+# ------------------------------------------------------------------ перепроверка ответа подстраховщиком
+api.new_chat()
+api.send("Как сделать обводку?", [])
+wait_idle(api)
+aid = max(t.id for t in api._conv.all_turns() if t.role == "assistant")
+real_ask_g = tutor.core.ask
+guard_calls = []
+
+
+def ans_guard_ask(cfg, system, turns, on_delta=lambda d: None, should_stop=lambda: False, on_retry=None, pin=None, usage=None):
+    if system.startswith("Ты подстраховщик в программе «Репетитор». Репетитор (другая модель)"):
+        guard_calls.append((cfg["model"], turns[0].text, len(turns[0].images)))
+        if usage is not None:
+            usage.update({"in": 100, "out": 20})
+        return json.dumps({"verdict": "issues", "issues": ["Нет пункта «Объект → Обводка»"], "fix": "Окно → Обводка",
+                           "confidence": 0.8}, ensure_ascii=False), False
+    return real_ask_g(cfg, system, turns, on_delta, should_stop, on_retry, pin=pin, usage=usage)
+
+
+def wait_check(n=1):
+    t0 = time.time()
+    while sum(1 for c in win.calls if "onRecheck" in c and '"verdict"' in c) < n and time.time() - t0 < 10:
+        time.sleep(0.05)
+    return [c for c in win.calls if "onRecheck" in c]
+
+
+tutor.core.ask = ans_guard_ask
+win.calls.clear()
+r = api.recheck(aid)
+rc_calls = wait_check()
+t_ans = api._conv.get(aid)
+check("recheck: started, «checking» shown first, then the verdict", r.get("ok") and '"checking"' in rc_calls[0]
+      and '"issues"' in rc_calls[-1] and "Окно → Обводка" in rc_calls[-1], str(rc_calls)[:300])
+check("recheck: the guard sees the question and the answer, its own role settings", guard_calls
+      and "Как сделать обводку?" in guard_calls[0][1] and "Ответ Репетитора" in guard_calls[0][1])
+check("recheck: kept with the answer and shown again when the chat opens", t_ans.check and t_ans.check["verdict"] == "issues"
+      and any(m.get("check") for m in api._chat_payload()["messages"] if m["role"] == "assistant"))
+check("recheck: spending counted for the guard", '"spent"' in rc_calls[-1])
+check("recheck: a missing answer explained", "нет в памяти" in api.recheck(99999).get("error", ""))
+api.save_settings({"answer_check": "off"})
+check("recheck off: refused, and the window knows to hide the button", "выключена" in api.recheck(aid).get("error", "")
+      and api._info()["answer_check"] == "off")
+api.save_settings({"answer_check": "always"})
+win.calls.clear()
+api.send("А ещё вопрос", [])
+wait_idle(api)
+rc_calls = wait_check()
+check("check every answer: the guard looks by itself after the answer", len(guard_calls) == 2
+      and any('"verdict"' in c for c in rc_calls), str(len(guard_calls)))
+api.save_settings({"answer_check": "nonsense"})
+check("answer check setting kept sane", api._cfg["answer_check"] == "button")
+tutor.core.ask = real_ask_g
+
 # ------------------------------------------------------------------ свободный режим: просто общаться
 was_clean = api._cfg.get("cleanup_tools", None)
 r = api.save_settings({"program": "free"})

@@ -440,6 +440,16 @@ html body.frameless .top{position:relative;z-index:35}  /* шапка окна �
 .act.armed::after{content:attr(data-confirm);font-size:12px;font-weight:600;white-space:nowrap}
 .act.done{color:var(--ok)}
 .act[data-act=speak]{display:none}
+body.nocheck .act[data-act=check]{display:none}
+.chk{margin-top:8px;padding:8px 11px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:13px;line-height:1.5}
+.chk b{font-weight:600}
+.chk ul{margin:4px 0 0 18px;padding:0}
+.chk p{margin:6px 0 0}
+.chk small{display:block;margin-top:4px;color:var(--muted);font-size:11.5px}
+.chk.ok{border-color:rgba(88,190,120,.45)}
+.chk.warn{border-color:rgba(226,179,91,.55)}
+.chk.bad{border-color:rgba(232,137,159,.6)}
+.chk.wait{color:var(--muted)}
 body.voice .act[data-act=speak]{display:grid}
 .msg.editing>.acts,.msg.editing>.bubble,.msg.editing>.thumbs{display:none}
 .msg.user.editing{align-items:stretch}
@@ -763,6 +773,15 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
     <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="vTest">Проверить голос</button></div>
 
+    <h3 class="sec">Подстраховщик</h3>
+    <div class="f"><label for="sAnsCheck">Перепроверка ответов</label>
+      <select id="sAnsCheck"><option value="button">Кнопка «Перепроверить» под ответами</option><option value="always">Проверять каждый ответ (дороже примерно вдвое)</option><option value="off">Не проверять и убрать кнопку</option></select>
+      <small>Вторая модель ищет в ответе ошибки: несуществующие пункты меню, неверные шаги, выдуманное, рискованные советы. Ответ не меняется, под ним появляется итог. Та же модель проверяет советы уборки.</small></div>
+    <div class="f"><label for="sGuardModel">Подстраховщик: своя модель</label><input id="sGuardModel" placeholder="пусто: та же, что у репетитора" spellcheck="false">
+      <small>Лучше другая, чем у репетитора: тогда у них меньше общих ошибок. Адрес и ключ можно не заполнять, тогда берутся общие.</small></div>
+    <div class="f"><label for="sGuardUrl">Подстраховщик: адрес и ключ</label><div class="trio"><input id="sGuardUrl" placeholder="адрес (пусто: общий)" spellcheck="false"><input id="sGuardKey" type="password" placeholder="ключ (пусто: общий)" spellcheck="false" autocomplete="off"></div></div>
+    <div class="f"><label for="sGuardPin">Подстраховщик: цена за миллион токенов, вход и выход</label><div class="trio"><input id="sGuardPin" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sGuardPout" inputmode="decimal" placeholder="выход" spellcheck="false"></div></div>
+
     <h3 class="sec">Уборка диска</h3>
     <div class="f chk"><label><input type="checkbox" id="sClean"> Кнопка с метлой: карантин и журнал уборки</label>
       <small>Безвозвратно ничего не удаляется: только в Корзину или в Карантин, откуда можно вернуть. Системное, программы и базы 1С не трогаются никогда. Для 1С по умолчанию выключено.</small></div>
@@ -774,14 +793,11 @@ body.voice .act[data-act=speak]{display:grid}
       <small>Адрес и ключ можно не заполнять: тогда берутся общие. Если у провайдера отдельный ключ на эту модель, впиши его.</small></div>
     <div class="f"><label for="sAdvUrl">Советчик: адрес и ключ</label><div class="trio"><input id="sAdvUrl" placeholder="адрес (пусто: общий)" spellcheck="false"><input id="sAdvKey" type="password" placeholder="ключ (пусто: общий)" spellcheck="false" autocomplete="off"></div></div>
     <div class="f"><label for="sAdvPin">Советчик: цена за миллион токенов, вход и выход</label><div class="trio"><input id="sAdvPin" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sAdvPout" inputmode="decimal" placeholder="выход" spellcheck="false"></div></div>
-    <div class="f"><label for="sGuardMode">Подстраховщик (второе мнение)</label>
+    <div class="f"><label for="sGuardMode">Подстраховщик в уборке</label>
       <select id="sGuardMode"><option value="risky">когда предлагают удалить или не уверены</option><option value="always">всегда</option><option value="off">не звать</option></select>
-      <small>Вторая модель ищет, где первая могла ошибиться. Итог берётся самый осторожный из двух. Лучше, если это другая модель.</small></div>
+      <small>Когда звать вторую модель к советам «Что это за файл?» и «Переселения». Итог берётся самый осторожный из двух. Её модель и ключ в разделе «Подстраховщик» выше.</small></div>
     <div class="f"><label for="sHddDir">Переселение: куда ставить программы на HDD</label><input id="sHddDir" placeholder="пусто: самый свободный HDD, папка «Программы»" spellcheck="false">
       <small>Эта папка подставляется в подсказки «как перенести».</small></div>
-    <div class="f"><label for="sGuardModel">Подстраховщик: своя модель</label><input id="sGuardModel" placeholder="пусто: та же, что у репетитора" spellcheck="false"></div>
-    <div class="f"><label for="sGuardUrl">Подстраховщик: адрес и ключ</label><div class="trio"><input id="sGuardUrl" placeholder="адрес (пусто: общий)" spellcheck="false"><input id="sGuardKey" type="password" placeholder="ключ (пусто: общий)" spellcheck="false" autocomplete="off"></div></div>
-    <div class="f"><label for="sGuardPin">Подстраховщик: цена за миллион токенов, вход и выход</label><div class="trio"><input id="sGuardPin" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sGuardPout" inputmode="decimal" placeholder="выход" spellcheck="false"></div></div>
     <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sRoleCheck" type="button">Проверить советчика и подстраховщика</button></div>
     <div id="roleChk"></div>
 
@@ -880,9 +896,11 @@ const ACT_ICONS = {
   restore: '<svg class="i" viewBox="0 0 24 24"><path d="M9 6.5L4.5 11 9 15.5"/><path d="M5 11h9.5a5 5 0 0 1 0 10H11"/></svg>',
   folder: '<svg class="i" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
   merge: '<svg class="i" viewBox="0 0 24 24"><path d="M6 4.5v3.8c0 2.2 1.8 4 4 4h8.5"/><path d="M6 19.5v-3.2c0-2.2 1.8-4 4-4"/><path d="M15.4 9.2l3.1 3.1-3.1 3.1"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3.5l7 2.8v5.2c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.3z"/><path d="M8.8 12.2l2.3 2.3 4.3-4.6"/></svg>',
 };
 const ACT_TITLES = {edit: 'Изменить вопрос и спросить заново', copy: 'Скопировать текст ответа',
-  regen: 'Ответить заново', speak: 'Озвучить ещё раз'};
+  regen: 'Ответить заново', speak: 'Озвучить ещё раз', check: 'Перепроверить: подстраховщик поищет ошибки в ответе'};
+const AI_ACTS = ['copy', 'regen', 'speak', 'check', 'del'];
 function actsEl(kinds, user){
   const d = document.createElement('div'); d.className = 'acts';
   kinds.forEach(k => {
@@ -1075,7 +1093,32 @@ log.addEventListener('click', e => {
   else if (k === 'regen') regenMsg(m, b);
   else if (k === 'speak') speakMsg(m);
   else if (k === 'copy') copyMsg(m, b);
+  else if (k === 'check') recheckMsg(m);
 });
+async function recheckMsg(m){  // подстраховщик проверяет ответ; сам ответ не меняется
+  const id = Number(m.dataset.turn); if (!id || !api()) return;
+  const r = await api().recheck(id);
+  if (r && r.error) toast(r.error, 4500);
+}
+function renderCheck(m, r){
+  const body = m.querySelector('.body'); if (!body) return;
+  let box = body.querySelector(':scope > .chk');
+  if (!box){ box = document.createElement('div'); body.appendChild(box); }
+  if (r.state === 'checking'){ box.className = 'chk wait'; box.innerHTML = '<span class="athink"></span>Подстраховщик перепроверяет ответ…'; return; }
+  if (r.error){ box.className = 'chk bad'; box.textContent = r.error; return; }
+  const sure = r.confidence != null && r.confidence < 0.5 ? ' (не очень уверен)' : '';
+  box.className = 'chk ' + (r.verdict === 'ok' ? 'ok' : r.verdict === 'wrong' ? 'bad' : 'warn');
+  box.innerHTML = '';
+  box.appendChild(el('b', '', '🛡 ' + (r.verdict === 'ok' ? 'Подстраховщик проверил: ошибок не нашёл'
+    : r.verdict === 'wrong' ? 'Подстраховщик: в ответе ошибка' : 'Подстраховщик нашёл неточности') + sure));
+  if ((r.issues || []).length){ const ul = el('ul'); r.issues.forEach(x => ul.appendChild(el('li', '', x))); box.appendChild(ul); }
+  if (r.fix){ const p = el('p'); p.appendChild(el('b', '', 'Как правильно: ')); p.appendChild(document.createTextNode(r.fix)); box.appendChild(p); }
+  (r.notes || []).forEach(n => box.appendChild(el('small', '', n)));
+  const cost = r.spent && S.info.show_cost !== false && (r.spent.in || r.spent.out)
+    ? ' · ' + (r.spent.cost != null ? '≈ ' + fmtMoney(r.spent.cost, r.spent.currency) + ' · ' : '') + fmtTokens((r.spent.in || 0) + (r.spent.out || 0)) : '';
+  if (r.model || cost) box.appendChild(el('small', '', (r.model ? 'Проверял: ' + r.model : 'Проверка') + cost));
+}
+
 function whoHtml(review){  // в шапке ответа видно, кто отвечает: учитель или фанат
   const r = review && RATE[review];
   return '<div class="who"><b></b>Репетитор' + (r ? ' <span class="persona">· ' + r.emoji + ' ' + roleTitle(review) + '</span>' : '') + '</div>';
@@ -1354,7 +1397,7 @@ const app = {
     const m = S.cur.closest('.msg');
     if (m && turn){
       m.dataset.turn = turn;
-      if (!m.querySelector(':scope > .acts')) m.appendChild(actsEl(['copy', 'regen', 'speak', 'del'], false));
+      if (!m.querySelector(':scope > .acts')) m.appendChild(actsEl(AI_ACTS, false));
     }
     const cur = S.cur;  // ждём только шаг из последнего ответа
     document.querySelectorAll('.ainext').forEach(c => { if (!cur.contains(c)) c.classList.add('old'); });
@@ -1406,6 +1449,7 @@ const app = {
   },
   setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); $('#bPin').classList.toggle('on', !!S.info.on_top);
     document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
+    document.body.classList.toggle('nocheck', S.info.answer_check === 'off');  // кнопку «Перепроверить» убрали в настройках
     $('#bJour').hidden = !S.info.journals;
     $('#bClean').hidden = !S.info.cleanup;
     if (!S.info.cleanup){ closeCleanMenu(); $('#qchip').classList.remove('show'); }
@@ -1558,6 +1602,7 @@ async function openSettings(){
   $('#sGuardModel').value = s.guard_model || ''; $('#sGuardUrl').value = s.guard_base_url || ''; $('#sGuardKey').value = s.guard_api_key || '';
   $('#sGuardPin').value = price(s.guard_price_in); $('#sGuardPout').value = price(s.guard_price_out);
   $('#sHddDir').value = s.hdd_target_dir || '';
+  $('#sAnsCheck').value = ['button', 'always', 'off'].indexOf(s.answer_check) >= 0 ? s.answer_check : 'button';
   shellSync();
   $('#sSpend').textContent = spendText(s.spend, Number(s.price_in) > 0 || Number(s.price_out) > 0);
   syncEngine(); syncGender();
@@ -1605,7 +1650,8 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           advisor_price_out: $('#sAdvPout').value.trim(), guard_mode: $('#sGuardMode').value,
                           guard_model: $('#sGuardModel').value.trim(), guard_base_url: $('#sGuardUrl').value.trim(),
                           guard_api_key: $('#sGuardKey').value.trim(), guard_price_in: $('#sGuardPin').value.trim(),
-                          guard_price_out: $('#sGuardPout').value.trim(), hdd_target_dir: $('#sHddDir').value.trim()}, voiceForm());
+                          guard_price_out: $('#sGuardPout').value.trim(), hdd_target_dir: $('#sHddDir').value.trim(),
+                          answer_check: $('#sAnsCheck').value}, voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -1716,7 +1762,8 @@ function renderChat(chat){  // разговор из истории: вопро�
       const m = document.createElement('div'); m.className = 'msg ai'; m.dataset.turn = x.turn;
       m.innerHTML = whoHtml(review) + '<div class="body"><div class="md">' + x.html + '</div>' + costLine(x.usage) + '</div>';
       log.appendChild(m); wire(m);
-      m.appendChild(actsEl(['copy', 'regen', 'speak', 'del'], false));
+      m.appendChild(actsEl(AI_ACTS, false));
+      if (x.check) renderCheck(m, x.check);
     }
   });
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
@@ -2230,6 +2277,10 @@ $('#advFile').onclick = () => advPick('file');
 $('#advDir').onclick = () => advPick('folder');
 app.advOpen = paths => { openAdv(); advStart(paths); };
 app.toast = (text, ms) => toast(text, ms || 4000);
+app.onRecheck = (turn, r) => {  // итог перепроверки ответа подстраховщиком
+  const m = document.querySelector('.msg.ai[data-turn="' + turn + '"]');
+  if (m) renderCheck(m, r);
+};
 app.dropDone = () => { dragDepth = 0; document.body.classList.remove('dropping', 'advdrop'); };
 async function advStart(paths){
   if (!api()) return;

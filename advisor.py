@@ -218,6 +218,36 @@ def _ask_json(cfg: dict, system: str, text: str, images, clean, usage_out: list,
     return None
 
 
+# ------------------------------------------------------------------ перепроверка обычных ответов Репетитора
+ANSWER_VERDICTS = ("ok", "issues", "wrong")
+ANSWER_CHECK_MODES = ("button", "always", "off")
+
+
+def clean_answer_check(d: dict | None) -> dict | None:
+    if not d or d.get("verdict") not in ANSWER_VERDICTS:
+        return None
+    issues = d.get("issues") if isinstance(d.get("issues"), list) else []
+    issues = [str(x).strip()[:500] for x in issues if str(x).strip()][:8]
+    verdict = d["verdict"]
+    if verdict != "ok" and not issues and not str(d.get("fix") or "").strip():
+        verdict = "ok"  # «есть ошибки», но ни одной не названо: считать нечего
+    return {"verdict": verdict, "issues": issues if verdict != "ok" else [],
+            "fix": str(d.get("fix") or "").strip()[:1200] if verdict != "ok" else "", "confidence": _num01(d.get("confidence"))}
+
+
+def answer_for_check(text: str) -> str:
+    """Ответ для проверки: без устной части (она повторяет текст), пометки и схемы заменены словами."""
+    t = re.sub(r"```speak[^\n]*\n.*?```", "", text or "", flags=re.S)
+    t = re.sub(r"```overlay[^\n]*\n.*?```", "[тут на снимке пометка: обведено место, куда нажать]", t, flags=re.S)
+    t = re.sub(r"```svg[^\n]*\n.*?```", "[тут схема-картинка]", t, flags=re.S)
+    return t.strip()
+
+
+def check_text(program_title: str, question: str, answer: str) -> str:
+    return (f"Чему учит Репетитор: {program_title}.\n\nВопрос ученицы:\n<<<\n{(question or '(только картинка)').strip()[:4000]}"
+            f"\n>>>\n\nОтвет Репетитора:\n<<<\n{answer_for_check(answer)[:12000]}\n>>>")
+
+
 def dossier_text(d: dict, content: dict | None = None, question: str = "") -> str:
     data = dossier.for_model(d)
     out = "Досье (собрано программой, а не человеком):\n" + json.dumps(data, ensure_ascii=False, indent=1)

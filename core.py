@@ -272,6 +272,7 @@ DEFAULTS: dict = {
     "advisor_api_key": "",
     "advisor_price_in": 0,
     "advisor_price_out": 0,
+    "answer_check": "button",        # перепроверка ответов: button (кнопка под ответом), always (каждый ответ), off
     "guard_mode": "risky",           # подстраховщик: risky (когда предлагают удалить или не уверены), always, off
     "guard_min_confidence": 0.7,     # ниже этой уверенности советчика подстраховщик зовётся всегда
     "guard_model": "",               # подстраховщик: своя модель (лучше другая, чем у советчика)
@@ -515,6 +516,7 @@ class Turn:
     at: float = 0.0                # когда реплика появилась (для тёплого режима)
     usage: dict | None = None      # сколько токенов ушло на этот ответ (и сколько это стоит)
     kind: str = ""                 # особый вопрос: "progress" (мой прогресс в работе) или "progress_all"
+    check: dict | None = None      # перепроверка ответа подстраховщиком: вердикт, замечания, как правильно
 
 
 class Conversation:

@@ -56,6 +56,18 @@ check("picture comes back: same data for the model, a file for the window, no sc
       r.b64 == img1.b64 and r.url == f"tmp/{img1.id}.png" and (tmp / f"{img1.id}.png").exists()
       and r.screen is None and r.hwnd is None and r.w == 320)
 
+# итог перепроверки подстраховщиком хранится вместе с ответом
+ck = core.Conversation()
+ck.add(core.Turn("user", "Как?"))
+at = core.Turn("assistant", "Так.")
+at.check = {"verdict": "issues", "issues": ["не тот пункт"], "fix": "Окно → Обводка", "confidence": 0.8}
+ck.add(at)
+ckid = history.new_id()
+h.save(ckid, ck.all_turns(), "illustrator")
+_, ct = h.load(ckid, WORK / "ui_tmp_ck")
+check("the guard's check is saved with the answer and comes back", ct[1].check == at.check and ct[0].check is None)
+h.delete(ckid)
+
 # реплику с картинкой удалили: картинка тоже уходит
 conv.add(core.Turn("user", "А так?", [pic("blue")]))
 conv.add(core.Turn("assistant", "Так лучше."))

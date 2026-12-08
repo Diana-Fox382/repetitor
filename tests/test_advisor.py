@@ -175,6 +175,21 @@ check("fatal errors are the ones that repeat", advisor.is_fatal_error(core.ApiEr
       and not advisor.is_fatal_error(core.ApiError("Сервер слишком долго не отвечает. Попробуй ещё раз.")))
 core.ask = fake_ask
 
+# ---------------------------------------------------------------- перепроверка обычных ответов
+ok = advisor.clean_answer_check({"verdict": "ok", "issues": ["лишнее"], "fix": "x", "confidence": 2})
+check("answer check: ok drops issues and fix, confidence clamped", ok == {"verdict": "ok", "issues": [], "fix": "", "confidence": 1.0})
+w = advisor.clean_answer_check({"verdict": "wrong", "issues": ["Нет такого пункта «Объект → Обводка»", ""], "fix": "Окно → Обводка"})
+check("answer check: wrong keeps what is wrong and how it should be", w["verdict"] == "wrong" and w["issues"] == ["Нет такого пункта «Объект → Обводка»"]
+      and w["fix"] == "Окно → Обводка")
+check("answer check: «issues» with nothing named counts as ok", advisor.clean_answer_check({"verdict": "issues", "issues": []})["verdict"] == "ok")
+check("answer check: unknown verdict refused", advisor.clean_answer_check({"verdict": "maybe"}) is None)
+txt = advisor.check_text("Adobe Illustrator", "Как сделать обводку?",
+                         "```speak\nСейчас покажу\n```\nОкно → Обводка.\n```overlay 1\n<circle/>\n```\n```svg\n<svg/>\n```")
+check("answer for the check: no spoken part, marks and diagrams named in words", "Сейчас покажу" not in txt
+      and "<circle" not in txt and "<svg" not in txt and "пометка" in txt and "схема" in txt and "Окно → Обводка." in txt
+      and "Adobe Illustrator" in txt and "Как сделать обводку?" in txt)
+check("answer check modes", advisor.ANSWER_CHECK_MODES == ("button", "always", "off"))
+
 # ---------------------------------------------------------------- досье
 T = Path(tempfile.gettempdir()) / "rep_adv_test"
 shutil.rmtree(T, ignore_errors=True)

@@ -43,6 +43,7 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
+                "answer_check",
                 "hdd_target_dir")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
@@ -140,7 +141,9 @@ class Api:
         self._answer_gen = 0        # номер последнего начатого ответа
         self._cleaner = None
         self._drop_hooked = False
-        self._pending_ask: list[str] = []  # пути из меню правой кнопки, пока окно не готово
+        self._pending_ask: list[str] = []
+        self._check_lock = threading.Lock()  # перепроверка ответов: какие сейчас проверяются
+        self._checking: set[int] = set()  # пути из меню правой кнопки, пока окно не готово
         # переселение на HDD: идёт ли разбор, его итог, собранный список (на случай поправки типа диска)
         self._mover = {"running": False, "stop": threading.Event(), "last": None, "data": None, "reuse": False}
         self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы)
@@ -350,7 +353,7 @@ class Api:
                 keys: list = []
                 html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(), next_out=[])
                 msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": review,
-                             "usage": t.usage})
+                             "usage": t.usage, "check": t.check})
             prev_role = t.role
         b = brief or {}
         return {"id": self._chat_id, "title": b.get("title", ""), "updated": b.get("updated", 0),
@@ -753,6 +756,71 @@ class Api:
                 self._next_step = self._next_turn = None  # ответ с шагом удалили: F9 снова просто снимок
             self._save_chat()
             return {"ok": True, "removed": n}
+
+    # ---------------------------------------------------------------- перепроверка ответа подстраховщиком
+    def _check_parts(self, conv, tid: int):
+        """Ответ, вопрос к нему и картинки, которые модель видела, отвечая (как в ленте)."""
+        last_imgs, run_imgs, prev_role, question, answer = [], [], None, "", None
+        for t in conv.all_turns():
+            if t.role == "user":
+                if prev_role != "user":
+                    run_imgs, question = [], ""
+                run_imgs = run_imgs + list(t.images)
+                if run_imgs:
+                    last_imgs = list(run_imgs)
+                question = (question + "\n" + t.text).strip()
+            elif t.id == tid:
+                answer = t
+                break
+            prev_role = t.role
+        return answer, question, last_imgs[-4:]
+
+    def recheck(self, turn_id, auto: bool = False) -> dict:
+        """«Перепроверить»: подстраховщик ищет ошибки в ответе. Ответ не меняется, под ним появляется итог."""
+        if not auto and str(self._cfg.get("answer_check") or "button") == "off":
+            return {"error": "Перепроверка выключена в настройках."}
+        tid = _turn_id(turn_id)
+        conv = self._conv
+        t, question, images = self._check_parts(conv, tid) if tid else (None, "", [])
+        if t is None:
+            return {"error": "Этого ответа уже нет в памяти разговора, перепроверить его не получится."}
+        if core.needs_setup(self._cfg):
+            return {"error": "Сначала укажи модель и ключ в настройках."}
+        with self._check_lock:
+            if tid in self._checking:
+                return {"error": "Уже перепроверяю этот ответ."}
+            self._checking.add(tid)
+        self._js("onRecheck", tid, {"state": "checking"})
+        threading.Thread(target=self._recheck_run, args=(conv, t, question, images), daemon=True).start()
+        return {"ok": True}
+
+    def _recheck_run(self, conv, t, question: str, images: list) -> None:
+        usage = {"guard": []}
+        notes: list[str] = []
+        try:
+            prompt = (APP_DIR / "answer_guard_prompt.txt").read_text("utf-8")
+            title = core.PROGRAMS[core.program_of(self._cfg)]["title"]
+            res = advisor.call_role(self._cfg, "guard", prompt, advisor.check_text(title, question, t.text), images,
+                                    advisor.clean_answer_check, usage["guard"], lambda: False,
+                                    extra={"max_tokens": 1500}, notes=notes)
+            if res is None:
+                out = {"error": "Подстраховщик ответил не по формату. Попробуй ещё раз или выбери ему другую модель."}
+            else:
+                out = res | {"model": advisor.own(self._cfg, "guard")["model"], "notes": notes, "at": time.time()}
+        except core.ApiError as e:
+            out = {"error": str(e)}
+        except Exception as e:
+            log.exception("recheck")
+            out = {"error": f"Не получилось перепроверить: {e}"}
+        out["spent"] = self._adv_spent(usage)
+        if "error" not in out and any(x is t for x in conv.all_turns()):  # ответ ещё в разговоре
+            t.check = out
+            space = next((k for k, v in self._spaces.items() if v["conv"] is conv), None)
+            if space:  # пока проверяли, могли открыть другой разговор: пишем в тот, где ответ
+                self._save_chat(space)
+        with self._check_lock:
+            self._checking.discard(t.id)
+        self._js("onRecheck", t.id, out)
 
     def speak_turn(self, turn_id) -> dict:
         """Озвучить ответ ещё раз, даже если ответы сейчас без звука: об этом попросили кнопкой."""
@@ -1330,6 +1398,8 @@ class Api:
                 new[k] = _clamp(v, 1, 365, 7, int)
             elif k == "guard_mode":
                 new[k] = v if v in advisor.GUARD_MODES else "risky"
+            elif k == "answer_check":
+                new[k] = v if v in advisor.ANSWER_CHECK_MODES else "button"
             elif k in ("price_in", "price_out", "advisor_price_in", "advisor_price_out", "guard_price_in",
                        "guard_price_out"):
                 new[k] = round(min(spend._num(v), 1_000_000.0), 4)
@@ -1396,6 +1466,7 @@ class Api:
             "default_question": self._default_question(),
             "program": core.program_of(self._cfg),
             "rate_work": self._rates(),  # кнопка со звёздочками оценивает работу или только выбирает роль
+            "answer_check": str(self._cfg.get("answer_check") or "button"),  # кнопка «Перепроверить» под ответами
             "version": updates.local_info(APP_DIR)["version"],
             "update_check": bool(self._cfg.get("update_check", True)),
             "app_dir": str(APP_DIR),
@@ -2266,6 +2337,9 @@ class Api:
             extra = ({"journal": self._journal_brief()},) if space == "journal" else ()
             done("onDone", html, note, turn, spent, *extra)
             self._save_chat(space)
+            if (str(self._cfg.get("answer_check") or "") == "always" and not stopped and not truncated
+                    and conv is self._conv):
+                self.recheck(turn, auto=True)  # «проверять каждый ответ»: подстраховщик смотрит сам
             if keys and self._cfg.get("screen_marks", True) and not stopped:
                 # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
                 # пометки просто плавно проявляются: номера не приходится ждать

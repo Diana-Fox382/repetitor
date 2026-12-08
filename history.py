@@ -116,6 +116,8 @@ def turn_to_dict(t) -> dict:
         d["usage"] = t.usage
     if getattr(t, "kind", ""):
         d["kind"] = t.kind
+    if getattr(t, "check", None):
+        d["check"] = t.check
     return d
 
 
@@ -295,6 +297,8 @@ class History:
                 turn.usage = t["usage"]
             if t.get("kind"):
                 turn.kind = str(t["kind"])
+            if isinstance(t.get("check"), dict):
+                turn.check = t["check"]
             turns.append(turn)
         return self._brief(data, self.folder / chat_id), turns
 
