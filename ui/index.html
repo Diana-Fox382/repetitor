@@ -359,7 +359,26 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .swundo{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-radius:11px;background:var(--panel3);border:1px solid var(--line);font-size:13px;z-index:38;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .swundo.show{display:flex}
 .swundo .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);border-radius:0 0 11px 11px}
-#swipe.full .swtop,#swipe.full .swbtns,#swipe.full .swhint,#swipe.full .swname{display:none}
+#swipe.full .swtop,#swipe.full .swbtns,#swipe.full .swhint,#swipe.full .swname,#swipe.full .swbar,#swipe.full .swtags{display:none}
+.swbar{display:flex;align-items:center;gap:8px;padding:5px 10px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.swbar select{width:auto;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;font-size:12.5px;outline:none}
+#swAnal{flex:1;min-width:0}
+.swtags{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;padding:8px 12px 0}
+.swtags[hidden]{display:none}
+.swchip{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--panel2)}
+.swchip.shot,.swchip.dark,.swchip.sim{border-color:#c2405f;color:#ff8aa3}
+.swchip.blur{border-color:#e2b35b;color:#e2b35b}
+.swchip.best{border-color:#3f9f74;color:#6ee0a8}
+.swchip.month{font-weight:600;color:var(--text)}
+.swtags .btn{padding:3px 10px;font-size:12px}
+#swCard[hidden]{display:none}
+.swwait{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;max-width:440px;color:var(--muted);font-size:13px;line-height:1.5}
+.swwait[hidden]{display:none}
+.swwait b{color:var(--text);font-size:14px}
+.swwait .bar{width:260px;max-width:80vw;height:6px;border-radius:999px;background:var(--panel3);overflow:hidden}
+.swwait .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.swfound{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px 8px 14px;border-radius:11px;background:var(--panel3);border:1px solid var(--accent);font-size:13px;z-index:38;box-shadow:0 8px 24px rgba(0,0,0,.4);max-width:92vw}
+.swfound.show{display:flex}
 #swipe.full .swcard img,#swipe.full .swcard video{max-height:calc(100vh - 24px);border-radius:4px}
 .swend{flex:1;overflow:auto;padding:12px}
 .swend[hidden],.swstage[hidden],.swbtns[hidden]{display:none}
@@ -684,6 +703,9 @@ body.voice .act[data-act=speak]{display:grid}
     <h3>Свайпалка для фото</h3>
     <p class="sub">Фото по одному: влево удалить, вправо оставить, вверх «решу потом». Пока свайпаешь, ничего не удаляется, только ставятся пометки; удаление одним пакетом в конце, после подтверждения. Прогресс сохраняется по папке: можно закрыть и продолжить. Фото никуда не отправляются.</p>
     <div class="f chk"><label><input type="checkbox" id="swSub"> Брать фото и из подпапок</label></div>
+    <div class="f"><label for="swOrder">В каком порядке показывать</label>
+      <select id="swOrder"><option value="name">По имени</option><option value="junk">Сначала мусор</option><option value="months">По месяцам</option><option value="size">Сначала большие</option></select>
+      <small>«Сначала мусор» показывает первыми почти чёрные кадры (снятые в кармане), скриншоты, серии почти одинаковых кадров (лучший из серии первым) и размытые фото. Ищет их сам Репетитор прямо на компьютере, без ИИ: фото никуда не уходят. В первый раз это займёт немного времени, потом папка запоминается.</small></div>
     <div class="btns">
       <button class="btn" id="swStartClose" type="button">Отмена</button>
       <button class="btn primary" id="swPick" type="button">Выбрать папку…</button>
@@ -693,7 +715,11 @@ body.voice .act[data-act=speak]{display:grid}
 
 <div id="swipe">
   <div class="swtop"><button class="btn" id="swClose" type="button">✕ Закрыть</button><div id="swCount"></div><button class="btn primary" id="swFinish" type="button">Итог</button></div>
-  <div class="swstage" id="swStage"><div class="swcard" id="swCard"></div></div>
+  <div class="swbar" id="swBar"><label for="swOrderTop">Порядок</label><select id="swOrderTop"><option value="name">По имени</option><option value="junk">Сначала мусор</option><option value="months">По месяцам</option><option value="size">Сначала большие</option></select><span id="swAnal"></span></div>
+  <div class="swtags" id="swTags" hidden></div>
+  <div class="swstage" id="swStage"><div class="swcard" id="swCard"></div>
+    <div class="swwait" id="swWait" hidden><span class="athink"></span><b id="swWaitTitle"></b><span id="swWaitText"></span><div class="bar"><i id="swWaitBar"></i></div>
+      <button class="btn" id="swWaitSkip" type="button">Пока смотреть по имени</button></div></div>
   <div class="swname" id="swName"></div>
   <div class="swbtns" id="swBtns"><button class="btn" id="swDel" type="button">← Удалить</button><button class="btn" id="swLater" type="button">↑ Решу потом</button><button class="btn" id="swKeep" type="button">Оставить →</button></div>
   <div class="swhint" id="swHint">← удалить · → оставить · ↑ решу потом · Пробел: на весь экран · Ctrl+Z: отменить</div>
@@ -703,7 +729,8 @@ body.voice .act[data-act=speak]{display:grid}
     <p class="sub" id="swEndHint"></p>
     <div class="swgrid" id="swGrid"></div>
   </div>
-  <div class="swundo" id="swUndo"><span>Удалено</span><button class="btn" type="button" id="swUndoBtn">Отменить</button><i class="bar" id="swUndoBar"></i></div>
+  <div class="swundo" id="swUndo"><span id="swUndoText">Удалено</span><button class="btn" type="button" id="swUndoBtn">Отменить</button><i class="bar" id="swUndoBar"></i></div>
+  <div class="swfound" id="swFound"><span id="swFoundText"></span><button class="btn primary" type="button" id="swFoundYes">Показать</button><button class="btn" type="button" id="swFoundNo">Не надо</button></div>
 </div>
 
 <div id="cAsk">
@@ -2878,27 +2905,125 @@ function mvRow(r, target){
 
 /* ---------- Свайпалка ---------- */
 // Пока свайпаешь, только пометки (сохраняются по папке). Удаление в конце, пакетом, через уборку.
-const SW = {items: [], pos: 0, hist: [], views: {}, tab: 'del', busy: false, undoT: null};
-function openSwipeStart(){ $('#swSub').checked = !!S.info.swipe_subfolders; $('#swStart').classList.add('open'); }
+const SW = {items: [], pos: 0, hist: [], views: {}, tab: 'del', busy: false, undoT: null,
+            order: 'name', want: 'name', tags: {}, series: {}, months: {}, waiting: false, pending: null, folder: ''};
+function openSwipeStart(){
+  $('#swSub').checked = !!S.info.swipe_subfolders; $('#swOrder').value = S.info.swipe_order || 'name';
+  $('#swStart').classList.add('open');
+}
 $('#swStartClose').onclick = () => $('#swStart').classList.remove('open');
 $('#swPick').onclick = async () => {
   const r = await api().swipe_pick();
   if (r.error){ toast(r.error, 5000); return; }
   if (!r.folder) return;
-  await swOpen(r.folder, $('#swSub').checked);
+  await swOpen(r.folder, $('#swSub').checked, $('#swOrder').value);
 };
-async function swOpen(folder, sub){
-  const r = await api().swipe_open(folder, sub);
+async function swOpen(folder, sub, order){
+  const r = await api().swipe_open(folder, sub, order || S.info.swipe_order || 'name');
   if (r.error){ toast(r.error, 5000); return; }
   $('#swStart').classList.remove('open');
   if (!r.items.length){ toast('В этой папке нет фото и видео' + (sub ? '' : ' (подпапки не смотрела: включи галочку)'), 5000); return; }
-  S.info.swipe_subfolders = sub;
-  Object.assign(SW, {items: r.items, pos: r.pos, hist: [], views: {}, folder: r.folder});
+  S.info.swipe_subfolders = sub; S.info.swipe_order = r.order || 'name';
+  Object.assign(SW, {items: r.items, pos: r.pos, hist: [], views: {}, folder: r.folder, pending: null});
+  $('#swFound').classList.remove('show'); $('#swAnal').textContent = '';
   $('#swipe').classList.add('open'); closeClean(); closeCleanMenu();
   if (r.resumed) toast('Продолжаем с того же места', 2500);
+  swOrdered(r);
+}
+function closeSwipe(){ $('#swipe').classList.remove('open', 'full'); $('#swUndo').classList.remove('show'); $('#swFound').classList.remove('show'); swPause(); }
+/* порядок показа: по имени, «сначала мусор», по месяцам, сначала большие (разбирает Python, без ИИ) */
+const SW_WAIT = {junk: 'Ищу мусор: почти чёрные кадры, скриншоты, похожие кадры, размытые фото', months: 'Читаю, когда сняты фото'};
+function swApply(p){  // переставить карточки по порядку из Python; id у файлов те же
+  const by = {}; SW.items.forEach(x => { by[x.id] = x; });
+  const seq = (p.seq || []).map(id => by[id]).filter(Boolean);
+  SW.order = p.order || 'name'; SW.want = SW.order;
+  SW.tags = p.tags || {}; SW.series = p.series || {}; SW.months = p.months || {};
+  $('#swOrderTop').value = SW.order;
+  if (seq.length && seq.length === SW.items.length){ SW.items = seq; SW.pos = swNextIndex(0); }  // первая нерешённая в новом порядке
+}
+function swFoundText(f){
+  if (!f) return '';
+  const parts = [];
+  if (f.dark) parts.push(plural(f.dark, 'почти чёрный кадр', 'почти чёрных кадра', 'почти чёрных кадров'));
+  if (f.shot) parts.push(plural(f.shot, 'скриншот', 'скриншота', 'скриншотов'));
+  if (f.similar) parts.push(plural(f.similar, 'похожий кадр', 'похожих кадра', 'похожих кадров') + ' (' + plural(f.series, 'серия', 'серии', 'серий') + ')');
+  if (f.blur) parts.push(plural(f.blur, 'размытое фото', 'размытых фото', 'размытых фото'));
+  return parts.join(', ');
+}
+function swOrdered(p){  // новый порядок: при открытии, при смене и когда разбор готов
+  swApply(p);
+  if (p.analyzing){ swWaitShow(p); return; }
+  swWaitHide();
+  const f = swFoundText(p.found);
+  $('#swAnal').textContent = SW.order === 'junk' ? (f ? 'Нашлось: ' + f + '.' : 'Похожего на мусор не нашлось.') : '';
   if (SW.pos >= SW.items.length) swEnd(); else swShow();
 }
-function closeSwipe(){ $('#swipe').classList.remove('open', 'full'); $('#swUndo').classList.remove('show'); swPause(); }
+function swWaitShow(p){
+  SW.waiting = true; SW.want = p.order;
+  swRenderCount(); swPause(); $('#swStage').hidden = false; $('#swEnd').hidden = true; $('#swBtns').hidden = true; $('#swTags').hidden = true;
+  $('#swCard').hidden = true; $('#swWait').hidden = false; $('#swName').textContent = ''; $('#swAnal').textContent = '';
+  $('#swWaitTitle').textContent = SW_WAIT[p.order] || 'Разбираю фото';
+  $('#swWaitText').textContent = '0 из ' + (p.total || 0); $('#swWaitBar').style.width = '0%';
+}
+function swWaitHide(){ SW.waiting = false; $('#swWait').hidden = true; $('#swCard').hidden = false; }
+app.swipeAnalyze = p => {
+  if (p.folder !== SW.folder) return;
+  const t = p.done + ' из ' + p.total;
+  if (SW.waiting){ $('#swWaitText').textContent = t; $('#swWaitBar').style.width = Math.round(p.done / Math.max(1, p.total) * 100) + '%'; }
+  else $('#swAnal').textContent = (p.full ? 'Ищу мусор: ' : 'Читаю даты: ') + t + '…';
+};
+app.swipeOrdered = p => {
+  if (p.folder !== SW.folder || !$('#swipe').classList.contains('open') || p.order !== SW.want) return;
+  if (SW.waiting){ swOrdered(p); return; }
+  const f = swFoundText(p.found);
+  if (p.order === 'junk' && !f){ $('#swAnal').textContent = 'Похожего на мусор не нашлось.'; return; }
+  SW.pending = p;  // пока искался мусор, она смотрела по имени: спросить, а не менять карточку под рукой
+  $('#swAnal').textContent = '';
+  $('#swFoundText').textContent = p.order === 'junk' ? 'Нашлось: ' + f + '. Показать это первым?' : 'Готово: показать по месяцам?';
+  $('#swFound').classList.add('show');
+};
+$('#swFoundYes').onclick = () => { const p = SW.pending; SW.pending = null; $('#swFound').classList.remove('show'); if (p) swOrdered(p); };
+$('#swFoundNo').onclick = () => { SW.pending = null; $('#swFound').classList.remove('show'); swSetOrder('name'); };
+$('#swWaitSkip').onclick = () => {  // смотреть по имени, пока разбор идёт; когда он кончится, спросим
+  swWaitHide();
+  SW.items.sort((a, b) => Number(a.id) - Number(b.id)); SW.order = 'name'; SW.tags = {}; SW.series = {}; SW.months = {};
+  SW.pos = swNextIndex(0);
+  $('#swAnal').textContent = 'Ищу мусор…';
+  if (SW.pos >= SW.items.length) swEnd(); else swShow();
+};
+async function swSetOrder(order){
+  SW.want = order; SW.pending = null; $('#swFound').classList.remove('show');
+  const p = await api().swipe_order(order);
+  if (p.error){ toast(p.error, 4000); return; }
+  S.info.swipe_order = p.order;
+  swOrdered(p);
+}
+$('#swOrderTop').onchange = () => swSetOrder($('#swOrderTop').value);
+function swRenderTags(it){  // пометки на карточке: месяц, скриншот, серия, размытое; у лучшего в серии кнопка
+  const box = $('#swTags'); box.innerHTML = '';
+  if (SW.order === 'months' && SW.months[it.id]) box.appendChild(el('span', 'swchip month', SW.months[it.id]));
+  (SW.tags[it.id] || []).forEach(([k, t]) => box.appendChild(el('span', 'swchip ' + k, t)));
+  const s = SW.series[it.id];
+  if (s && s.best){
+    const others = SW.items.filter(x => x !== it && SW.series[x.id] && SW.series[x.id].g === s.g && !x.mark);
+    if (others.length){
+      const b = el('button', 'btn swbest', 'Оставить этот, остальные ' + others.length + ' в «удалить»'); b.type = 'button';
+      b.onclick = () => swKeepBest(it); box.appendChild(b);
+    }
+  }
+  box.hidden = !box.childNodes.length;
+}
+function swKeepBest(it){
+  if (SW.busy || SW.waiting) return;
+  const s = SW.series[it.id];
+  const others = SW.items.filter(x => x !== it && SW.series[x.id] && SW.series[x.id].g === s.g && !x.mark);
+  SW.hist.push({batch: [it].concat(others).map(x => ({id: x.id, prev: x.mark})), pos: SW.pos});
+  it.mark = 'keep'; api().swipe_mark(it.id, 'keep').catch(() => {});
+  others.forEach(x => { x.mark = 'del'; api().swipe_mark(x.id, 'del').catch(() => {}); });
+  swUndoBar('В «удалить»: ' + plural(others.length, 'похожий кадр', 'похожих кадра', 'похожих кадров'));
+  SW.pos = swNextIndex(SW.pos + 1);
+  if (SW.pos >= SW.items.length) swEnd(); else swShow();
+}
 function swPause(){ const v = $('#swCard video'); if (v) v.pause(); }
 function swCounts(){
   const it = SW.items, del = it.filter(x => x.mark === 'del');
@@ -2917,10 +3042,13 @@ async function swView(id){
 function swNextIndex(from){ for (let i = from; i < SW.items.length; i++) if (!SW.items[i].mark) return i; return SW.items.length; }
 async function swShow(){
   swRenderCount();
+  if (SW.waiting) return;
   $('#swStage').hidden = false; $('#swBtns').hidden = false; $('#swHint').hidden = false; $('#swEnd').hidden = true;
+  $('#swWait').hidden = true; $('#swCard').hidden = false;
   const it = SW.items[SW.pos];
   if (!it){ swEnd(); return; }
   $('#swName').textContent = it.rel + ' · ' + bytesText(it.size);
+  swRenderTags(it);
   const card = $('#swCard'); swPause();
   card.style.transform = ''; card.style.opacity = '';
   card.innerHTML = '<div class="swicon"><i>⏳</i>загружаю…</div><b class="tag del">УДАЛИТЬ</b><b class="tag keep">ОСТАВИТЬ</b><b class="tag later">ПОТОМ</b>';
@@ -2934,7 +3062,7 @@ async function swShow(){
   else box.innerHTML = '<i>' + (it.kind === 'other' ? '🎞️' : '🖼️') + '</i>' + esc(it.name) + '<br>' + bytesText(it.size) + (v.note ? '<br>' + esc(v.note) : '');
 }
 async function swDecide(mark, dir){
-  if (SW.busy || SW.pos >= SW.items.length) return;
+  if (SW.busy || SW.waiting || SW.pos >= SW.items.length) return;
   SW.busy = true;
   const it = SW.items[SW.pos], card = $('#swCard');
   card.classList.remove('drag');
@@ -2949,16 +3077,24 @@ async function swDecide(mark, dir){
   SW.pos = swNextIndex(SW.pos + 1);
   if (SW.pos >= SW.items.length) swEnd(); else swShow();
 }
-function swUndoBar(){
+function swUndoBar(text){
   const sec = S.info.swipe_undo_seconds || 5, bar = $('#swUndoBar');
+  $('#swUndoText').textContent = text || 'Удалено';
   $('#swUndo').classList.add('show');
   bar.style.transition = 'none'; bar.style.width = '100%'; void bar.offsetWidth;
   bar.style.transition = 'width ' + sec + 's linear'; bar.style.width = '0%';
   clearTimeout(SW.undoT); SW.undoT = setTimeout(() => $('#swUndo').classList.remove('show'), sec * 1000);
 }
 function swUndo(){
+  if (SW.waiting) return;
   const h = SW.hist.pop();
   if (!h){ toast('Отменять больше нечего'); return; }
+  if (h.batch){  // «оставить лучший»: вернуть пометки всей серии
+    h.batch.forEach(b => { const x = SW.items.find(y => y.id === b.id); if (x){ x.mark = b.prev || ''; api().swipe_mark(x.id, x.mark).catch(() => {}); } });
+    $('#swUndo').classList.remove('show');
+    SW.pos = Math.max(0, SW.items.findIndex(y => y.id === h.batch[0].id));
+    swShow(); return;
+  }
   const it = SW.items.find(x => x.id === h.id);
   it.mark = h.prev || '';
   api().swipe_mark(it.id, it.mark).catch(() => {});
@@ -2976,7 +3112,7 @@ $('#swFinish').onclick = () => swEnd();
 document.addEventListener('keydown', e => {
   if (!$('#swipe').classList.contains('open') || $('#cAsk').classList.contains('open')) return;
   if (e.ctrlKey && (e.key === 'z' || e.key === 'я' || e.code === 'KeyZ')){ e.preventDefault(); swUndo(); return; }
-  if (!$('#swEnd').hidden) return;
+  if (!$('#swEnd').hidden || SW.waiting) return;
   if (e.key === 'ArrowLeft'){ e.preventDefault(); swDecide('del', 'left'); }
   else if (e.key === 'ArrowRight'){ e.preventDefault(); swDecide('keep', 'right'); }
   else if (e.key === 'ArrowUp'){ e.preventDefault(); swDecide('later', 'up'); }
@@ -3006,7 +3142,7 @@ document.addEventListener('keydown', e => {
 })();
 function swEnd(){
   swPause(); $('#swUndo').classList.remove('show'); swFull(false);
-  $('#swStage').hidden = true; $('#swBtns').hidden = true; $('#swHint').hidden = true; $('#swEnd').hidden = false;
+  $('#swStage').hidden = true; $('#swBtns').hidden = true; $('#swHint').hidden = true; $('#swEnd').hidden = false; $('#swTags').hidden = true;
   $('#swName').textContent = '';
   swRenderCount(); swRenderEnd();
 }
@@ -3058,6 +3194,7 @@ async function swSend(){
     if (done.length){
       const d = await api().swipe_done(done);
       SW.items = d.items || []; SW.views = {}; SW.hist = [];
+      if (d.seq) swApply(d);  // после удаления у файлов новые id: порядок пришёл вместе со списком
       toast((r.to_bin ? 'В Корзине: ' : 'В карантине: ') + plural(done.length, 'файл', 'файла', 'файлов') + ', ' + bytesText(r.freed)
         + (r.to_bin ? '. Место освободится, когда Корзину очистят.' : '.'), 5000);
     }

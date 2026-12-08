@@ -20,6 +20,7 @@
   "quarantine_days": 7,
   "swipe_undo_seconds": 5,
   "swipe_subfolders": false,
+  "swipe_order": "name",
   "history_max_mb": 1000,
   "history_resume_hours": 3,
   "price_in": 0,

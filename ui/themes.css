@@ -194,7 +194,8 @@ html[data-theme="glass"] .jall:hover{background:rgba(185,156,255,.2);box-shadow:
 html[data-theme="glass"] .hitem{border-radius:14px}
 html[data-theme="glass"] .jthumb,html[data-theme="glass"] .jicon{border-radius:10px}
 html[data-theme="glass"] .jmerge{border-radius:14px;border-color:rgba(205,185,255,.5)}
-html[data-theme="glass"] .jmerge select{border-radius:999px;border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.08)}
+html[data-theme="glass"] .jmerge select,html[data-theme="glass"] .swbar select{border-radius:999px;border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.08)}
+html[data-theme="glass"] .swbar select option{background:#221a40;color:#f3efff}
 html[data-theme="glass"] .card{background:rgba(30,22,60,.62);backdrop-filter:blur(26px) saturate(160%);border:1px solid rgba(255,255,255,.16);border-radius:24px;padding:18px 18px 16px;box-shadow:var(--shine),0 20px 60px rgba(0,0,0,.5);animation:var(--rise)}
 html[data-theme="glass"] .card h3{background:linear-gradient(90deg,#fff,#d9c8ff);-webkit-background-clip:text;background-clip:text;color:transparent;font-size:16px}
 html[data-theme="glass"] .card h3.sec{border-top:0;position:relative}
@@ -476,7 +477,7 @@ html[data-theme^="soft"] .hitem{border:0;border-radius:16px;background:var(--sur
 html[data-theme^="soft"] .hitem.cur{box-shadow:var(--out-s),var(--ring-soft)}
 html[data-theme^="soft"] .jthumb,html[data-theme^="soft"] .jicon{border:0;border-radius:11px;background:var(--well);box-shadow:var(--in-s)}
 html[data-theme^="soft"] .jmerge{border:0;border-radius:16px;background:var(--well);box-shadow:var(--in-s)}
-html[data-theme^="soft"] .jmerge select,html[data-theme^="soft"] .jitem .hx input{border:0;border-radius:999px;background:var(--surface);box-shadow:var(--out-xs);color:var(--text)}
+html[data-theme^="soft"] .jmerge select,html[data-theme^="soft"] .swbar select,html[data-theme^="soft"] .jitem .hx input{border:0;border-radius:999px;background:var(--surface);box-shadow:var(--out-xs);color:var(--text)}
 html[data-theme^="soft"] .card{border:0;border-radius:26px;padding:20px 20px 18px;background:var(--surface);box-shadow:var(--out-l);animation:softrise .3s cubic-bezier(.2,.8,.3,1) backwards}
 html[data-theme^="soft"] .card h3{color:var(--strong);font-size:16px;font-weight:800}
 html[data-theme^="soft"] .card h3.sec{position:relative;border-top:0;padding-top:20px}
@@ -862,3 +863,9 @@ html[data-theme^="soft"] .acard .abad,html[data-theme="clay"] .acard .abad{color
 html[data-theme^="soft"] .vtag.move_hdd,html[data-theme="clay"] .vtag.move_hdd{color:#2f7d4a}
 html[data-theme^="soft"] .vtag.keep_ssd,html[data-theme="clay"] .vtag.keep_ssd{color:#3a5fa8}
 html[data-theme^="soft"] .vtag.dont_touch,html[data-theme="clay"] .vtag.dont_touch{color:#b5455f}
+/* Свайпалка: пометки на карточке в светлых темах */
+html[data-theme^="soft"] .swchip,html[data-theme="clay"] .swchip{background:transparent}
+html[data-theme^="soft"] .swchip.best,html[data-theme="clay"] .swchip.best{color:#2f7d4a;border-color:#5aa979}
+html[data-theme^="soft"] .swchip.shot,html[data-theme^="soft"] .swchip.dark,html[data-theme^="soft"] .swchip.sim,
+html[data-theme="clay"] .swchip.shot,html[data-theme="clay"] .swchip.dark,html[data-theme="clay"] .swchip.sim{color:#b5455f;border-color:#d27d92}
+html[data-theme^="soft"] .swchip.blur,html[data-theme="clay"] .swchip.blur{color:#94641a;border-color:#c9a25a}

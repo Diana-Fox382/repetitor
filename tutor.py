@@ -1489,6 +1489,7 @@ class Api:
             "cleanup": self._cleanup_on(),
             "swipe_undo_seconds": _clamp(self._cfg.get("swipe_undo_seconds", 5), 1, 60, 5, int),
             "swipe_subfolders": bool(self._cfg.get("swipe_subfolders", False)),
+            "swipe_order": self._cfg.get("swipe_order") if self._cfg.get("swipe_order") in swipe.ORDERS else "name",
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
@@ -2305,11 +2306,19 @@ class Api:
             v.say(s)
         return {"ok": True}
 
-    # ------------------------------------------------------------ Свайпалка (этап 2)
+    # ------------------------------------------------------------ Свайпалка (этап 2 уборки; порядок показа: её этап 2)
     def _swipe(self) -> "swipe.Swiper":
         if self._swiper is None:
-            self._swiper = swipe.Swiper(swipe.Progress(SWIPE_DIR), TMP_DIR / "swipe", media_port=safe_port)
+            self._swiper = swipe.Swiper(swipe.Progress(SWIPE_DIR), TMP_DIR / "swipe", media_port=safe_port,
+                                        notify=self._js)  # ход разбора «мусора» и готовый порядок
         return self._swiper
+
+    def _swipe_order_cfg(self, order: str) -> str:
+        order = order if order in swipe.ORDERS else "name"
+        if self._cfg.get("swipe_order") != order:
+            self._cfg["swipe_order"] = order
+            self._save_cfg()
+        return order
 
     def swipe_pick(self) -> dict:
         block = self._clean_block()
@@ -2320,12 +2329,13 @@ class Api:
             return r
         return {"folder": (r.get("paths") or [""])[0]}
 
-    def swipe_open(self, folder: str, subfolders: bool = False) -> dict:
+    def swipe_open(self, folder: str, subfolders: bool = False, order: str = "") -> dict:
         block = self._clean_block()
         if block:
             return {"error": block}
+        order = self._swipe_order_cfg(str(order or self._cfg.get("swipe_order") or "name"))
         try:
-            r = self._swipe().open(str(folder or ""), bool(subfolders))
+            r = self._swipe().open(str(folder or ""), bool(subfolders), order)
         except Exception as e:
             log.exception("swipe_open")
             return {"error": f"Папка не открылась: {e}"}
@@ -2338,6 +2348,14 @@ class Api:
 
     def swipe_view(self, iid: str) -> dict:
         return self._swipe().view(iid)
+
+    def swipe_order(self, order: str) -> dict:
+        """Порядок показа: по имени, «сначала мусор», по месяцам, сначала большие. Мусор ищется здесь же,
+        на компьютере, без ИИ: ход приходит событием swipeAnalyze, готовый порядок событием swipeOrdered."""
+        sw = self._swipe()
+        if not sw.folder:
+            return {"error": "Папка не открыта."}
+        return sw.set_order(self._swipe_order_cfg(str(order or "")))
 
     def swipe_mark(self, iid: str, mark: str) -> dict:
         return self._swipe().mark(iid, mark)
@@ -2352,7 +2370,7 @@ class Api:
     def swipe_done(self, paths: list) -> dict:
         sw = self._swipe()
         sw.finished([str(x) for x in (paths or [])])
-        return {"ok": True, "items": sw.items, "counts": sw.counts()}
+        return {"ok": True, "items": sw.items, "counts": sw.counts()} | sw.payload()  # порядок с новыми id
 
     def _clean_due(self) -> dict | None:
         """Что в карантине дольше, чем просили ждать: окно спросит «ничего не сломалось?»."""

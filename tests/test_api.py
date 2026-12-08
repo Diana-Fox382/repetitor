@@ -624,6 +624,34 @@ else:
     os.environ["USERPROFILE"] = old_profile
 shutil.rmtree(RT, ignore_errors=True)
 
+# ------------------------------------------------------------------ Свайпалка: порядок показа
+SWF = WORK / "Фото_порядок"
+SWF.mkdir(exist_ok=True)
+ex = Image.new("RGB", (1, 1)).getexif()
+ex[271], ex[272] = "HUAWEI", "nova"
+ex.get_ifd(0x8769)[36867] = "2024:03:15 12:00:00"
+Image.new("RGB", (800, 600), (6, 5, 7)).save(SWF / "IMG_20240315_120000.jpg", exif=ex)
+Image.new("RGB", (1080, 2400), "white").save(SWF / "Screenshot_20240316-101010.jpg")
+Image.new("RGB", (800, 600), "teal").save(SWF / "a_photo.jpg")
+win.calls.clear()
+so = api.swipe_open(str(SWF), False, "junk")
+t0 = time.time()
+while not any("swipeOrdered" in c for c in win.calls) and time.time() - t0 < 15:
+    time.sleep(0.05)
+names = {it["id"]: it["name"] for it in so["items"]}
+ordered = json.loads(next(c for c in win.calls if "swipeOrdered" in c).split("swipeOrdered(", 1)[1].rsplit(")", 1)[0])
+check("swipes «сначала мусор»: analysed in the background, the order arrives in the window",
+      so["analyzing"] and [names[i] for i in ordered["seq"]][:2] == ["IMG_20240315_120000.jpg", "Screenshot_20240316-101010.jpg"]
+      and any("swipeAnalyze" in c for c in win.calls), str(ordered.get("seq")))
+check("the order is remembered for next time", api._cfg["swipe_order"] == "junk" and api.ready()["swipe_order"] == "junk")
+mo = api.swipe_order("months")
+check("another order: at once, nothing more to analyse", not mo["analyzing"] and mo["order"] == "months"
+      and set(mo["months"].values()) >= {"Март 2024"})
+check("an unknown order becomes «by name»", api.swipe_order("random")["order"] == "name" and api._cfg["swipe_order"] == "name")
+sd = api.swipe_done([])
+check("after deleting: the order comes with the new list", sd["order"] == "name" and sd["seq"] == [it["id"] for it in sd["items"]])
+api.swipe_order("junk")
+
 # ------------------------------------------------------------------ свободный режим: просто общаться
 was_clean = api._cfg.get("cleanup_tools", None)
 r = api.save_settings({"program": "free"})
