@@ -918,6 +918,10 @@ body.voice .act[data-act=speak]{display:grid}
     <div id="roleChk"></div>
 
     <h3 class="sec">Обновления</h3>
+    <div class="f"><label for="sUpdChannel">Канал обновлений</label>
+      <select id="sUpdChannel"><option value="stable">Обычный (по умолчанию)</option><option value="preview">Тестовый</option></select>
+      <small>Тестовый канал включай только в отдельной копии. Выбор запомнится сразу и не затронет основную папку. Возврат на обычный канал не откатывает уже установленную сборку.</small></div>
+    <p class="sub" id="updVersion"></p>
     <div class="f chk"><label><input type="checkbox" id="sUpd"> Проверять обновления при запуске</label></div>
     <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sUpdCheck">Проверить сейчас</button></div>
     <p class="sub" id="updStatus"></p>
@@ -1763,7 +1767,7 @@ const app = {
     $('#bClean').hidden = !S.info.cleanup;
     if (!S.info.cleanup){ closeCleanMenu(); $('#qchip').classList.remove('show'); }
     if (info && 'review_mode' in info) setStanding(info.review_mode, true); else renderStanding();
-    document.body.classList.toggle('frameless', !!S.info.frameless); setMaxed(S.info.maxed); applyHint(); renderVoice(); },
+    document.body.classList.toggle('frameless', !!S.info.frameless); setMaxed(S.info.maxed); applyHint(); renderVoice(); updateSettingsState(info); },
   winState(max){ setMaxed(max); },
   setVoice(st){ S.info.voice = st || {state: 'off'}; applyHint(); renderVoice(); if ($('#set').classList.contains('open')) renderVoiceStatus(); },
   voiceState(state){ S.vstate = state || 'idle'; renderVoice(); },
@@ -1893,7 +1897,8 @@ async function openSettings(connectionsFirst = false){
   $('#sFriendly').checked = !!s.friendly;
   $('#sUpd').checked = s.update_check !== false;
   $('#sFrame').value = s.window_frame === 'system' ? 'system' : 'custom';
-  $('#updStatus').textContent = S.info.version ? 'Сейчас версия ' + S.info.version + '.' : '';
+  updateSettingsState(s);
+  $('#updStatus').textContent = '';
   $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
   $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
   setSilence(s.mic_silence_ms);
@@ -3770,12 +3775,46 @@ window.addEventListener('focus', () => document.body.classList.remove('inactive'
 setMaxed(false);
 
 // ---------------------------------------------------------------- обновления
-const U = {info: null, confirm: false};
+const U = {info: null, confirm: false, channel: 'stable', revision: -1, build: 'stable',
+           lastOffer: 0, switching: false, checking: false, checkToken: 0, installing: false};
 function chipButtons(notes, go, later){ $('#uNotes').hidden = !notes; $('#uGo').hidden = !go; $('#uLater').hidden = !later; }
+function clearUpdate(){
+  U.info = null; U.confirm = false;
+  $('#uchip').classList.remove('show');
+}
+function updateControls(){
+  const sel = $('#sUpdChannel');
+  sel.value = U.channel;
+  sel.disabled = U.switching || U.installing;
+  $('#sUpdCheck').disabled = U.switching || U.checking || U.installing;
+}
+function updateSettingsState(s){
+  if (!s) return;
+  if (Number.isInteger(s.update_revision) && s.update_revision >= U.revision){
+    if (s.update_revision !== U.revision){
+      clearUpdate();
+      U.lastOffer = 0;
+    }
+    U.revision = s.update_revision;
+    U.channel = s.update_channel === 'preview' ? 'preview' : 'stable';
+    U.build = s.update_build === 'preview' ? 'preview' : 'stable';
+    updateControls();
+  }
+  const version = s.version || S.info.version;
+  if (version) $('#updVersion').textContent = 'Текущая сборка: ' + version + (U.build === 'preview' ? ' (тестовая).' : '.');
+}
+function currentUpdate(info){
+  return !U.switching && info && !info.stale
+    && (info.update_revision == null || info.update_revision === U.revision)
+    && (info.channel == null || info.channel === U.channel)
+    && (info.offer_id == null || info.offer_id >= U.lastOffer);
+}
 function showUpdate(info){
-  if (!info || !info.version) return;
+  if (!currentUpdate(info) || U.installing) return;
+  if (info.offer_id != null) U.lastOffer = info.offer_id;
+  if (!info.version || info.available === false){ clearUpdate(); return; }
   U.info = info; U.confirm = false;
-  $('#uText').textContent = 'Вышла новая версия\u00a0' + info.version;
+  $('#uText').textContent = (info.channel === 'preview' ? 'Доступна тестовая версия\u00a0' : 'Вышла новая версия\u00a0') + info.version;
   $('#uGo').textContent = 'Обновить'; $('#uGo').disabled = false;
   chipButtons(!!(info.notes && info.notes.length), true, true);
   $('#uchip').classList.add('show');
@@ -3803,6 +3842,7 @@ function updateProgress(p){
   $('#uText').textContent = t;
 }
 function updateFailed(msg){
+  U.installing = false; updateControls();
   $('#uText').textContent = msg || 'Обновление не получилось.';
   $('#uGo').textContent = 'Ещё раз'; $('#uGo').disabled = false; U.confirm = true;
   chipButtons(false, !!U.info, true); $('#uchip').classList.add('show');
@@ -3812,32 +3852,68 @@ function updated(r){
   toast('Репетитор обновлён до версии ' + r.to + '.', 5000);
   if (r.note) noteMessage(r.note, []);
 }
-$('#uNotes').onclick = () => { if (U.info) noteMessage('Что нового в версии ' + U.info.version, U.info.notes); };
+$('#uNotes').onclick = () => {
+  if (U.info) noteMessage('Что нового в ' + (U.info.channel === 'preview' ? 'тестовой ' : '') + 'версии ' + U.info.version, U.info.notes);
+};
 $('#uLater').onclick = () => $('#uchip').classList.remove('show');
 $('#uGo').onclick = async () => {
-  if (!U.info || !api()) return;
-  if (!U.confirm){  // сначала предупреждаем: окно закроется и откроется заново
+  if (!currentUpdate(U.info) || !api() || U.installing) return;
+  if (!U.confirm){
     U.confirm = true;
-    $('#uText').textContent = S.info.history === false
-      ? 'Репетитор закроется и откроется заново, этот разговор не сохранится. Обновить?'
-      : 'Репетитор закроется и откроется заново, а разговор продолжится с того же места. Обновить?';
+    const which = U.info.channel === 'preview' ? 'Установить тестовую версию ' + U.info.version + '? ' : 'Обновить? ';
+    $('#uText').textContent = which + (S.info.history === false
+      ? 'Репетитор закроется и откроется заново, этот разговор не сохранится.'
+      : 'Эта копия закроется и откроется заново, разговор продолжится.');
     $('#uGo').textContent = 'Да, обновить'; chipButtons(false, true, true);
     return;
   }
-  $('#uGo').disabled = true;
-  const r = await api().update_install();
-  if (r && r.error) updateFailed(r.error); else updateProgress({stage: 'download', done: 0, total: 0});
+  U.installing = true; updateControls();
+  updateProgress({stage: 'download', done: 0, total: 0});
+  try {
+    const r = await api().update_install(U.info.offer_id ?? null);
+    if (r && r.error && r.recheck){
+      U.installing = false; clearUpdate(); updateControls(); toast(r.error, 4500);
+    } else if (!r || r.error) updateFailed(r && r.error);
+  } catch (e) { updateFailed('Не получилось запустить обновление. Проверь ещё раз.'); }
+};
+$('#sUpdChannel').onchange = async () => {
+  if (!api() || !api().update_set_channel || U.installing || U.switching){ updateControls(); return; }
+  const next = $('#sUpdChannel').value, st = $('#updStatus');
+  U.switching = true; U.checkToken++; U.checking = false;
+  clearUpdate(); updateControls();
+  st.textContent = 'Меняю канал обновлений…';
+  try {
+    const r = await api().update_set_channel(next);
+    if (!r || r.error) st.textContent = (r && r.error) || 'Канал не изменился.';
+    else {
+      updateSettingsState(r);
+      st.textContent = 'Выбран ' + (U.channel === 'preview' ? 'тестовый' : 'обычный') + ' канал. Нажми «Проверить сейчас».';
+    }
+  } catch (e) { st.textContent = 'Не получилось сохранить канал.'; }
+  finally { U.switching = false; updateControls(); }
 };
 $('#sUpdCheck').onclick = async () => {
-  if (!api()) return;
-  const st = $('#updStatus'), btn = $('#sUpdCheck');
-  btn.disabled = true; st.textContent = 'Проверяю…';
+  if (!api() || U.switching || U.installing || U.checking) return;
+  const st = $('#updStatus'), token = ++U.checkToken;
+  U.checking = true; updateControls(); st.textContent = 'Проверяю…';
   try {
     const r = await api().update_check();
+    if (token !== U.checkToken) return;
+    if (!currentUpdate(r)){
+      if (r && r.stale) st.textContent = 'Проверка устарела. Нажми «Проверить сейчас» ещё раз.';
+      return;
+    }
     if (r.error) st.textContent = r.error;
-    else if (r.available){ st.textContent = 'Есть новая версия ' + r.version + ', сейчас у тебя ' + r.current + '. Кнопка «Обновить» внизу окна.'; showUpdate(r); }
-    else st.textContent = 'Обновлений нет, у тебя последняя версия ' + r.current + '.';
-  } finally { btn.disabled = false; }
+    else if (r.available){
+      const kind = r.channel === 'preview' ? ' тестовая' : '';
+      st.textContent = 'Доступна' + kind + ' версия ' + r.version + '. Закрой настройки и нажми «Обновить» под полем ввода.';
+    } else st.textContent = 'В этом канале нет версии новее ' + r.current + '.';
+    showUpdate(r);
+  } catch (e) {
+    if (token === U.checkToken) st.textContent = 'Не получилось проверить обновления.';
+  } finally {
+    if (token === U.checkToken){ U.checking = false; updateControls(); }
+  }
 };
 
 window.addEventListener('pywebviewready', async () => {
