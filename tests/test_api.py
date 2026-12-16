@@ -441,14 +441,15 @@ real_ask_g = tutor.core.ask
 guard_calls = []
 
 
-def ans_guard_ask(cfg, system, turns, on_delta=lambda d: None, should_stop=lambda: False, on_retry=None, pin=None, usage=None):
+def ans_guard_ask(cfg, system, turns, on_delta=lambda d: None, should_stop=lambda: False, on_retry=None, pin=None,
+                  usage=None, on_reasoning=None):
     if system.startswith("Ты подстраховщик в программе «Репетитор». Репетитор (другая модель)"):
         guard_calls.append((cfg["model"], turns[0].text, len(turns[0].images), system, cfg.get("max_tokens")))
         if usage is not None:
             usage.update({"in": 100, "out": 20})
         return json.dumps({"verdict": "issues", "issues": ["Нет пункта «Объект → Обводка»"], "fix": "Окно → Обводка",
                            "confidence": 0.8}, ensure_ascii=False), False
-    return real_ask_g(cfg, system, turns, on_delta, should_stop, on_retry, pin=pin, usage=usage)
+    return real_ask_g(cfg, system, turns, on_delta, should_stop, on_retry, pin=pin, usage=usage, on_reasoning=on_reasoning)
 
 
 def wait_check(n=1):
@@ -696,15 +697,13 @@ short = api._system_prompt("short", "fan")
 check("free mode voice: the usual speak length, no «full evaluation» line", "от одной до четырёх" in short
       and "при полной оценке" not in short and "{speak_length}" not in short)
 check("free mode: picture-only question of its own", "картинку" in api._info()["default_question"])
-check("free mode: the voice key does not take a snapshot", not api._voice_snaps())
 api._cfg.pop("cleanup_tools", None)
 check("free mode: the broom is on by itself", api._cleanup_on() and api.get_settings()["cleanup_tools"] is True)
 api.save_settings({"program": "1c"})
 api._cfg.pop("cleanup_tools", None)
 check("1С: the broom stays off by itself", not api._cleanup_on())
 r = api.save_settings({"program": "illustrator"})
-check("back to Illustrator: the star rates again, the voice key snaps", r.get("rate_work") is True and api._voice_snaps()
-      and api._cleanup_on())
+check("back to Illustrator: the star rates again, the broom is on", r.get("rate_work") is True and api._cleanup_on())
 if was_clean is None:
     api._cfg.pop("cleanup_tools", None)
 else:

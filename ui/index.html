@@ -534,6 +534,21 @@ body.voice .act[data-act=speak]{display:grid}
 .bgpick{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bgthumb{width:42px;height:56px;flex:none;border:1px solid var(--line);background:var(--panel2) center/cover no-repeat}
 .bgthumb.none{background-image:none}
+/* Быстрое переключение подключения без ухода из черновика. */
+.qconnection{font-size:12px;margin:0 0 3px;min-width:0}
+.qconnection[hidden],.qchoices[hidden]{display:none}
+.qlink{border:0;background:none;color:var(--accent2);padding:2px 5px;text-align:left}
+#qConnectionToggle{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qchoices{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:5px;align-items:center;margin-bottom:5px}
+.qchoices select{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:4px;color:var(--text);background:var(--panel2);font:inherit}
+.conn-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
+.conn-grid .f{min-width:0}
+.conn-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.conn-buttons .btn{padding:5px 8px}
+#sConnStatus{min-height:1.4em}
+.reasoning{color:var(--muted);border:1px solid var(--line);border-radius:9px;padding:4px 9px;margin-bottom:6px;font-size:12px}
+.reasoning summary{cursor:pointer}
+.reasoning p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
 </style>
 <link rel="stylesheet" href="themes.css">
 <link rel="stylesheet" href="pixels.css">
@@ -577,8 +592,7 @@ body.voice .act[data-act=speak]{display:grid}
     <p><span class="onlyfree">Если нужно показать экран, нажми</span><span class="nofree">Нажми</span> <span class="kbd" data-hotkey>F9</span> в любой программе, и я сделаю снимок её окна.</p>
     <p>Ещё можно вставить картинку через <span class="kbd">Ctrl</span>+<span class="kbd">V</span>, перетащить файл сюда или нажать кнопку с камерой.</p>
     <p class="nofree">Потом напиши вопрос и нажми <span class="nowrap"><span class="kbd">Enter</span>.</span></p>
-    <p class="vonly nofree">Или нажми <span class="kbd" data-vhotkey>F10</span> и спроси голосом: я сниму окно, выслушаю вопрос и отвечу вслух.</p>
-    <p class="vonly onlyfree">Или нажми <span class="kbd" data-vhotkey>F10</span> и просто скажи: я выслушаю и отвечу вслух.</p>
+    <p class="vonly">Или нажми <span class="kbd" data-vhotkey>F10</span> и надиктуй вопрос. Снимок добавляется отдельно, по <span class="kbd" data-hotkey>F9</span>.</p>
   </div>
 </main>
 
@@ -594,6 +608,14 @@ body.voice .act[data-act=speak]{display:grid}
     <textarea id="in" rows="1" placeholder="Спроси что-нибудь…"></textarea>
     <button class="ib" id="bRate" title="Оценить работу" aria-haspopup="true" aria-expanded="false"><svg class="i rico" viewBox="0 0 24 24"><path d="M11 3.8l1.8 4.9 4.9 1.8-4.9 1.8L11 17.2l-1.8-4.9-4.9-1.8 4.9-1.8z"/><path d="M18.2 14.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span class="remo"></span><span class="roff" title="Убрать: дальше отвечает обычный репетитор">✕</span></button>
     <button class="send" id="bSend" title="Отправить (Enter)"></button>
+  </div>
+  <div class="qconnection" id="qConnection" hidden>
+    <button class="qlink" id="qConnectionToggle" type="button" aria-expanded="false" aria-controls="qConnectionChoices">Выбрать модель</button>
+    <div class="qchoices" id="qConnectionChoices" hidden>
+      <select id="qProfile" aria-label="Подключение (ключ API)"></select>
+      <select id="qModel" aria-label="Модель"></select>
+      <button class="qlink" id="qSettings" type="button">Настроить…</button>
+    </div>
   </div>
   <div class="hint" id="hint"></div>
 </div>
@@ -763,19 +785,38 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f chk"><label><input type="checkbox" id="sFriendly"> Общаться нежно, как близкий друг</label>
       <small>Тёплые слова и иногда немного приятной отсебятины к месту: заметит, как быстро ты продвинулась, или какой милый получился персонаж. Объяснения остаются такими же точными.</small></div>
 
-    <h3 class="sec">Подключение к модели</h3>
-    <p class="sub">Данные из личного кабинета провайдера (например, DDTokens). Ключ хранится только у тебя на компьютере, в файле config.json.</p>
+    <h3 class="sec" id="sConnectionHeading">Подключение к модели</h3>
+    <p class="sub">Ключи хранятся в config.json на твоём компьютере. Не отправляй этот файл.</p>
+    <div id="sSavedConn" hidden>
+      <div class="conn-grid">
+        <div class="f"><label for="sProfile">Подключение (ключ API)</label><select id="sProfile"></select></div>
+        <div class="f"><label for="sModelPick">Модель подключения</label><select id="sModelPick"></select></div>
+      </div>
+      <div class="conn-buttons">
+        <button class="btn" type="button" id="sProfileAdd">+ Подключение</button>
+        <button class="btn" type="button" id="sModelAdd">+ Модель</button>
+        <button class="qlink" type="button" id="sConnUndo">Вернуть сохранённое</button>
+      </div>
+      <div class="conn-grid">
+        <div class="f"><label for="sProfileName">Имя подключения</label><input id="sProfileName" placeholder="DDTokens, личный" maxlength="100"></div>
+        <div class="f"><label for="sModelName">Имя модели</label><input id="sModelName" placeholder="Например, для рисунков" maxlength="100"></div>
+      </div>
+      <p class="sub">Адрес, ключ и модель сохраняются автоматически. Чтобы сохранить ещё один вариант, сначала нажми «+ Подключение» или «+ Модель».</p>
+      <p class="sub" id="sConnStatus" role="status" aria-live="polite"></p>
+    </div>
     <div class="f"><label for="sFmt">Формат API</label>
       <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option></select>
       <small>Если не знаешь, начни с OpenAI-совместимого: его понимают почти все провайдеры.</small></div>
     <div class="f"><label for="sUrl">Адрес API</label><input id="sUrl" placeholder="https://…/v1" spellcheck="false"></div>
     <div class="f"><label for="sKey">Ключ</label><input id="sKey" type="password" placeholder="sk-…" spellcheck="false"></div>
-    <div class="f"><label for="sModel">Модель</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
+    <div class="f"><label for="sModel">ID модели у провайдера</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
       <small>Название точно как в кабинете провайдера. Модель должна понимать картинки.</small></div>
     <div class="f"><label for="sPriceIn">Цена за миллион токенов: на входе, на выходе, валюта</label>
       <div class="trio"><input id="sPriceIn" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sPriceOut" inputmode="decimal" placeholder="выход" spellcheck="false"><input id="sCur" placeholder="₽" maxlength="4" spellcheck="false"></div>
       <small id="sSpend">Цены есть в кабинете провайдера, у выбранной модели. Без них репетитор считает только токены.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sShowCost"> Показывать под ответом, сколько он стоил</label></div>
+    <div class="f chk"><label><input type="checkbox" id="sReasoning"> Показывать свёрнутое резюме рассуждения</label>
+      <small>Только если провайдер отдаёт отдельное резюме. Оно не озвучивается и не записывается в историю. Если снять галочку, плашка исчезнет.</small></div>
     <div class="f"><label for="sHot">Горячая клавиша снимка</label><input id="sHot" placeholder="F9" spellcheck="false">
       <small>Например F9, Ctrl+Alt+S или Ctrl+Shift+Q.</small></div>
     <div class="f"><label for="sCapture">Что снимает горячая клавиша</label>
@@ -807,7 +848,8 @@ body.voice .act[data-act=speak]{display:grid}
     <p class="sub" id="vStatus"></p>
     <div class="f chk"><label><input type="checkbox" id="vOn"> Включить голос</label></div>
     <div class="grid2">
-      <div class="f"><label for="vHot">Клавиша вопроса голосом</label><input id="vHot" placeholder="F10" spellcheck="false"></div>
+      <div class="f"><label for="vHot">Клавиша голосового ввода</label><input id="vHot" placeholder="F10" spellcheck="false">
+        <small>Без снимка экрана. Для снимка отдельная клавиша: <span data-hotkey>F9</span>.</small></div>
       <div class="f"><label for="vReply">Отвечать вслух</label>
         <select id="vReply"><option value="short">коротко, главное</option><option value="detail">подробно, все шаги</option><option value="full">весь ответ</option><option value="off">не озвучивать</option></select></div>
     </div>
@@ -920,6 +962,169 @@ const S = {atts: [], busy: false, cur: null, raw: '', last: null, pending: null,
                   voice: {state: 'off'}}};
 
 const api = () => window.pywebview && window.pywebview.api;
+
+// Редактор хранит черновик отдельно от активного подключения. Списки в чате не получают ключи.
+const C = {supported: false, profile: '', model: '', hasKey: false, timer: 0,
+           dirty: false, rev: 0, job: null, moving: false};
+const connectionInputs = ['#sProfileName', '#sModelName', '#sFmt', '#sUrl', '#sKey', '#sModel',
+                          '#sPriceIn', '#sPriceOut', '#sCur'];
+
+function connOptions(sel, values, current, empty) {
+  sel.replaceChildren();
+  if (!values.length || !values.some(v => v.id === current)){
+    const opt = new Option(empty, '', true, true); opt.disabled = true; sel.appendChild(opt);
+  }
+  values.forEach(v => sel.appendChild(new Option(v.name, v.id, false, v.id === current)));
+}
+function syncConnectionButtons(){
+  const locked = S.busy || !!C.job || C.moving;
+  ['#qProfile', '#qModel', '#sProfile', '#sModelPick'].forEach(k => {
+    const sel = $(k); sel.disabled = locked || !Array.from(sel.options).some(o => !o.disabled);
+  });
+  $('#sProfileAdd').disabled = locked;
+  $('#sModelAdd').disabled = locked || !C.profile;
+  if (C.supported) connectionInputs.forEach(k => $(k).disabled = S.busy || C.moving);
+}
+function renderConnectionOptions(){
+  const data = S.info.connection;
+  if (!data) return;
+  const ps = data.profiles || [], active = ps.find(x => x.id === data.active);
+  const cur = active && active.models.find(x => x.id === active.active_model);
+  const edit = ps.find(x => x.id === C.profile);
+  const quick = $('#qConnection');
+  quick.hidden = false;
+  const title = cur ? 'Модель: ' + cur.name : (active ? 'Выбрать модель' : 'Подключить модель');
+  $('#qConnectionToggle').textContent = title;
+  $('#qConnectionToggle').title = active ? active.name + ' · ' + title : title;
+  connOptions($('#qProfile'), ps, data.active, 'Нет подключений');
+  connOptions($('#qModel'), active ? active.models : [], active ? active.active_model : '', 'Нет моделей');
+  connOptions($('#sProfile'), ps, C.profile, 'Новое подключение');
+  connOptions($('#sModelPick'), edit ? edit.models : [], C.model, 'Новая модель');
+  syncConnectionButtons();
+}
+function priceField(x){ return x && Number(x) > 0 ? String(x).replace('.', ',') : ''; }
+function fillConnEditor(f){
+  clearTimeout(C.timer);
+  C.dirty = false; C.rev++;
+  C.profile = f.profile_id || ''; C.model = f.model_id || ''; C.hasKey = !!f.has_key;
+  $('#sFmt').value = f.api_format === 'anthropic' ? 'anthropic' : 'openai';
+  $('#sUrl').value = f.base_url || ''; $('#sKey').value = '';
+  $('#sKey').placeholder = C.hasKey ? 'Ключ сохранён (пустое поле не меняет его)' : 'Вставь ключ провайдера';
+  $('#sProfileName').value = f.profile_name || '';
+  $('#sModel').value = f.model || ''; $('#sModelName').value = f.model_name || '';
+  $('#sPriceIn').value = priceField(f.price_in); $('#sPriceOut').value = priceField(f.price_out);
+  $('#sCur').value = f.price_currency || '₽';
+  $('#chk').textContent = '';
+  $('#sConnStatus').textContent = C.profile ? '' : 'Введи адрес и ключ. Сохраню их автоматически.';
+  renderConnectionOptions();
+}
+function connForm(){
+  return {profile_id: C.profile, model_id: C.model, api_format: $('#sFmt').value,
+          base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
+          model: $('#sModel').value.trim(), profile_name: $('#sProfileName').value.trim(),
+          model_name: $('#sModelName').value.trim(), price_in: $('#sPriceIn').value.trim(),
+          price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽'};
+}
+function applyConnection(r){
+  S.info.connection = r.connection;
+  S.info.needs_setup = r.needs_setup;
+  renderConnectionOptions();
+}
+function queueConnection(){
+  clearTimeout(C.timer);
+  C.timer = setTimeout(() => { void saveConnection(); }, 500);
+}
+function connectionChanged(){
+  if (!C.supported) return;
+  C.dirty = true; C.rev++;
+  $('#sConnStatus').textContent = 'Изменения ещё не сохранены…';
+  queueConnection();
+}
+async function saveConnection(){
+  clearTimeout(C.timer);
+  if (C.job) return C.job;
+  if (!C.supported || !C.dirty) return true;
+  const d = connForm(), status = $('#sConnStatus'), rev = C.rev;
+  if (!d.base_url || (!d.api_key && !C.hasKey)){
+    status.textContent = 'Для сохранения подключения нужны адрес и ключ.'; return false;
+  }
+  if (!d.model && (d.model_id || d.model_name)){
+    status.textContent = 'Для сохранения модели нужен её ID.'; return false;
+  }
+  if (S.busy){ status.textContent = 'Сохраню подключение после ответа.'; return false; }
+  const job = Promise.resolve().then(async () => {
+    try {
+      const r = await api().connection_save(d);
+      if (!r || r.error){ status.textContent = r && r.error || 'Подключение не сохранено.'; return false; }
+      const f = r.connection_editor;
+      C.profile = f.profile_id;
+      if (d.model) C.model = f.model_id;
+      C.hasKey = f.has_key;
+      if (C.rev === rev) {
+        C.dirty = false;
+        status.textContent = f.model_id ? 'Подключение и модель сохранены.' : 'Ключ сохранён. Теперь введи ID модели.';
+      }
+      applyConnection(r);
+      return true;
+    } catch (e) { status.textContent = 'Не получилось сохранить подключение.'; return false; }
+  });
+  C.job = job;
+  syncConnectionButtons();
+  try { return await job; }
+  finally {
+    C.job = null;
+    syncConnectionButtons();
+    if (C.dirty && C.rev !== rev) queueConnection();
+  }
+}
+async function pickConnection(profile, model = ''){
+  if (!api() || !profile || C.moving || S.busy){ renderConnectionOptions(); return; }
+  if (!(await saveConnection()) || C.dirty){ renderConnectionOptions(); return; }
+  C.moving = true; syncConnectionButtons();
+  try {
+    const r = await api().connection_select(profile, model);
+    if (!r || r.error){ toast((r && r.error) || 'Подключение не изменилось', 4500); return; }
+    applyConnection(r);
+    if ($('#set').classList.contains('open')) fillConnEditor(r.connection_editor);
+  } catch (e) { toast('Не получилось переключить подключение', 4500); }
+  finally { C.moving = false; renderConnectionOptions(); }
+}
+function showQuickConnection(open){
+  $('#qConnectionChoices').hidden = !open;
+  $('#qConnectionToggle').setAttribute('aria-expanded', String(open));
+}
+$('#qConnectionToggle').onclick = () => {
+  if (!S.info.connection || !S.info.connection.profiles.length){ void openSettings(true); return; }
+  showQuickConnection($('#qConnectionChoices').hidden);
+};
+$('#qSettings').onclick = () => { showQuickConnection(false); void openSettings(true); };
+$('#qProfile').onchange = () => pickConnection($('#qProfile').value);
+$('#qModel').onchange = () => pickConnection($('#qProfile').value, $('#qModel').value);
+$('#sProfile').onchange = () => pickConnection($('#sProfile').value);
+$('#sModelPick').onchange = () => pickConnection(C.profile, $('#sModelPick').value);
+$('#sProfileAdd').onclick = async () => {
+  if (S.busy || !(await saveConnection()) || C.dirty) return;
+  fillConnEditor({}); $('#sProfileName').focus();
+};
+$('#sModelAdd').onclick = async () => {
+  if (S.busy || !(await saveConnection()) || C.dirty || !C.profile) return;
+  C.model = ''; $('#sModel').value = ''; $('#sModelName').value = '';
+  $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
+  $('#sConnStatus').textContent = 'Введи ID новой модели. Ключ уже сохранён.';
+  renderConnectionOptions(); $('#sModel').focus();
+};
+$('#sConnUndo').onclick = async () => {
+  if (C.job) await C.job;
+  try {
+    const r = await api().get_settings();
+    if (r && r.connection_editor) fillConnEditor(r.connection_editor);
+  } catch (e) { toast('Не получилось открыть сохранённое подключение', 4000); }
+};
+connectionInputs.forEach(k => {
+  $(k).addEventListener('input', connectionChanged);
+  if ($(k).tagName === 'SELECT') $(k).addEventListener('change', connectionChanged);
+});
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 140;
 function toBottom(force){ if (force || nearBottom()) log.scrollTop = log.scrollHeight; }
@@ -943,6 +1148,7 @@ function renderAtts(){
   updateSend();
 }
 function updateSend(){
+  syncConnectionButtons();
   if (S.busy){ sendBtn.className = 'send stop'; sendBtn.innerHTML = ICON_STOP; sendBtn.title = 'Остановить'; sendBtn.disabled = false; }
   else { sendBtn.className = 'send'; sendBtn.innerHTML = ICON_SEND; sendBtn.title = 'Отправить (Enter)';
     sendBtn.disabled = !input.value.trim() && !S.atts.length; }
@@ -1206,11 +1412,13 @@ function startAi(body){
     m.innerHTML = whoHtml(S.last && S.last.review) + '<div class="body"></div>';
     log.appendChild(m); body = m.querySelector('.body');
   }
+  body.parentElement.querySelector(':scope > .reasoning')?.remove();
   body.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
   S.cur = body; S.raw = ''; S.busy = true; updateSend(); toBottom(true);
 }
 function finish(){
   S.cur = null; S.busy = false; updateSend(); markLast();
+  if (C.dirty) queueConnection();
   if (S.afterStop){ const f = S.afterStop; S.afterStop = null; S.pending = null; setTimeout(f, 30); return; }
   if (S.pending !== null){ const t = S.pending; S.pending = null; setTimeout(() => send(t), 30); }
   else if (!S.editing) input.focus();
@@ -1427,6 +1635,7 @@ function wire(root){
 async function send(spoken, review){
   const byVoice = typeof spoken === 'string';
   if (S.busy && !byVoice){ if (api()) api().stop(); return; }
+  if (C.job || C.moving){ toast('Переключаю подключение, попробуй ещё раз через секунду.'); return; }
   let text = byVoice ? spoken.trim() : input.value.trim();
   const atts = S.atts.slice();
   if (!text && !atts.length) return;
@@ -1456,6 +1665,19 @@ async function ask(body){
 }
 
 const app = {
+  onReasoning(text){
+    if (!S.cur || S.info.show_reasoning === false || !text || !text.trim()) return;
+    const m = S.cur.parentElement;
+    let details = m.querySelector(':scope > .reasoning');
+    const scroll = nearBottom();
+    if (!details){
+      details = el('details', 'reasoning');
+      details.append(el('summary', '', 'Резюме рассуждения'), el('p'));
+      m.insertBefore(details, S.cur);
+    }
+    details.querySelector('p').textContent = text;
+    if (scroll) toBottom(true);
+  },
   onChunk(t){
     if (!S.cur) return;
     S.raw += t;
@@ -1487,6 +1709,7 @@ const app = {
   onError(msg, canRetry){
     if (!S.cur) startAi();
     const body = S.cur, box = document.createElement('div');
+    body.parentElement.querySelector(':scope > .reasoning')?.remove();
     box.className = 'err'; box.textContent = msg;
     if (canRetry && S.last){
       const b = document.createElement('button'); b.textContent = 'Повторить';
@@ -1495,7 +1718,13 @@ const app = {
     }
     body.innerHTML = ''; body.appendChild(box); finish(); toBottom();
   },
-  onStopped(){ if (S.cur) S.cur.innerHTML = '<div class="note">Остановлено.</div>'; finish(); },
+  onStopped(){
+    if (S.cur){
+      S.cur.parentElement.querySelector(':scope > .reasoning')?.remove();
+      S.cur.innerHTML = '<div class="note">Остановлено.</div>';
+    }
+    finish();
+  },
   addAttachment(a, quiet){
     S.atts.push(a); renderAtts(); input.focus();
     if (!quiet) toast('Снимок добавлен: ' + a.label);
@@ -1524,7 +1753,10 @@ const app = {
     $('#mchip').classList.toggle('show', !!key);
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
-  setInfo(info){ Object.assign(S.info, info || {}); applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
+  setInfo(info){ Object.assign(S.info, info || {});
+    if (info && 'connection' in info) renderConnectionOptions();
+    if (S.info.show_reasoning === false) document.querySelectorAll('.reasoning').forEach(e => e.remove());
+    applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
     document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
     document.body.classList.toggle('nocheck', S.info.answer_check === 'off');  // кнопку «Перепроверить» убрали в настройках
     $('#bJour').hidden = !S.info.journals;
@@ -1538,7 +1770,7 @@ const app = {
   speaking(v){ S.speaking = !!v; renderVoice(); },
   voiceQuestion(text, atts, autoSend){
     (atts || []).forEach(a => S.atts.push(a)); renderAtts();
-    if (!autoSend){
+    if (!autoSend || C.job || C.moving){
       input.value = (input.value.trim() ? input.value.trim() + ' ' : '') + text;
       autosize(); updateSend(); input.focus(); return;
     }
@@ -1642,10 +1874,18 @@ function syncEngine(){
     ? 'Запасной голос, если Fish Audio не ответит: Silero' + (m ? ' через модель ' + m : '')
     : 'Основа: диктор Silero, из которого модель делает голос';
 }
-async function openSettings(){
+async function openSettings(connectionsFirst = false){
   const s = api() ? await api().get_settings() : {};
-  $('#sFmt').value = s.api_format || 'openai'; $('#sUrl').value = s.base_url || ''; $('#sKey').value = s.api_key || '';
-  $('#sModel').value = s.model || ''; $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
+  C.supported = !!s.connection_editor;
+  $('#sSavedConn').hidden = !C.supported;
+  if (C.supported){
+    S.info.connection = s.connection;
+    fillConnEditor(s.connection_editor);
+  } else {
+    $('#sFmt').value = s.api_format || 'openai'; $('#sUrl').value = s.base_url || ''; $('#sKey').value = s.api_key || '';
+    $('#sModel').value = s.model || '';
+  }
+  $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
   $('#sMarks').checked = s.screen_marks !== false;
   $('#sCapture').value = s.capture === 'screen' ? 'screen' : 'window';
   $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
@@ -1668,9 +1908,10 @@ async function openSettings(){
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
   $('#sHist').checked = s.history !== false;
-  const price = v => (v && Number(v) > 0) ? String(v).replace('.', ',') : '';
+  const price = priceField;
   $('#sPriceIn').value = price(s.price_in); $('#sPriceOut').value = price(s.price_out); $('#sCur').value = s.price_currency || '₽';
   $('#sShowCost').checked = s.show_cost !== false;
+  $('#sReasoning').checked = s.show_reasoning !== false;
   $('#sClean').checked = !!s.cleanup_tools; $('#sClean').dataset.touched = '';
   $('#sQDays').value = s.quarantine_days || 7;
   $('#sAdvModel').value = s.advisor_model || ''; $('#sAdvUrl').value = s.advisor_base_url || ''; $('#sAdvKey').value = s.advisor_api_key || '';
@@ -1688,7 +1929,12 @@ async function openSettings(){
   syncEngine(); syncGender();
   if (s.voice) S.info.voice = s.voice;
   renderVoiceStatus();
-  $('#set').classList.add('open'); setTimeout(() => (s.base_url ? $('#sModel') : $('#sUrl')).focus(), 50);
+  $('#set').classList.add('open');
+  // Сверху открываются обычные настройки; из чата можно сразу перейти к подключениям.
+  if (connectionsFirst || s.needs_setup || S.info.needs_setup){
+    $('#sConnectionHeading').scrollIntoView({block: 'start'});
+    (s.base_url ? $('#sModel') : $('#sUrl')).focus({preventScroll: true});
+  }
 }
 const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay', 'sis'];
 const PROGRAMS = ['illustrator', '1c', 'free'];
@@ -1733,7 +1979,17 @@ function setSilence(ms){  // своё значение из config.json тоже
   }
   sel.value = v;
 }
-const closeSettings = () => { $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info); };
+async function closeSettings(){
+  if (!$('#set').classList.contains('open')) return;
+  if (C.dirty && !(await saveConnection())){
+    // Не закрываем форму, если видимые правки не записались.
+    toast('Подключение ещё не сохранено. Заполни поля или нажми «Вернуть сохранённое».', 4500);
+    return;
+  }
+  if (C.dirty) return;
+  $('#sKey').value = '';
+  $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info);
+}
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
 const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
   voice_reply: $('#vReply').value, voice_auto_send: $('#vAuto').checked, rvc_model: $('#vModel').value,
@@ -1742,14 +1998,15 @@ const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vH
   tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim(),
   mic_silence_ms: parseInt($('#vSilence').value, 10) || 2000, voice_gender: $('#vGender').value});
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
-                          model: $('#sModel').value.trim(), hotkey: $('#sHot').value.trim() || 'F9',
+                          model: $('#sModel').value.trim(), use_saved_key: C.supported ? C.profile : '',
+                          hotkey: $('#sHot').value.trim() || 'F9',
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
                           capture: $('#sCapture').value, window_frame: $('#sFrame').value,
                           friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value,
                           history: $('#sHist').checked, price_in: $('#sPriceIn').value.trim(),
                           price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽',
-                          show_cost: $('#sShowCost').checked, cleanup_tools: $('#sClean').checked,
+                          show_cost: $('#sShowCost').checked, show_reasoning: $('#sReasoning').checked, cleanup_tools: $('#sClean').checked,
                           quarantine_days: parseInt($('#sQDays').value, 10) || 7,
                           advisor_model: $('#sAdvModel').value.trim(), advisor_base_url: $('#sAdvUrl').value.trim(),
                           advisor_api_key: $('#sAdvKey').value.trim(), advisor_price_in: $('#sAdvPin').value.trim(),
@@ -1790,9 +2047,15 @@ $('#sCheck').onclick = async () => {
   finally { btn.disabled = false; }
 };
 $('#sSave').onclick = async () => {
-  const d = formData();
-  if (!d.base_url || !d.api_key || !d.model){ $('#chk').innerHTML = '<span class="bad">Заполни адрес, ключ и модель.</span>'; return; }
   if (!api()) return;
+  if (C.supported && (!(await saveConnection()) || C.dirty)) return;
+  const d = formData();
+  if (C.supported){
+    // Подключение уже сохранено отдельно. Не перезаписываем его устаревшими полями формы.
+    ['api_format', 'base_url', 'api_key', 'model', 'price_in', 'price_out', 'price_currency', 'use_saved_key'].forEach(k => delete d[k]);
+  } else if (!d.base_url || !d.api_key || !d.model){
+    $('#chk').innerHTML = '<span class="bad">Заполни адрес, ключ и модель.</span>'; return;
+  }
   const r = await api().save_settings(d);
   if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);

@@ -327,8 +327,8 @@ check("free prompt: marks, diagrams and steps; no script or mouse blocks; honest
       and "```mouse" not in pfree and "Не выдумывай факты" in pfree and "Интернета у тебя нет" in pfree
       and "Illustrator" not in pfree)
 free = core.PROGRAMS["free"]
-check("free mode: no actions, no rating, voice key does not snap", free["actions"] == () and free["rate"] is False
-      and free["voice_snapshot"] is False and free["review_subject"] == ""
+check("free mode: no actions or rating", free["actions"] == () and free["rate"] is False
+      and free["review_subject"] == ""
       and core.PROGRAMS["illustrator"].get("rate", True) and core.PROGRAMS["1c"].get("rate", True))
 roles_text = (ROOT / free["roles"]).read_text("utf-8")
 intro, roles = core.split_sections(roles_text)
