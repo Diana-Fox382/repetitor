@@ -193,7 +193,11 @@ class Api:
         self._listen_stop = threading.Event()
         self._listen_lock = threading.Lock()
         self._ui_ready = threading.Event()
-        self._update_seen = None    # найденная новая версия, её и ставим по кнопке
+        self._update_lock = threading.RLock()
+        self._update_channel = updates.channel_of(APP_DIR)
+        self._update_revision = 0     # меняется при переключении канала
+        self._update_request = 0      # устаревшая проверка не затрёт более новую
+        self._update_seen = None      # только это предложение можно подтвердить
         self._update_busy = False
         self._update_result = updates.take_result()  # что написал установщик после обновления
         self._next_step = None      # «сделай это и нажми F9»: что ждём от неё перед следующим шагом
@@ -1244,6 +1248,7 @@ class Api:
         out["plate_alpha"] = _clamp(self._cfg.get("plate_alpha", 90), 30, 100, 90, int)
         out["pixel_headings"] = bool(self._cfg.get("pixel_headings", True))
         out["answer_check_detail"] = advisor.answer_detail(self._cfg.get("answer_check_detail"))
+        out.update(self._update_settings())
         return out
 
     def save_settings(self, data: dict) -> dict:
@@ -1505,6 +1510,7 @@ class Api:
             "answer_check": str(self._cfg.get("answer_check") or "button"),  # кнопка «Перепроверить» под ответами
             "version": updates.local_info(APP_DIR)["version"],
             "update_check": bool(self._cfg.get("update_check", True)),
+            **self._update_settings(),
             "app_dir": str(APP_DIR),
             "theme": self._cfg.get("theme", "classic") if self._cfg.get("theme") in THEMES else "classic",
             "voice_enabled": bool(self._cfg.get("voice_enabled", True)),
@@ -1568,31 +1574,69 @@ class Api:
         return mode if mode in ("short", "detail", "full") else "off"
 
     # ------------------------------------------------------------ обновления
+    def _update_settings(self) -> dict:
+        with self._update_lock:
+            return {"update_channel": self._update_channel, "update_revision": self._update_revision,
+                    "update_build": updates.local_info(APP_DIR).get("channel", "stable")}
+
+    def update_set_channel(self, channel: str) -> dict:
+        """Меняем только канал этой копии; все старые предложения больше не действуют."""
+        if not isinstance(channel, str) or channel not in updates.BRANCHES:
+            return {"error": "Неизвестный канал обновлений."}
+        with self._update_lock:
+            if self._update_busy:
+                return {"error": "Нельзя менять канал, пока устанавливается обновление."}
+            if channel != self._update_channel:
+                try:
+                    updates.save_channel(APP_DIR, channel)
+                except OSError:
+                    log.exception("save update channel")
+                    return {"error": "Не получилось сохранить канал. Проверь, доступна ли папка для записи."}
+                self._update_channel = channel
+                self._update_revision += 1
+                self._update_seen = None
+            return self._update_settings()
+
     def update_check(self) -> dict:
-        """Кнопка «Проверить сейчас» в настройках."""
+        """Кнопка «Проверить сейчас» и фоновая проверка пользуются одним источником."""
+        with self._update_lock:
+            if self._update_busy:
+                return {"error": "Обновление уже идёт."}
+            channel = self._update_channel
+            revision = self._update_revision
+            self._update_request += 1
+            request = self._update_request
+            cfg = {"update_repo": self._cfg.get("update_repo")}
         try:
-            info = updates.check(self._cfg)
+            info = updates.check(cfg, app_dir=APP_DIR, channel=channel)
         except updates.UpdateError as e:
-            return {"error": str(e)}
+            info = {"error": str(e)}
         except Exception:
             log.exception("update check")
-            return {"error": "Не получилось проверить обновления. Подробности в tutor.log."}
-        self._update_seen = info if info.get("available") else None
+            info = {"error": "Не получилось проверить обновления. Подробности в tutor.log."}
+        with self._update_lock:
+            if revision != self._update_revision or request != self._update_request or self._update_busy:
+                return {"stale": True}
+            info.update(channel=channel, update_revision=revision, offer_id=request)
+            self._update_seen = dict(info) if info.get("available") else None
         return info
 
-    def update_install(self) -> dict:
-        """Скачать новую версию и запустить установщик. Репетитор закроется и откроется заново."""
-        if self._update_busy:
-            return {"error": "Обновление уже идёт."}
-        if self._busy or self._mouse_running:
-            return {"error": "Подожди, пока репетитор закончит, и нажми ещё раз."}
-        info = self._update_seen
-        if not info:
-            return {"error": "Сначала проверь обновления в настройках."}
-        if not updates.IS_WINDOWS:
-            return {"error": "Обновление само ставится только в Windows."}
-        self._update_busy = True
-        threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
+    def update_install(self, offer_id: int | None = None) -> dict:
+        """Подтверждается именно та версия и тот канал, которые были показаны в окне."""
+        with self._update_lock:
+            if self._update_busy:
+                return {"error": "Обновление уже идёт."}
+            if self._busy or self._mouse_running:
+                return {"error": "Подожди, пока репетитор закончит, и нажми ещё раз."}
+            info = self._update_seen
+            if (not info or offer_id != info["offer_id"] or info["channel"] != self._update_channel
+                    or info["repo"] != updates.repo_of(self._cfg, self._update_channel)):
+                return {"error": "Предложение обновления изменилось. Проверь ещё раз в настройках.", "recheck": True}
+            if not updates.IS_WINDOWS:
+                return {"error": "Обновление само ставится только в Windows."}
+            self._update_busy = True
+            self._update_request += 1
+            threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
         return {"ok": True}
 
     def _update_worker(self, info: dict) -> None:
@@ -1605,23 +1649,28 @@ class Api:
                 self._js("updateProgress", {"stage": "download", "done": done, "total": total})
 
         try:
+            stage = updates.staging_for(APP_DIR)
             self._js("updateProgress", {"stage": "download", "done": 0, "total": 0})
-            urls = updates.archive_urls(updates.repo_of(self._cfg), info.get("commit"))
-            zip_path = updates.download(urls, updates.STAGING / "update.zip", on_progress=progress)
+            urls = updates.archive_urls(info["repo"], info.get("commit"), channel=info["channel"])
+            zip_path = updates.download(urls, stage / "update.zip", on_progress=progress)
             self._js("updateProgress", {"stage": "unpack"})
-            root = updates.unpack(zip_path, updates.STAGING / "unpacked", expect_version=info["version"])
+            root = updates.unpack(zip_path, stage / "unpacked", expect_version=info["version"], channel=info["channel"])
             self._js("updateProgress", {"stage": "install"})
             updates.launch_installer(root, APP_DIR)
-            log.info("update to %s: installer started", info["version"])
-            time.sleep(0.8)
-            self._close_for_update()
         except updates.UpdateError as e:
-            self._js("updateError", str(e))
+            error = str(e)
         except Exception:
             log.exception("update")
-            self._js("updateError", "Обновление не получилось. Подробности в tutor.log.")
-        finally:
+            error = "Обновление не получилось. Подробности в tutor.log."
+        else:
+            # Установщик ждёт выхода именно этой копии. До выхода канал не меняем.
+            log.info("update to %s (%s): installer started", info["version"], info["channel"])
+            time.sleep(0.8)
+            self._close_for_update()
+            return
+        with self._update_lock:
             self._update_busy = False
+        self._js("updateError", error)
 
     def _close_for_update(self) -> None:
         """Закрываем окно, чтобы установщик мог заменить файлы."""
@@ -1636,14 +1685,12 @@ class Api:
         self._ui_ready.wait(60)
         time.sleep(4)
         while True:
-            if self._cfg.get("update_check", True) and not self._update_busy:
-                try:
-                    info = updates.check(self._cfg)
-                    if info.get("available"):
-                        self._update_seen = info
-                        self._js("updateAvailable", info)
-                except Exception as e:
-                    log.info("update check: %s", e)
+            if self._cfg.get("update_check", True):
+                info = self.update_check()
+                if "update_revision" in info:
+                    if info.get("error"):
+                        log.info("update check: %s", info["error"])
+                    self._js("updateAvailable", info)
             time.sleep(12 * 3600)
 
     # ------------------------------------------------------------ уборка диска: карантин и журнал (этап 1)
