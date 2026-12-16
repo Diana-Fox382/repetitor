@@ -46,7 +46,7 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
-                "answer_check", "answer_check_detail",
+                "answer_check", "answer_check_detail", "show_reasoning",
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
@@ -87,6 +87,7 @@ try:
     import wincapture
     wincapture.set_dpi_awareness()
     import advisor
+    import connections
     import core
     import dossier
     import history
@@ -156,6 +157,7 @@ class Api:
         self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы)
         self._adv_lock = threading.Lock()
         self._swiper = None         # Свайпалка: открытая папка с фото        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
+        self._config_lock = threading.RLock()
         self._cfg = core.load_config(CONFIG_PATH)
         self._prompt = ""
         self._voice_prompt = ""
@@ -193,7 +195,11 @@ class Api:
         self._listen_stop = threading.Event()
         self._listen_lock = threading.Lock()
         self._ui_ready = threading.Event()
-        self._update_seen = None    # найденная новая версия, её и ставим по кнопке
+        self._update_lock = threading.RLock()
+        self._update_channel = updates.channel_of(APP_DIR)
+        self._update_revision = 0     # меняется при переключении канала
+        self._update_request = 0      # устаревшая проверка не затрёт более новую
+        self._update_seen = None      # только это предложение можно подтвердить
         self._update_busy = False
         self._update_result = updates.take_result()  # что написал установщик после обновления
         self._next_step = None      # «сделай это и нажми F9»: что ждём от неё перед следующим шагом
@@ -1235,6 +1241,9 @@ class Api:
 
     def get_settings(self) -> dict:
         out = {k: self._cfg.get(k, "") for k in SETTING_KEYS + VOICE_SETTING_KEYS}
+        out.pop("api_key", None)  # сохранённый ключ не нужен интерфейсу
+        out["connection_editor"] = connections.fields(self._cfg)
+        out["connection"] = connections.public(self._cfg)
         out["voice"] = self._voice_status()
         out["files"] = voice.list_voice_files()
         out["spend"] = self._ledger.totals()
@@ -1244,20 +1253,56 @@ class Api:
         out["plate_alpha"] = _clamp(self._cfg.get("plate_alpha", 90), 30, 100, 90, int)
         out["pixel_headings"] = bool(self._cfg.get("pixel_headings", True))
         out["answer_check_detail"] = advisor.answer_detail(self._cfg.get("answer_check_detail"))
+        out.update(self._update_settings())
         return out
 
+    def _change_connection(self, change, *args) -> dict:
+        with self._ask_lock, self._config_lock:
+            if self._busy:
+                return {"error": self._busy_text()}
+            try:
+                new = change(self._cfg, *args)
+                core.save_config(CONFIG_PATH, new)
+            except ValueError as e:
+                return {"error": str(e)}
+            except OSError:
+                log.exception("save connection")
+                return {"error": "Не получилось сохранить подключение. Проверь, доступна ли папка для записи."}
+            self._cfg = new
+        return {"connection": connections.public(new), "connection_editor": connections.fields(new),
+                "needs_setup": core.needs_setup(new)}
+
+    def connection_save(self, data: dict) -> dict:
+        if not isinstance(data, dict):
+            return {"error": "Не получилось прочитать подключение."}
+        return self._change_connection(connections.save, data)
+
+    def connection_select(self, profile_id: str, model_id: str = "") -> dict:
+        return self._change_connection(connections.select, profile_id, model_id)
+
     def save_settings(self, data: dict) -> dict:
-        new, err = self._merge_settings(data)
-        if err:
-            return {"error": err}
-        leave_journal = self._space == "journal" and core.program_of(new) != "illustrator"
-        if leave_journal and self._busy:  # журналы есть только в Illustrator, а ответ ещё пишется в журнал
-            return {"error": "Подожди, пока я договорю: сейчас открыт журнал оценок, а журналы есть только в Illustrator."}
-        hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
-        voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
-                                or new["voice_enabled"] != self._cfg.get("voice_enabled"))
-        self._cfg = new
-        self._save_cfg()
+        with self._ask_lock, self._config_lock:
+            new, err = self._merge_settings(data)
+            if err:
+                return {"error": err}
+            if self._busy and any(self._cfg.get(k) != new.get(k) for k in connections.TRANSPORT_FIELDS):
+                return {"error": self._busy_text()}
+            try:
+                new = connections.reset_edited_roles(self._cfg, connections.update_legacy(self._cfg, new, data or {}))
+            except ValueError as e:
+                return {"error": str(e)}
+            leave_journal = self._space == "journal" and core.program_of(new) != "illustrator"
+            if leave_journal and self._busy:  # журналы есть только в Illustrator
+                return {"error": "Подожди, пока я договорю: сейчас открыт журнал оценок, а журналы есть только в Illustrator."}
+            hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
+            voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
+                                    or new["voice_enabled"] != self._cfg.get("voice_enabled"))
+            try:
+                core.save_config(CONFIG_PATH, new)
+            except OSError:
+                log.exception("save config")
+                return {"error": "Не получилось сохранить настройки. Проверь, доступна ли папка для записи."}
+            self._cfg = new
         clean_chat_bg(new.get("chat_bg", ""))
         self._load_prompts()  # программа могла смениться
         if hotkey_changed:
@@ -1282,8 +1327,12 @@ class Api:
         cfg = dict(self._cfg)
         for k in SETTING_KEYS:
             if k in (data or {}):
+                if (k == "api_key" and not str(data[k]).strip()
+                        and data.get("use_saved_key") and data["use_saved_key"] == cfg.get("active_profile")
+                        and connections.same_origin(cfg.get("base_url", ""), data.get("base_url", ""))):
+                    continue
                 cfg[k] = str(data[k]).strip()
-        return cfg
+        return connections.reset_edited_roles(self._cfg, connections.keep_role_transport(self._cfg, cfg))
 
     def check_roles(self, data: dict) -> dict:
         """Проверка связи советчика и подстраховщика (уборка): у них могут быть свои модель, адрес и ключ.
@@ -1330,7 +1379,7 @@ class Api:
         problem = self._voice_problem(listen=True)
         if problem:
             return {"error": problem}
-        threading.Thread(target=self._listen_flow, args=(False,), daemon=True).start()
+        threading.Thread(target=self._listen_flow, daemon=True).start()
         return {"ok": True}
 
     def stop_speaking(self) -> bool:
@@ -1347,15 +1396,16 @@ class Api:
 
     def voice_test(self, data: dict) -> dict:
         """Применяет голосовые настройки из формы и произносит пробную фразу."""
-        new, err = self._merge_settings(data, voice_only=True)
-        if err:
-            return {"error": err}
-        if self._voice is None:
-            return {"error": "Голос ещё не запустился, попробуй через пару секунд."}
-        hotkey_changed = (new.get("voice_hotkey") != self._cfg.get("voice_hotkey")
-                          or new.get("voice_enabled") != self._cfg.get("voice_enabled"))
-        self._cfg = new
-        self._save_cfg()
+        with self._config_lock:
+            new, err = self._merge_settings(data, voice_only=True)
+            if err:
+                return {"error": err}
+            if self._voice is None:
+                return {"error": "Голос ещё не запустился, попробуй через пару секунд."}
+            hotkey_changed = (new.get("voice_hotkey") != self._cfg.get("voice_hotkey")
+                              or new.get("voice_enabled") != self._cfg.get("voice_enabled"))
+            self._cfg = new
+            self._save_cfg()
         if hotkey_changed:
             self._restart_voice_hotkey()
         if not new.get("voice_enabled"):
@@ -1421,7 +1471,7 @@ class Api:
                 continue
             v = data[k]
             if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
-                     "show_cost", "cleanup_tools", "pixel_headings"):
+                     "show_cost", "show_reasoning", "cleanup_tools", "pixel_headings"):
                 new[k] = bool(v)
             elif k == "plate_alpha":
                 new[k] = _clamp(v, 30, 100, 90, int)
@@ -1499,12 +1549,15 @@ class Api:
             "voice_hotkey_error": self._voice_hotkey_error,
             "on_top": bool(self._cfg.get("always_on_top", True)),
             "needs_setup": core.needs_setup(self._cfg),
+            "connection": connections.public(self._cfg),
+            "show_reasoning": self._cfg.get("show_reasoning", True) is not False,
             "default_question": self._default_question(),
             "program": core.program_of(self._cfg),
             "rate_work": self._rates(),  # кнопка со звёздочками оценивает работу или только выбирает роль
             "answer_check": str(self._cfg.get("answer_check") or "button"),  # кнопка «Перепроверить» под ответами
             "version": updates.local_info(APP_DIR)["version"],
             "update_check": bool(self._cfg.get("update_check", True)),
+            **self._update_settings(),
             "app_dir": str(APP_DIR),
             "theme": self._cfg.get("theme", "classic") if self._cfg.get("theme") in THEMES else "classic",
             "voice_enabled": bool(self._cfg.get("voice_enabled", True)),
@@ -1542,10 +1595,11 @@ class Api:
         return self._voice.status()
 
     def _save_cfg(self) -> None:
-        try:
-            core.save_config(CONFIG_PATH, self._cfg)
-        except Exception:
-            log.exception("save config")
+        with self._config_lock:
+            try:
+                core.save_config(CONFIG_PATH, self._cfg)
+            except Exception:
+                log.exception("save config")
 
     def _js(self, fn: str, *args) -> None:
         if self._window is None:
@@ -1568,31 +1622,69 @@ class Api:
         return mode if mode in ("short", "detail", "full") else "off"
 
     # ------------------------------------------------------------ обновления
+    def _update_settings(self) -> dict:
+        with self._update_lock:
+            return {"update_channel": self._update_channel, "update_revision": self._update_revision,
+                    "update_build": updates.local_info(APP_DIR).get("channel", "stable")}
+
+    def update_set_channel(self, channel: str) -> dict:
+        """Меняем только канал этой копии; все старые предложения больше не действуют."""
+        if not isinstance(channel, str) or channel not in updates.BRANCHES:
+            return {"error": "Неизвестный канал обновлений."}
+        with self._update_lock:
+            if self._update_busy:
+                return {"error": "Нельзя менять канал, пока устанавливается обновление."}
+            if channel != self._update_channel:
+                try:
+                    updates.save_channel(APP_DIR, channel)
+                except OSError:
+                    log.exception("save update channel")
+                    return {"error": "Не получилось сохранить канал. Проверь, доступна ли папка для записи."}
+                self._update_channel = channel
+                self._update_revision += 1
+                self._update_seen = None
+            return self._update_settings()
+
     def update_check(self) -> dict:
-        """Кнопка «Проверить сейчас» в настройках."""
+        """Кнопка «Проверить сейчас» и фоновая проверка пользуются одним источником."""
+        with self._update_lock:
+            if self._update_busy:
+                return {"error": "Обновление уже идёт."}
+            channel = self._update_channel
+            revision = self._update_revision
+            self._update_request += 1
+            request = self._update_request
+            cfg = {"update_repo": self._cfg.get("update_repo")}
         try:
-            info = updates.check(self._cfg)
+            info = updates.check(cfg, app_dir=APP_DIR, channel=channel)
         except updates.UpdateError as e:
-            return {"error": str(e)}
+            info = {"error": str(e)}
         except Exception:
             log.exception("update check")
-            return {"error": "Не получилось проверить обновления. Подробности в tutor.log."}
-        self._update_seen = info if info.get("available") else None
+            info = {"error": "Не получилось проверить обновления. Подробности в tutor.log."}
+        with self._update_lock:
+            if revision != self._update_revision or request != self._update_request or self._update_busy:
+                return {"stale": True}
+            info.update(channel=channel, update_revision=revision, offer_id=request)
+            self._update_seen = dict(info) if info.get("available") else None
         return info
 
-    def update_install(self) -> dict:
-        """Скачать новую версию и запустить установщик. Репетитор закроется и откроется заново."""
-        if self._update_busy:
-            return {"error": "Обновление уже идёт."}
-        if self._busy or self._mouse_running:
-            return {"error": "Подожди, пока репетитор закончит, и нажми ещё раз."}
-        info = self._update_seen
-        if not info:
-            return {"error": "Сначала проверь обновления в настройках."}
-        if not updates.IS_WINDOWS:
-            return {"error": "Обновление само ставится только в Windows."}
-        self._update_busy = True
-        threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
+    def update_install(self, offer_id: int | None = None) -> dict:
+        """Подтверждается именно та версия и тот канал, которые были показаны в окне."""
+        with self._update_lock:
+            if self._update_busy:
+                return {"error": "Обновление уже идёт."}
+            if self._busy or self._mouse_running:
+                return {"error": "Подожди, пока репетитор закончит, и нажми ещё раз."}
+            info = self._update_seen
+            if (not info or offer_id != info["offer_id"] or info["channel"] != self._update_channel
+                    or info["repo"] != updates.repo_of(self._cfg, self._update_channel)):
+                return {"error": "Предложение обновления изменилось. Проверь ещё раз в настройках.", "recheck": True}
+            if not updates.IS_WINDOWS:
+                return {"error": "Обновление само ставится только в Windows."}
+            self._update_busy = True
+            self._update_request += 1
+            threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
         return {"ok": True}
 
     def _update_worker(self, info: dict) -> None:
@@ -1605,23 +1697,28 @@ class Api:
                 self._js("updateProgress", {"stage": "download", "done": done, "total": total})
 
         try:
+            stage = updates.staging_for(APP_DIR)
             self._js("updateProgress", {"stage": "download", "done": 0, "total": 0})
-            urls = updates.archive_urls(updates.repo_of(self._cfg), info.get("commit"))
-            zip_path = updates.download(urls, updates.STAGING / "update.zip", on_progress=progress)
+            urls = updates.archive_urls(info["repo"], info.get("commit"), channel=info["channel"])
+            zip_path = updates.download(urls, stage / "update.zip", on_progress=progress)
             self._js("updateProgress", {"stage": "unpack"})
-            root = updates.unpack(zip_path, updates.STAGING / "unpacked", expect_version=info["version"])
+            root = updates.unpack(zip_path, stage / "unpacked", expect_version=info["version"], channel=info["channel"])
             self._js("updateProgress", {"stage": "install"})
             updates.launch_installer(root, APP_DIR)
-            log.info("update to %s: installer started", info["version"])
-            time.sleep(0.8)
-            self._close_for_update()
         except updates.UpdateError as e:
-            self._js("updateError", str(e))
+            error = str(e)
         except Exception:
             log.exception("update")
-            self._js("updateError", "Обновление не получилось. Подробности в tutor.log.")
-        finally:
+            error = "Обновление не получилось. Подробности в tutor.log."
+        else:
+            # Установщик ждёт выхода именно этой копии. До выхода канал не меняем.
+            log.info("update to %s (%s): installer started", info["version"], info["channel"])
+            time.sleep(0.8)
+            self._close_for_update()
+            return
+        with self._update_lock:
             self._update_busy = False
+        self._js("updateError", error)
 
     def _close_for_update(self) -> None:
         """Закрываем окно, чтобы установщик мог заменить файлы."""
@@ -1636,14 +1733,12 @@ class Api:
         self._ui_ready.wait(60)
         time.sleep(4)
         while True:
-            if self._cfg.get("update_check", True) and not self._update_busy:
-                try:
-                    info = updates.check(self._cfg)
-                    if info.get("available"):
-                        self._update_seen = info
-                        self._js("updateAvailable", info)
-                except Exception as e:
-                    log.info("update check: %s", e)
+            if self._cfg.get("update_check", True):
+                info = self.update_check()
+                if "update_revision" in info:
+                    if info.get("error"):
+                        log.info("update check: %s", info["error"])
+                    self._js("updateAvailable", info)
             time.sleep(12 * 3600)
 
     # ------------------------------------------------------------ уборка диска: карантин и журнал (этап 1)
@@ -2521,6 +2616,9 @@ class Api:
     def _answer(self, gen: int | None = None) -> None:
         buf: list[str] = []
         last = [time.monotonic()]
+        cfg = dict(self._cfg)
+        summary, shown, summary_at = "", "", 0.0
+        summary_limit = 16_000
         mode = self._speech_mode()
         feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
         v = self._voice
@@ -2547,6 +2645,20 @@ class Api:
                 buf.clear()
                 last[0] = now
 
+        def push_summary(force=False) -> None:
+            nonlocal shown, summary_at
+            if (summary.strip() and shown != summary and mine() and not self._cancel.is_set()
+                    and self._cfg.get("show_reasoning", True)
+                    and (force or time.monotonic() - summary_at >= 0.15)):
+                shown, summary_at = summary, time.monotonic()
+                self._js("onReasoning", summary)
+
+        def add_summary(delta: str) -> None:
+            nonlocal summary
+            if self._cfg.get("show_reasoning", True):
+                summary += delta[:max(0, summary_limit - len(summary))]
+                push_summary()
+
         def mine() -> bool:
             return gen is None or gen == self._answer_gen
 
@@ -2571,9 +2683,10 @@ class Api:
             if self._warm(review):  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
             usage: dict = {}
-            text, truncated = core.ask(self._cfg, system, turns, on_delta, self._cancel.is_set, on_retry, pin=pin,
-                                       usage=usage)
-            spent = spend.record(usage, self._cfg)
+            text, truncated = core.ask(cfg, system, turns, on_delta, self._cancel.is_set, on_retry, pin=pin,
+                                       usage=usage, on_reasoning=add_summary if cfg.get("show_reasoning", True) else None)
+            push_summary(force=True)
+            spent = spend.record(usage, cfg)
             self._ledger.add(spent)
             if buf:
                 self._js("onChunk", "".join(buf))
@@ -2712,9 +2825,9 @@ class Api:
         return ""
 
     def _on_voice_hotkey(self) -> None:
-        threading.Thread(target=self._listen_flow, args=(True,), daemon=True).start()
+        threading.Thread(target=self._listen_flow, daemon=True).start()
 
-    def _listen_flow(self, snapshot: bool) -> None:
+    def _listen_flow(self) -> None:
         if self._listening:  # повторное нажатие заканчивает вопрос
             self._listen_stop.set()
             return
@@ -2728,12 +2841,6 @@ class Api:
             v = self._voice
             was_speaking = v.speaking
             v.stop_speaking()
-            rec = None
-            if snapshot and self._cfg.get("voice_snapshot", True) and self._voice_snaps():
-                try:
-                    rec = self._capture(*self._work_target())
-                except Exception:
-                    log.exception("voice snapshot")
             if was_speaking:
                 time.sleep(0.15)  # чтобы хвост ответа не попал в микрофон
             self._listen_stop.clear()
@@ -2751,19 +2858,13 @@ class Api:
             if not text:
                 self._js("notice", "Не получилось разобрать слова. Попробуй ещё раз, чуть громче или ближе к микрофону.")
                 return
-            log.info("voice question: %s", text)
-            self._js("voiceQuestion", text, [rec.public()] if rec else [],
+            self._js("voiceQuestion", text, [],
                      bool(self._cfg.get("voice_auto_send", True)))
         except Exception as e:
             log.exception("listen")
             self._js("notice", f"Микрофон: {e}")
         finally:
             self._listen_lock.release()
-
-    def _voice_snaps(self) -> bool:
-        """Снимает ли голосовая клавиша окно. В свободном режиме нет: там просто разговор,
-        а экран показывают клавишей снимка, когда он правда нужен."""
-        return bool(core.PROGRAMS[core.program_of(self._cfg)].get("voice_snapshot", True))
 
     def _say_when_ready(self, text: str, timeout: float = 900) -> None:
         end = time.monotonic() + timeout

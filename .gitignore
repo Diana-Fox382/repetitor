@@ -1,4 +1,5 @@
 # Личные настройки: здесь лежат ключи API, в репозиторий они не попадают
+.repetitor-config-*.tmp
 config.json
 state.json
 
@@ -31,6 +32,8 @@ voices/*
 tests/out/
 update.log
 update_result.json
+update_channel.json
+.repetitor-channel-*.tmp
 .update_backup/
 instance.json
 instance.lock

@@ -441,14 +441,15 @@ real_ask_g = tutor.core.ask
 guard_calls = []
 
 
-def ans_guard_ask(cfg, system, turns, on_delta=lambda d: None, should_stop=lambda: False, on_retry=None, pin=None, usage=None):
+def ans_guard_ask(cfg, system, turns, on_delta=lambda d: None, should_stop=lambda: False, on_retry=None, pin=None,
+                  usage=None, on_reasoning=None):
     if system.startswith("Ты подстраховщик в программе «Репетитор». Репетитор (другая модель)"):
         guard_calls.append((cfg["model"], turns[0].text, len(turns[0].images), system, cfg.get("max_tokens")))
         if usage is not None:
             usage.update({"in": 100, "out": 20})
         return json.dumps({"verdict": "issues", "issues": ["Нет пункта «Объект → Обводка»"], "fix": "Окно → Обводка",
                            "confidence": 0.8}, ensure_ascii=False), False
-    return real_ask_g(cfg, system, turns, on_delta, should_stop, on_retry, pin=pin, usage=usage)
+    return real_ask_g(cfg, system, turns, on_delta, should_stop, on_retry, pin=pin, usage=usage, on_reasoning=on_reasoning)
 
 
 def wait_check(n=1):
@@ -696,15 +697,13 @@ short = api._system_prompt("short", "fan")
 check("free mode voice: the usual speak length, no «full evaluation» line", "от одной до четырёх" in short
       and "при полной оценке" not in short and "{speak_length}" not in short)
 check("free mode: picture-only question of its own", "картинку" in api._info()["default_question"])
-check("free mode: the voice key does not take a snapshot", not api._voice_snaps())
 api._cfg.pop("cleanup_tools", None)
 check("free mode: the broom is on by itself", api._cleanup_on() and api.get_settings()["cleanup_tools"] is True)
 api.save_settings({"program": "1c"})
 api._cfg.pop("cleanup_tools", None)
 check("1С: the broom stays off by itself", not api._cleanup_on())
 r = api.save_settings({"program": "illustrator"})
-check("back to Illustrator: the star rates again, the voice key snaps", r.get("rate_work") is True and api._voice_snaps()
-      and api._cleanup_on())
+check("back to Illustrator: the star rates again, the broom is on", r.get("rate_work") is True and api._cleanup_on())
 if was_clean is None:
     api._cfg.pop("cleanup_tools", None)
 else:
@@ -805,19 +804,20 @@ check("gitignore keeps pictures out", "ui/bg/" in (SRC / ".gitignore").read_text
 # ------------------------------------------------------------------ обновления
 upd = tutor.updates
 orig = (upd.check, upd.download, upd.unpack, upd.launch_installer, upd.IS_WINDOWS)
-upd.check = lambda cfg: {"available": True, "version": "9.9.9", "current": "1.0.0", "notes": ["новое"]}
+upd.check = lambda cfg, **kw: {"available": True, "version": "9.9.9", "current": "1.0.0", "notes": ["новое"],
+                              "repo": upd.DEFAULT_REPO, "channel": kw["channel"]}
 r = api.update_check()
 check("update check via api", r["available"] and r["version"] == "9.9.9")
-check("install refused off Windows", "Windows" in api.update_install().get("error", ""))
+check("install refused off Windows", "Windows" in api.update_install(r["offer_id"]).get("error", ""))
 upd.IS_WINDOWS = True
 steps = []
 upd.download = lambda urls, dest, on_progress=None, **k: steps.append(("download", urls[0])) or dest
-upd.unpack = lambda z, staging, expect_version=None: steps.append(("unpack", expect_version)) or staging
+upd.unpack = lambda z, staging, expect_version=None, **kw: steps.append(("unpack", expect_version)) or staging
 upd.launch_installer = lambda root, app_dir: steps.append(("launch", str(app_dir)))
 closed = []
 api._close_for_update = lambda: closed.append(True)
 win.calls.clear()
-check("install starts", api.update_install() == {"ok": True})
+check("install starts", api.update_install(r["offer_id"]) == {"ok": True})
 t0 = time.time()
 while not closed and time.time() - t0 < 5:
     time.sleep(0.05)
@@ -828,13 +828,13 @@ check("progress shown", any("updateProgress" in c and "install" in c for c in wi
 upd.download = lambda *a, **k: (_ for _ in ()).throw(upd.UpdateError("Не получилось скачать обновление."))
 win.calls.clear()
 api._update_busy = False
-api.update_install()
+api.update_install(r["offer_id"])
 t0 = time.time()
 while not any("updateError" in c for c in win.calls) and time.time() - t0 < 5:
     time.sleep(0.05)
 check("download error shown in the window", any("updateError" in c and "скачать" in c for c in win.calls))
 api._busy = True
-check("no update while answering", "закончит" in api.update_install()["error"])
+check("no update while answering", "закончит" in api.update_install(r["offer_id"])["error"])
 api._busy = False
 upd.check, upd.download, upd.unpack, upd.launch_installer, upd.IS_WINDOWS = orig
 api._update_result = {"ok": True, "from": "1.0.0", "to": "1.0.1", "note": ""}

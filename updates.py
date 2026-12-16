@@ -1,11 +1,9 @@
 """Обновления: проверка новой версии на GitHub, скачивание и запуск установщика.
 
-Версия программы лежит в version.json рядом с ней. Такой же файл лежит в ветке
-main на GitHub. Если версия там больше, в окне появляется кнопка «Обновить».
-В version.json на GitHub записан ещё и номер коммита выпуска (его ставит
-tools/release.py). Архив скачивается ровно по этому коммиту, поэтому правки,
-которые появились в main после выпуска, к пользователям не попадают.
-Если номера коммита нет, скачивается main целиком.
+Обычный канал, как и прежде, читает version.json из main. Отдельная копия
+может явно выбрать тестовый канал (update_channel.json рядом с программой).
+Он читает preview того же проекта и требует помеченный тестовый выпуск
+с полным SHA. Архив скачивается по SHA, а не по подвижной ветке preview.
 
 Сами файлы меняет updater.py: репетитор запускает его отдельным процессом
 и закрывается, а установщик ждёт закрытия, копирует файлы и запускает
@@ -13,6 +11,7 @@ tools/release.py). Архив скачивается ровно по этому 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -29,6 +28,8 @@ APP_DIR = Path(__file__).resolve().parent
 VERSION_PATH = APP_DIR / "version.json"
 RESULT_PATH = APP_DIR / "update_result.json"
 DEFAULT_REPO = "Diana-Fox382/repetitor"
+CHANNEL_FILE = "update_channel.json"
+BRANCHES = {"stable": "main", "preview": "preview"}
 STAGING = Path(tempfile.gettempdir()) / "repetitor_update"
 IS_WINDOWS = sys.platform == "win32"
 UA = {"User-Agent": "repetitor-updater"}
@@ -36,8 +37,10 @@ MAX_ZIP = 50 * 1024 * 1024        # архив программы весит с�
 MAX_UNPACKED = 200 * 1024 * 1024
 NEEDED = ("tutor.py", "core.py", "updater.py", "version.json", "ui/index.html")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-_VERSION_RE = re.compile(r"^\d+(\.\d+){1,3}$")
-_COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_VERSION_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){1,3}")
+_COMPONENT_RE = re.compile(r"[0-9]{1,9}")
+_COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
+_FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 class UpdateError(RuntimeError):
@@ -45,7 +48,10 @@ class UpdateError(RuntimeError):
 
 
 def parse_version(s) -> tuple[int, int, int, int]:
-    nums = [int(p) for p in re.findall(r"\d+", str(s or ""))[:4]]
+    parts = str(s or "").removeprefix("v").split(".")
+    if not 1 <= len(parts) <= 4 or not all(_COMPONENT_RE.fullmatch(p) for p in parts):
+        return 0, 0, 0, 0
+    nums = [int(p) for p in parts]
     return tuple(nums + [0] * (4 - len(nums)))  # type: ignore[return-value]
 
 
@@ -56,37 +62,81 @@ def is_newer(remote, local) -> bool:
 def local_info(app_dir: Path = APP_DIR) -> dict:
     try:
         data = json.loads((app_dir / "version.json").read_text("utf-8-sig"))
-        if isinstance(data, dict) and _VERSION_RE.match(str(data.get("version", ""))):
+        if isinstance(data, dict) and _VERSION_RE.fullmatch(str(data.get("version", ""))):
             return data
     except Exception:
         pass
     return {"version": "0.0.0", "notes": []}
 
 
-def repo_of(cfg: dict | None) -> str:
+def channel_of(app_dir: Path = APP_DIR) -> str:
+    """Выбор относится только к этой папке, независимо от скопированного config.json."""
+    try:
+        data = json.loads((app_dir / CHANNEL_FILE).read_text("utf-8-sig"))
+        if isinstance(data, dict) and data.get("channel") == "preview":
+            return "preview"
+    except (OSError, ValueError):
+        pass
+    return "stable"
+
+
+def save_channel(app_dir: Path, channel: str) -> None:
+    if channel not in BRANCHES:
+        raise UpdateError("Неизвестный канал обновлений.")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", dir=app_dir, encoding="utf-8",
+                                         prefix=".repetitor-channel-", suffix=".tmp", delete=False) as f:
+            tmp = Path(f.name)
+            json.dump({"channel": channel}, f)
+        tmp.replace(app_dir / CHANNEL_FILE)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def staging_for(app_dir: Path) -> Path:
+    """Отдельная распаковка для каждой копии: установщики не затрут друг другу файлы."""
+    ident = hashlib.sha256(os.fsencode(os.path.normcase(str(app_dir.resolve())))).hexdigest()[:24]
+    return STAGING / ident
+
+
+def repo_of(cfg: dict | None, channel: str = "stable") -> str:
+    if channel == "preview":
+        return DEFAULT_REPO
     repo = str((cfg or {}).get("update_repo") or "").strip()
-    return repo if _REPO_RE.match(repo) else DEFAULT_REPO
+    valid = _REPO_RE.fullmatch(repo) and not any(p in (".", "..") for p in repo.split("/"))
+    return repo if valid else DEFAULT_REPO
 
 
-def clean_manifest(data) -> dict:
-    """Проверяет version.json с GitHub и оставляет только нужное."""
-    if not isinstance(data, dict) or not _VERSION_RE.match(str(data.get("version", ""))):
+def clean_manifest(data, channel: str = "stable") -> dict:
+    """Проверяет version.json и не принимает манифест соседнего канала."""
+    if not isinstance(data, dict) or not _VERSION_RE.fullmatch(str(data.get("version", ""))):
         raise UpdateError("На GitHub лежит непонятный файл версии.")
+    if data.get("channel", "stable") != channel:
+        raise UpdateError("Этот файл версии относится к другому каналу обновлений.")
     notes = data.get("notes") or []
     if isinstance(notes, str):
         notes = [notes]
+    if not isinstance(notes, list):
+        notes = []
     notes = [str(n).strip()[:300] for n in notes if str(n).strip()][:20]
     commit = str(data.get("commit") or "").strip().lower()
+    if channel == "preview" and not _FULL_SHA_RE.fullmatch(commit):
+        raise UpdateError("Тестовый выпуск ещё не готов: в файле версии нет полного SHA коммита.")
     return {"version": str(data["version"]), "date": str(data.get("date") or "")[:20], "notes": notes,
-            "commit": commit if _COMMIT_RE.match(commit) else ""}
+            "commit": commit if _COMMIT_RE.fullmatch(commit) else "", "channel": channel}
 
 
-def fetch_manifest(repo: str, timeout: float = 10, get=requests.get) -> dict:
-    """version.json из ветки main. Сначала через API GitHub, потом через raw: что-то из них да откроется."""
+def fetch_manifest(repo: str, timeout: float = 10, get=requests.get, *, channel: str = "stable") -> dict:
+    """Сначала через API GitHub, потом через raw, всегда в пределах выбранной ветки."""
+    if channel not in BRANCHES:
+        raise UpdateError("Неизвестный канал обновлений.")
+    ref = BRANCHES[channel]
     sources = [
-        (f"https://api.github.com/repos/{repo}/contents/version.json?ref=main",
+        (f"https://api.github.com/repos/{repo}/contents/version.json?ref={ref}",
          {"Accept": "application/vnd.github.raw+json"}),
-        (f"https://raw.githubusercontent.com/{repo}/main/version.json", {}),
+        (f"https://raw.githubusercontent.com/{repo}/{ref}/version.json", {}),
     ]
     errors = []
     for url, headers in sources:
@@ -95,25 +145,33 @@ def fetch_manifest(repo: str, timeout: float = 10, get=requests.get) -> dict:
             if r.status_code != 200:
                 errors.append(f"{r.status_code}")
                 continue
-            return clean_manifest(json.loads(r.content.decode("utf-8-sig")))
+            return clean_manifest(json.loads(r.content.decode("utf-8-sig")), channel)
         except UpdateError:
             raise
         except (requests.RequestException, ValueError) as e:
             errors.append(type(e).__name__)
+    if channel == "preview" and errors and all(e == "404" for e in errors):
+        raise UpdateError("Тестовый выпуск ещё не опубликован. Попробуй проверить чуть позже.")
     raise UpdateError("Не получилось проверить обновления: GitHub не ответил (" + ", ".join(errors) + ").")
 
 
-def check(cfg: dict | None, app_dir: Path = APP_DIR, get=requests.get) -> dict:
-    """Есть ли новая версия. Ответ готов для окна: available, version, notes, current."""
+def check(cfg: dict | None, app_dir: Path = APP_DIR, get=requests.get, *, channel: str | None = None) -> dict:
+    """Снимок предложения, с привязкой к источнику, а не к будущим настройкам окна."""
+    channel = channel if channel is not None else channel_of(app_dir)
     current = local_info(app_dir)["version"]
-    remote = fetch_manifest(repo_of(cfg), get=get)
-    return {"available": is_newer(remote["version"], current), "current": current, **remote}
+    repo = repo_of(cfg, channel)
+    remote = fetch_manifest(repo, get=get, channel=channel)
+    return {"available": is_newer(remote["version"], current), "current": current, "repo": repo, **remote}
 
 
-def archive_urls(repo: str, commit: str | None = None) -> list[str]:
-    """Архив выпуска: по номеру коммита, а если его нет, то текущий main."""
+def archive_urls(repo: str, commit: str | None = None, *, channel: str = "stable") -> list[str]:
+    """Preview скачивается только по полному SHA. У старого main остался запасной путь."""
     commit = str(commit or "").strip().lower()
-    ref = commit if _COMMIT_RE.match(commit) else "refs/heads/main"
+    if channel == "preview" and not _FULL_SHA_RE.fullmatch(commit):
+        raise UpdateError("Для тестового выпуска нужен полный SHA коммита.")
+    if channel not in BRANCHES:
+        raise UpdateError("Неизвестный канал обновлений.")
+    ref = commit if _COMMIT_RE.fullmatch(commit) else "refs/heads/main"
     return [f"https://codeload.github.com/{repo}/zip/{ref}",
             f"https://github.com/{repo}/archive/{ref}.zip"]
 
@@ -156,7 +214,8 @@ def download(urls: list[str], dest: Path, on_progress=None, should_stop=lambda: 
     raise UpdateError("Не получилось скачать обновление (" + ", ".join(errors) + "). Проверь интернет.")
 
 
-def unpack(zip_path: Path, staging: Path, expect_version: str | None = None) -> Path:
+def unpack(zip_path: Path, staging: Path, expect_version: str | None = None,
+           *, channel: str = "stable") -> Path:
     """Распаковывает архив и возвращает папку с программой (у архивов GitHub это repetitor-1.2.0)."""
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
@@ -180,11 +239,14 @@ def unpack(zip_path: Path, staging: Path, expect_version: str | None = None) -> 
     missing = [n for n in NEEDED if not (root / n).exists()]
     if missing:
         raise UpdateError("В архиве не хватает файлов: " + ", ".join(missing))
-    if expect_version is not None:  # версия новее обещанной тоже годится: main успел уйти вперёд
-        inside = local_info(root)["version"]
-        if parse_version(inside) < parse_version(expect_version):
-            raise UpdateError(f"В архиве старая версия {inside}, а ждали {expect_version}. "
-                              "Попробуй чуть позже: GitHub ещё обновляет файлы.")
+    inside = local_info(root)
+    if inside.get("channel", "stable") != channel:
+        raise UpdateError("Архив относится к другому каналу обновлений. Ничего не установлено.")
+    if channel == "preview" and inside["version"] != expect_version:
+        raise UpdateError(f"В тестовом архиве версия {inside['version']}, а ждали {expect_version}. Ничего не установлено.")
+    if channel == "stable" and expect_version is not None and parse_version(inside["version"]) < parse_version(expect_version):
+        raise UpdateError(f"В архиве старая версия {inside['version']}, а ждали {expect_version}. "
+                          "Попробуй чуть позже: GitHub ещё обновляет файлы.")
     return root
 
 

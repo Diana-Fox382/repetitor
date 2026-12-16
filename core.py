@@ -12,6 +12,7 @@ import io
 import json
 import re
 import threading
+import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -22,6 +23,8 @@ from typing import Callable, Iterator
 import markdown as md
 import requests
 from PIL import Image, ImageDraw
+
+import connections
 
 # --------------------------------------------------------------------------
 # Настройки
@@ -52,7 +55,6 @@ PROGRAMS: dict = {
         "friend_prompt": "friend_prompt_free.txt", "review_subject": "",
         "roles": "chat_roles.txt",
         "rate": False,
-        "voice_snapshot": False,  # голосовая клавиша только слушает: экран показывают через F9, когда нужно
         "actions": (),
         "question": "Посмотри на картинку: что здесь и чем ты можешь помочь?",
     },
@@ -255,6 +257,7 @@ DEFAULTS: dict = {
     "max_tokens": 4096,
     "retry_attempts": 20,            # сколько раз повторять, если модель перегружена (503)
     "stream": True,
+    "show_reasoning": True,         # только явно выделенное провайдером резюме, свёрнуто
     "hotkey": "F9",
     "auto_send": False,
     "capture": "window",             # что снимает F9: window (окно программы) или screen (весь экран с ним)
@@ -308,11 +311,10 @@ DEFAULTS: dict = {
     "height": 800,
     # голос (нужен install_voice.bat)
     "voice_enabled": True,
-    "voice_hotkey": "F10",           # спросить голосом про активное окно
+    "voice_hotkey": "F10",           # надиктовать вопрос без снимка
     "voice_reply": "short",          # short: короткая устная версия, full: весь ответ, off: молча
     "voice_muted": False,
     "voice_auto_send": True,         # распознанный вопрос сразу отправляется
-    "voice_snapshot": True,          # голосовая клавиша заодно делает снимок окна
     "tts_speaker": "aidar",          # диктор Silero, из которого RVC делает нужный голос
     "rvc_model": "",                 # файл .pth из папки voices
     "rvc_index": "",                 # файл .index из папки voices
@@ -339,11 +341,21 @@ def load_config(path: Path) -> dict:
         data = json.loads(path.read_text("utf-8-sig"))
         if isinstance(data, dict):
             cfg.update(data)
-    return cfg
+    return connections.load(cfg)
 
 
 def save_config(path: Path, cfg: dict) -> None:
-    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), "utf-8")
+    # Автосохранение не должно оставлять обрезанный config.json при сбое записи.
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                         prefix=".repetitor-config-", suffix=".tmp", delete=False) as f:
+            tmp = Path(f.name)
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        tmp.replace(path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def needs_setup(cfg: dict) -> bool:
@@ -869,19 +881,84 @@ def _err_message(err) -> str:
     return str(err)
 
 
+# Нельзя смешивать служебное рассуждение с ответом, даже если шлюз
+# передаёт его в обычном поле content в тегах <think>...</think>.
+_INTERNAL_TAG = re.compile(r"<(/?)(think|thinking)>", re.IGNORECASE)
+_INTERNAL_TAGS = tuple(f"<{slash}{name}>" for name in ("think", "thinking") for slash in ("", "/"))
+
+
+class _AnswerText:
+    """Убирает служебные блоки, в том числе с границей тега между чанками SSE."""
+
+    def __init__(self):
+        self.tail = ""
+        self.depth = 0
+
+    def feed(self, chunk: str, *, final=False) -> str:
+        raw, self.tail = self.tail + chunk, ""
+        out, pos = [], 0
+        for tag in _INTERNAL_TAG.finditer(raw):
+            if not self.depth:
+                out.append(raw[pos:tag.start()])
+            self.depth = max(0, self.depth + (-1 if tag[1] else 1))
+            pos = tag.end()
+        rest = raw[pos:]
+        if not final:
+            idx = rest.rfind("<")
+            if idx >= 0 and any(t.startswith(rest[idx:].lower()) for t in _INTERNAL_TAGS):
+                rest, self.tail = rest[:idx], rest[idx:]
+        if not self.depth:
+            out.append(rest)
+        return "".join(out)
+
+
+def _part_text(parts, types) -> str:
+    return "".join(p["text"] for p in parts if isinstance(p, dict) and p.get("type") in types
+                   and isinstance(p.get("text"), str))
+
+
+def _public_summary(message: dict) -> str:
+    """Только явно обозначенное резюме. reasoning, reasoning_content, thinking,
+    reasoning.text, подписи и зашифрованные данные не показываем и не сохраняем."""
+    summary = message.get("reasoning_summary")
+    if isinstance(summary, str) and summary:
+        return summary
+    if isinstance(summary, list):
+        plain = _part_text(summary, ("summary_text",))
+        if plain:
+            return plain
+    details = message.get("reasoning_details")
+    if isinstance(details, list):
+        return "".join(d["summary"] for d in details if isinstance(d, dict)
+                       and d.get("type") == "reasoning.summary" and isinstance(d.get("summary"), str))
+    return ""
+
+
+_SUMMARY_BLOCKS = ("reasoning_summary", "thinking_summary")
+_SUMMARY_DELTAS = ("reasoning_summary_delta", "thinking_summary_delta", "summary_text_delta")
+
+
+def _emit_summary(text, callback) -> None:
+    if callback is not None and isinstance(text, str) and text:
+        callback(text)
+
+
 def parse_stream(lines: Iterator[bytes], fmt: str, on_delta: Callable[[str], None],
-                 should_stop: Callable[[], bool], usage: dict | None = None) -> tuple[str, bool]:
+                 should_stop: Callable[[], bool], usage: dict | None = None,
+                 on_reasoning: Callable[[str], None] | None = None) -> tuple[str, bool]:
     parts: list[str] = []
     raw_usage: dict = {}
     try:
-        return _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage)
+        return _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage, on_reasoning)
     finally:
         if usage is not None and raw_usage:
             usage.update(norm_usage(raw_usage, fmt))
 
 
-def _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage) -> tuple[str, bool]:
+def _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage, on_reasoning) -> tuple[str, bool]:
     truncated = False
+    safe_answer = _AnswerText()
+    block_types = {}
     for data in iter_sse_data(lines):
         if should_stop():
             break
@@ -898,9 +975,22 @@ def _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage) -> tuple[
             typ = obj.get("type")
             if typ == "error":
                 raise ApiError("Модель вернула ошибку: " + _err_message(obj.get("error")))
-            if typ == "content_block_delta":
+            if typ == "content_block_start":
+                block = obj.get("content_block") or {}
+                bt = block.get("type")
+                idx = obj.get("index")
+                if isinstance(idx, int):
+                    block_types[idx] = bt
+                if bt in _SUMMARY_BLOCKS:
+                    _emit_summary(block.get("text") or block.get("summary"), on_reasoning)
+            elif typ == "content_block_delta":
                 d = obj.get("delta") or {}
-                if d.get("type") == "text_delta":
+                idx = obj.get("index")
+                bt = block_types.get(idx) if isinstance(idx, int) else None
+                dt = d.get("type")
+                if dt in _SUMMARY_DELTAS or (bt in _SUMMARY_BLOCKS and dt == "text_delta"):
+                    _emit_summary(d.get("text") or d.get("summary"), on_reasoning)
+                elif dt == "text_delta" and bt in (None, "text"):
                     delta = d.get("text") or ""
             elif typ == "message_start":
                 u = (obj.get("message") or {}).get("usage")
@@ -922,20 +1012,28 @@ def _parse_stream(lines, fmt, on_delta, should_stop, parts, raw_usage) -> tuple[
             choices = obj.get("choices") or []
             if choices:
                 ch = choices[0] or {}
-                c = (ch.get("delta") or {}).get("content")
+                d = ch.get("delta") or {}
+                _emit_summary(_public_summary(d), on_reasoning)
+                c = d.get("content")
                 if isinstance(c, str):
                     delta = c
                 elif isinstance(c, list):
-                    delta = "".join(p.get("text", "") for p in c if isinstance(p, dict))
+                    delta = _part_text(c, (None, "text", "output_text"))
                 if ch.get("finish_reason") == "length":
                     truncated = True
-        if delta:
-            parts.append(delta)
-            on_delta(delta)
+        clean = safe_answer.feed(delta) if isinstance(delta, str) and delta else ""
+        if clean:
+            parts.append(clean)
+            on_delta(clean)
+    tail = safe_answer.feed("", final=True)
+    if tail:
+        parts.append(tail)
+        on_delta(tail)
     return "".join(parts), truncated
 
 
-def parse_whole(data: dict, fmt: str, usage: dict | None = None) -> tuple[str, bool]:
+def parse_whole(data: dict, fmt: str, usage: dict | None = None,
+                on_reasoning: Callable[[str], None] | None = None) -> tuple[str, bool]:
     if not isinstance(data, dict):
         raise ApiError("Непонятный ответ сервера.")
     if usage is not None and isinstance(data.get("usage"), dict):
@@ -943,24 +1041,31 @@ def parse_whole(data: dict, fmt: str, usage: dict | None = None) -> tuple[str, b
     if data.get("error") or data.get("type") == "error":
         raise ApiError("Модель вернула ошибку: " + _err_message(data.get("error")))
     if fmt == "anthropic" or isinstance(data.get("content"), list):
-        text = "".join(b.get("text", "") for b in data.get("content") or []
-                       if isinstance(b, dict) and b.get("type") == "text")
-        return text, data.get("stop_reason") == "max_tokens"
+        blocks = data.get("content") or []
+        for b in blocks:
+            if isinstance(b, dict) and b.get("type") in _SUMMARY_BLOCKS:
+                _emit_summary(b.get("text") or b.get("summary"), on_reasoning)
+        _emit_summary(_public_summary(data), on_reasoning)
+        text = _part_text(blocks, ("text",))
+        return _AnswerText().feed(text, final=True), data.get("stop_reason") == "max_tokens"
     ch = (data.get("choices") or [{}])[0] or {}
-    c = (ch.get("message") or {}).get("content")
+    message = ch.get("message") or {}
+    _emit_summary(_public_summary(message), on_reasoning)
+    c = message.get("content")
     if isinstance(c, list):
-        c = "".join(p.get("text", "") for p in c if isinstance(p, dict))
-    return c or "", ch.get("finish_reason") == "length"
+        c = _part_text(c, (None, "text", "output_text"))
+    return _AnswerText().feed(c if isinstance(c, str) else "", final=True), ch.get("finish_reason") == "length"
 
 
 def ask(cfg: dict, system_prompt: str, turns: list[Turn],
         on_delta: Callable[[str], None] = lambda d: None,
         should_stop: Callable[[], bool] = lambda: False,
         on_retry: Callable[[int, int], None] | None = None,
-        pin: set | None = None, usage: dict | None = None) -> tuple[str, bool]:
+        pin: set | None = None, usage: dict | None = None,
+        on_reasoning: Callable[[str], None] | None = None) -> tuple[str, bool]:
     """Отправляет разговор модели. Возвращает (текст ответа, обрезан_ли_ответ).
     pin: старые картинки, которые всё равно нужно приложить (снимок последней оценки).
-    usage: словарь, куда положить, сколько токенов ушло (если сервер это сообщил)."""
+    usage: токены из метаданных; on_reasoning: отдельный канал явного резюме (не часть ответа)."""
     fmt = cfg.get("api_format", "openai")
     stream = bool(cfg.get("stream", True))
     url, headers, body = build_request(cfg, system_prompt, turns, stream, pin)
@@ -968,15 +1073,15 @@ def ask(cfg: dict, system_prompt: str, turns: list[Turn],
     try:
         ctype = resp.headers.get("content-type", "").lower()
         if "event-stream" in ctype or (stream and "json" not in ctype):
-            return parse_stream(resp.iter_lines(), fmt, on_delta, should_stop, usage)
+            return parse_stream(resp.iter_lines(), fmt, on_delta, should_stop, usage, on_reasoning)
         raw = resp.content.decode("utf-8", "replace")
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
             if "data:" in raw:  # сервер прислал поток, хотя его не просили
-                return parse_stream(iter(raw.encode("utf-8").splitlines()), fmt, on_delta, should_stop, usage)
+                return parse_stream(iter(raw.encode("utf-8").splitlines()), fmt, on_delta, should_stop, usage, on_reasoning)
             raise ApiError("Сервер ответил не в том формате. Проверь формат API в настройках.")
-        text, truncated = parse_whole(data, fmt, usage)
+        text, truncated = parse_whole(data, fmt, usage, on_reasoning)
         if text:
             on_delta(text)
         return text, truncated

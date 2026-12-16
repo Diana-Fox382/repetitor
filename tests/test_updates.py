@@ -30,6 +30,10 @@ WORK.mkdir(parents=True)
 # ------------------------------------------------------------------ номера версий
 check("1.0 equals 1.0.0", not updates.is_newer("1.0", "1.0.0") and not updates.is_newer("1.0.0", "1.0"))
 check("1.0.10 newer than 1.0.9", updates.is_newer("1.0.10", "1.0.9"))
+check("preview fourth component and later stable compare numerically",
+      updates.is_newer("1.5.3.1", "1.5.3") and updates.is_newer("1.5.4", "1.5.3.12"))
+check("version parser refuses arbitrary or unbounded components",
+      updates.parse_version("99beta.2") == (0, 0, 0, 0) and updates.parse_version("1." + "9" * 5000) == (0, 0, 0, 0))
 check("v prefix ok", updates.parse_version("v1.2") == (1, 2, 0, 0))
 check("garbage is 0", updates.parse_version(None) == (0, 0, 0, 0))
 check("repo default and custom", updates.repo_of({}) == updates.DEFAULT_REPO and updates.repo_of({"update_repo": "a/b"}) == "a/b")
@@ -41,7 +45,7 @@ except updates.UpdateError:
     check("bad manifest refused", True)
 m = updates.clean_manifest({"version": "1.2.0", "notes": ["  первое  ", "", "x" * 500] + ["n"] * 30})
 check("notes trimmed and limited", m["notes"][0] == "первое" and len(m["notes"][1]) == 300 and len(m["notes"]) == 20)
-check("own version.json is valid", updates.clean_manifest(json.loads((ROOT / "version.json").read_text("utf-8")))["version"])
+check("own version.json is valid", updates.local_info(ROOT)["version"] != "0.0.0")
 
 
 # ------------------------------------------------------------------ поддельный GitHub
@@ -104,6 +108,39 @@ check("commit kept from manifest", updates.clean_manifest({"version": "1.0.1", "
       and updates.clean_manifest({"version": "1.0.1", "commit": "../x"})["commit"] == "")
 
 
+# ------------------------------------------------------------------ отдельный канал
+preview = {"version": "1.5.3.1", "channel": "preview", "commit": "a1" * 20}
+app_preview = WORK / "preview"
+app_preview.mkdir()
+(app_preview / "version.json").write_text('{"version":"1.5.3"}', "utf-8")
+(app_preview / "config.json").write_text('{"update_channel":"preview","api_key":"test"}', "utf-8")
+check("default stable even if config.json copied from elsewhere", updates.channel_of(app_preview) == "stable")
+updates.save_channel(app_preview, "preview")
+check("preview is remembered only for this folder",
+      updates.channel_of(app_preview) == "preview" and updates.channel_of(app) == "stable")
+check("copies have distinct staging", updates.staging_for(app_preview) != updates.staging_for(app))
+get = fake_get([("https://api.github.com/", Resp(403)), ("https://raw.githubusercontent.com/", Resp(200, json.dumps(preview).encode()))])
+info = updates.check({"update_repo": "someone/else"}, app_dir=app_preview, get=get)
+check("preview attempts only the official preview branch", info["available"] and info["repo"] == updates.DEFAULT_REPO
+      and info["channel"] == "preview" and get.seen[0][0].endswith("ref=preview")
+      and get.seen[1][0].endswith("/preview/version.json"), str(get.seen))
+check("preview archive URLs both use immutable full SHA",
+      all(u.endswith(preview["commit"]) or u.endswith(preview["commit"] + ".zip")
+          for u in updates.archive_urls(info["repo"], info["commit"], channel="preview")))
+for label, action in [
+    ("no cross-channel manifest in stable", lambda: updates.clean_manifest(preview)),
+    ("no stable manifest offered as preview", lambda: updates.clean_manifest({"version": "1.5.4"}, "preview")),
+    ("short SHA refused in preview manifest", lambda: updates.clean_manifest(preview | {"commit": "abc1234"}, "preview")),
+    ("no mutable preview archive fallback", lambda: updates.archive_urls(updates.DEFAULT_REPO, channel="preview")),
+    ("missing preview explained without going to main",
+     lambda: updates.check({}, app_dir=app_preview, get=fake_get([]))),
+]:
+    try:
+        action()
+        check(label, False)
+    except updates.UpdateError:
+        check(label, True)
+
 # ------------------------------------------------------------------ архив
 def make_zip(path, files, top="repetitor-1.0.1/"):
     with zipfile.ZipFile(path, "w") as z:
@@ -144,6 +181,22 @@ try:
 except updates.UpdateError as e:
     check("older archive than promised refused", "1.0.2" in str(e) and "старая" in str(e))
 check("newer archive than promised is fine", updates.unpack(dl, WORK / "staging" / "newer", expect_version="1.0.0").exists())
+prevzip = make_zip(WORK / "preview.zip", dict(good, **{
+    "version.json": json.dumps({"version": "1.5.3.1", "channel": "preview"}),
+    "update_channel.json": '{"channel":"stable"}'}))
+prevroot = updates.unpack(prevzip, WORK / "staging" / "preview", expect_version="1.5.3.1", channel="preview")
+check("preview verifies exact channel and version",
+      updates.local_info(prevroot)["version"] == "1.5.3.1" and Path("update_channel.json") not in updater.plan(prevroot))
+for label, path, expected, channel in [
+    ("stable refuses a preview archive", prevzip, "1.5.3", "stable"),
+    ("preview refuses a stable archive", dl, "1.0.1", "preview"),
+    ("preview refuses even a newer but wrong version", prevzip, "1.5.3", "preview"),
+]:
+    try:
+        updates.unpack(path, WORK / "staging" / "reject", expect_version=expected, channel=channel)
+        check(label, False)
+    except updates.UpdateError:
+        check(label, True)
 evil = make_zip(WORK / "evil.zip", dict(good, **{"../../evil.py": "boom"}))
 try:
     updates.unpack(evil, WORK / "staging" / "evil")

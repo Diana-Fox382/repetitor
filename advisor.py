@@ -34,6 +34,9 @@ def role_cfg(cfg: dict, role: str) -> dict:
     Ответ идёт потоком, как в чате: большой ответ пишется долго, а без потока соединение
     обрывается по таймауту, пока модель ещё пишет."""
     out = dict(cfg)
+    base = cfg.get(f"{role}_connection_base")
+    if isinstance(base, dict):
+        out.update({k: base[k] for k in (*ROLE_KEYS, "price_currency", "price_cached") if k in base})
     for k in ROLE_KEYS:
         v = cfg.get(f"{role}_{k}")
         if v not in (None, "", 0, 0.0):

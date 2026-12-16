@@ -506,9 +506,12 @@ check("one model in voices auto-picked", api._cfg["rvc_model"] == "ivan.pth" and
       f'{api._cfg["rvc_model"]} {api._cfg["rvc_index"]}')
 fv = FakeVoice()
 api._voice = fv
-from PIL import Image  # noqa: E402
+def unexpected_capture(*args):
+    raise AssertionError("Голосовой ввод не должен обращаться к захвату экрана")
 
-api._capture = lambda target, popup=None: api._store.add(Image.new("RGB", (320, 200), "white"), "окно «Illustrator»")
+
+api._capture = unexpected_capture
+api._cfg["voice_snapshot"] = True  # настройка старой версии больше не включает снимок
 
 
 def wait_idle(timeout=10):
@@ -552,7 +555,7 @@ api.stop()
 wait_idle()
 check("stop also silences voice", fv.stops > stops)
 
-# голосовая клавиша: снимок + вопрос
+# голосовая клавиша: только вопрос, даже со старой настройкой снимка
 win.calls.clear()
 api._on_voice_hotkey()
 check("voice question delivered", wait_for(lambda: any("voiceQuestion" in c for c in win.calls), 3))
@@ -560,7 +563,7 @@ calls = [c for c in win.calls if "voiceState" in c or "voiceQuestion" in c]
 order = [("listening" if "listening" in c else "recognizing" if "recognizing" in c else "idle" if "idle" in c else "question") for c in calls]
 check("states: listening -> recognizing -> idle -> question", order == ["listening", "recognizing", "idle", "question"], str(order))
 q = [c for c in win.calls if "voiceQuestion" in c][0]
-check("question has text, snapshot and auto-send", "Как сделать острый кончик?" in q and "tmp/" in q and q.rstrip(")").endswith("true"), q[:300])
+check("F10: text and auto-send, no snapshot", "Как сделать острый кончик?" in q and q.endswith(", [], true)"), q[:300])
 
 # кнопка микрофона: без снимка, повторное нажатие заканчивает запись
 win.calls.clear()
