@@ -549,6 +549,7 @@ body.voice .act[data-act=speak]{display:grid}
 #sOpenRouter label:not(:first-child){margin-top:8px}
 #sOrReload{margin-top:7px}
 #sOpenRouter #sOrAll{width:auto;margin:0 5px 0 0;vertical-align:middle}
+#vPresetPanel[hidden]{display:none!important}
 .conn-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .conn-buttons .btn{padding:5px 8px}
 #sConnStatus{min-height:1.4em}
@@ -870,6 +871,17 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="vSilence">Сколько молчать, чтобы вопрос закончился</label>
       <select id="vSilence"><option value="1200">1,2 секунды</option><option value="2000">2 секунды</option><option value="3000">3 секунды</option><option value="4000">4 секунды</option></select>
       <small>Если вопрос уходит, пока ты ещё говоришь или думаешь, поставь побольше. Закончить сразу можно кнопкой «Готово» или той же клавишей.</small></div>
+    <div id="vPresetPanel" hidden>
+      <div class="f"><label for="vPreset">Сохранённые голоса</label><select id="vPreset"></select></div>
+      <div class="f"><label for="vPresetName">Название голоса</label><input id="vPresetName" maxlength="100" placeholder="Например, для уроков"></div>
+      <div class="conn-buttons">
+        <button type="button" class="btn" id="vPresetAdd">+ Голос</button>
+        <button type="button" class="btn" id="vPresetSave">Сохранить голос</button>
+        <button type="button" class="qlink" id="vPresetUndo">Вернуть сохранённый голос</button>
+      </div>
+      <p class="sub" id="vPresetStatus" role="status" aria-live="polite"></p>
+      <p class="sub">Голос хранится вместе с диктором и тембром. Ключ Fish Audio общий, настройки микрофона не меняются.</p>
+    </div>
     <div class="f"><label for="vEngine">Чем озвучивать</label>
       <select id="vEngine"><option value="silero">Silero: на компьютере, без интернета</option><option value="fish">Fish Audio: голос из библиотеки, онлайн</option></select></div>
     <div class="fishonly">
@@ -2064,6 +2076,8 @@ async function openSettings(connectionsFirst = false){
   $('#vEngine').value = s.tts_engine === 'fish' ? 'fish' : 'silero';
   $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || '';
   $('#vGender').value = ['male', 'female', 'none'].indexOf(s.voice_gender) >= 0 ? s.voice_gender : 'auto';
+  setVoicePresets(s.voice_presets);
+  $('#vPresetStatus').textContent = '';
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
   $('#sHist').checked = s.history !== false;
@@ -2139,7 +2153,7 @@ function setSilence(ms){  // своё значение из config.json тоже
   sel.value = v;
 }
 async function closeSettings(){
-  if (!$('#set').classList.contains('open')) return;
+  if (!$('#set').classList.contains('open') || VP.pending) return;
   if (C.dirty && !(await saveConnection())){
     // Не закрываем форму, если видимые правки не записались.
     toast('Подключение ещё не сохранено. Заполни поля или нажми «Вернуть сохранённое».', 4500);
@@ -2207,6 +2221,7 @@ $('#sCheck').onclick = async () => {
 };
 $('#sSave').onclick = async () => {
   if (!api()) return;
+  if (VP.pending || VP.newVoice || VP.nameDirty){ voicePresetNotice('Сначала нажми «Сохранить голос» или «Вернуть сохранённый голос».'); return; }
   if (C.supported && (!(await saveConnection()) || C.dirty)) return;
   const d = formData();
   if (C.supported){
@@ -2257,16 +2272,101 @@ async function addVoiceFile(kind){
   if (r.error){ toast(r.error, 4500); return; }
   const model = kind === 'model' ? r.name : $('#vModel').value, index = kind === 'index' ? r.name : $('#vIndex').value;
   fillVoiceFiles(r.files, model, index);
+  voicePresetChanged();
   toast('Файл добавлен в папку voices');
 }
 $('#vModelAdd').onclick = () => addVoiceFile('model');
 $('#vIndexAdd').onclick = () => addVoiceFile('index');
 $('#vTest').onclick = async () => {
   if (!api()) return;
+  if (VP.pending || VP.newVoice || VP.dirty){ voicePresetNotice('Сначала сохрани голос, затем его можно прослушать.'); return; }
   const r = await api().voice_test(voiceForm());
   if (r && r.error){ toast(r.error, 5000); return; }
+  VP.dirty = false;
   toast('Сейчас скажу пробную фразу. Если голос ещё загружается, это займёт немного времени.', 4500);
 };
+
+// Голоса влияют только на озвучку; черновик нового голоса не меняет сохранённый.
+const VP = {data: null, newVoice: false, nameDirty: false, dirty: false, pending: false};
+function voicePresetNotice(text){ $('#vPresetStatus').textContent = text; }
+function renderVoicePresetPick(){
+  const d = VP.data;
+  if (!d) return;
+  connOptions($('#vPreset'), d.items, VP.newVoice ? '' : d.active, 'Новый голос');
+  updateVoicePresetButtons();
+}
+function setVoicePresets(data){
+  VP.data = data || null; VP.newVoice = VP.dirty = VP.nameDirty = false;
+  $('#vPresetPanel').hidden = !data;
+  if (!data) return;
+  $('#vPresetName').value = data.items.find(p => p.id === data.active)?.name || '';
+  renderVoicePresetPick();
+}
+function updateVoicePresetButtons(){
+  const fields = ['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender',
+                  'vPreset','vPresetName','vPresetAdd','vPresetSave','vPresetUndo','vModelAdd','vIndexAdd'];
+  fields.forEach(id => { const e = $('#'+id); if (VP.pending) e.disabled = true; else if (e.dataset.vpLock) e.disabled = false;
+                        if (VP.pending) e.dataset.vpLock = '1'; else delete e.dataset.vpLock; });
+}
+function voicePresetChanged(){
+  if (!VP.data) return;
+  VP.dirty = true;
+  voicePresetNotice(VP.newVoice ? 'Новый голос не сохранён.' : 'Есть несохранённые правки голоса.');
+}
+function applyVoicePresetFields(fields, files, state){
+  fillVoiceFiles(files, fields.rvc_model || '', fields.rvc_index || '');
+  $('#vPitch').value = fields.rvc_pitch ?? 0; $('#vRate').value = fields.rvc_index_rate ?? 0.66;
+  const speakers = (state && state.speakers) || Object.keys(SPEAKER_NAMES);
+  fillSelect($('#vSpk'), speakers, fields.tts_speaker || 'aidar', null, k => SPEAKER_NAMES[k] || k);
+  $('#vEngine').value = fields.tts_engine === 'fish' ? 'fish' : 'silero';
+  $('#vFishVoice').value = fields.fish_voice || '';
+  $('#vGender').value = ['male','female','none'].includes(fields.voice_gender) ? fields.voice_gender : 'auto';
+  showRate(); syncEngine(); syncGender();
+}
+async function voicePresetOperation(run, mode){
+  if (!VP.data || VP.pending || !api()) return;
+  VP.pending = true; updateVoicePresetButtons();
+  try {
+    const r = await run();
+    if (!r || r.error){ voicePresetNotice(r?.error || 'Не удалось выбрать голос.'); renderVoicePresetPick(); return; }
+    applyVoicePresetFields(r.fields || r, r.files, r.voice);
+    if (mode === 'undo') $('#vFishKey').value = r.fish_api_key || '';
+    setVoicePresets(r.voice_presets);
+    if (r.voice){ S.info.voice = r.voice; renderVoice(); renderVoiceStatus(); }
+    voicePresetNotice(mode === 'undo' ? 'Возвращён сохранённый голос.' : mode === 'save' ? 'Голос сохранён и выбран.' : 'Голос выбран.');
+  } catch (e) { voicePresetNotice('Не удалось изменить голос. Попробуй ещё раз.'); renderVoicePresetPick(); }
+  finally { VP.pending = false; updateVoicePresetButtons(); }
+}
+$('#vPreset').onchange = () => {
+  const ident = $('#vPreset').value;
+  if (VP.dirty || VP.newVoice){
+    voicePresetNotice('Сначала сохрани правки или нажми «Вернуть сохранённый голос».'); renderVoicePresetPick(); return;
+  }
+  void voicePresetOperation(() => api().voice_preset_select(ident), 'select');
+};
+$('#vPresetAdd').onclick = () => {
+  if (VP.dirty || VP.newVoice){
+    voicePresetNotice('Сначала сохрани правки или верни сохранённый голос.'); return;
+  }
+  VP.newVoice = true;
+  $('#vPresetName').value = ''; renderVoicePresetPick(); $('#vPresetName').focus();
+  voicePresetNotice('Измени параметры копии, дай ей имя и нажми «Сохранить голос». Прежний голос останется в списке.');
+};
+$('#vPresetSave').onclick = () => {
+  const label = $('#vPresetName').value.trim();
+  if (!label){ voicePresetNotice('Введи название голоса.'); $('#vPresetName').focus(); return; }
+  const edit = voiceForm();
+  const data = Object.fromEntries(['tts_engine','fish_voice','tts_speaker','rvc_model','rvc_index','rvc_pitch','rvc_index_rate','voice_gender'].map(k => [k, edit[k]]));
+  if (edit.tts_engine === 'fish') data.fish_api_key = edit.fish_api_key;
+  const ident = VP.newVoice ? '' : VP.data.active;
+  void voicePresetOperation(() => api().voice_preset_save(ident, label, data), 'save');
+};
+$('#vPresetUndo').onclick = () => voicePresetOperation(() => api().get_settings(), 'undo');
+$('#vPresetName').oninput = () => { VP.nameDirty = true; voicePresetChanged(); };
+['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender'].forEach(id => {
+  const e = $('#'+id);
+  e.addEventListener('input', voicePresetChanged); e.addEventListener('change', voicePresetChanged);
+});
 
 /* ---------- кнопки и клавиши ---------- */
 sendBtn.onclick = () => send();

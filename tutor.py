@@ -108,6 +108,7 @@ try:
     import updates
     import viewwatch
     import voice
+    import voice_presets
     import webview
     import winframe
     IMPORT_ERROR = None
@@ -1326,6 +1327,7 @@ class Api:
         out.pop("api_key", None)  # сохранённый ключ не нужен интерфейсу
         out["connection_editor"] = connections.fields(self._cfg)
         out["connection"] = connections.public(self._cfg)
+        out["voice_presets"] = voice_presets.public(self._cfg)
         out["voice"] = self._voice_status()
         out["files"] = voice.list_voice_files()
         out["spend"] = self._ledger.totals()
@@ -1379,6 +1381,9 @@ class Api:
             new, err = self._merge_settings(data)
             if err:
                 return {"error": err}
+            if any(new[k] != self._cfg[k] for k in voice_presets.KEYS):
+                new["voice_presets_managed"] = True
+            new = voice_presets.sync(new)
             if self._busy and any(self._cfg.get(k) != new.get(k) for k in connections.TRANSPORT_FIELDS):
                 return {"error": self._busy_text()}
             try:
@@ -1504,6 +1509,55 @@ class Api:
             self._voice.stop_speaking()
         return self._info()
 
+    def _voice_preset_state(self, cfg: dict) -> dict:
+        return {"voice_presets": voice_presets.public(cfg), "fields": voice_presets.values(cfg),
+                "voice": self._voice_status(), "files": voice.list_voice_files()}
+
+    def _change_voice_preset(self, ident: str, name: str | None, data: dict) -> dict:
+        with self._ask_lock, self._config_lock:
+            if self._busy or self._listening or (self._voice and getattr(self._voice, "speaking", False)):
+                return {"error": "Дождись конца ответа или записи, чтобы переключить голос."}
+            old = self._cfg
+            if name is None:
+                preset = voice_presets.find(old, ident)
+                if preset is None:
+                    return {"error": "Этот голос больше не найден. Открой настройки заново."}
+                data = voice_presets.values(preset)
+            else:
+                data = {k: v for k, v in data.items() if k in voice_presets.KEYS or k == "fish_api_key"}
+            new, err = self._merge_settings(data, voice_only=True)
+            if err:
+                return {"error": err}
+            if new["tts_engine"] == "fish" and not voice.fish_voice_id(new["fish_voice"]):
+                return {"error": "Вставь ссылку или ID голоса Fish Audio."}
+            try:
+                if name is None:
+                    new["active_voice_preset"] = ident
+                else:
+                    new = voice_presets.save(old, ident, name, new)
+                new["voice_presets_managed"] = True
+                core.save_config(CONFIG_PATH, new)
+            except ValueError as exc:
+                return {"error": str(exc)}
+            except OSError:
+                log.exception("save voice preset")
+                return {"error": "Не удалось сохранить голос. Проверь доступ к папке программы."}
+            self._cfg = new
+            self._load_prompts()
+            if self._voice:
+                self._voice.apply(new)
+            return self._voice_preset_state(new)
+
+    def voice_preset_save(self, ident: str, name: str, data: dict) -> dict:
+        if not isinstance(ident, str) or not isinstance(name, str) or not isinstance(data, dict):
+            return {"error": "Не удалось прочитать настройки голоса."}
+        return self._change_voice_preset(ident, name, data)
+
+    def voice_preset_select(self, ident: str) -> dict:
+        if not isinstance(ident, str) or not ident:
+            return {"error": "Выбери сохранённый голос."}
+        return self._change_voice_preset(ident, None, {})
+
     def voice_test(self, data: dict) -> dict:
         """Применяет голосовые настройки из формы и произносит пробную фразу."""
         with self._config_lock:
@@ -1514,7 +1568,9 @@ class Api:
                 return {"error": "Голос ещё не запустился, попробуй через пару секунд."}
             hotkey_changed = (new.get("voice_hotkey") != self._cfg.get("voice_hotkey")
                               or new.get("voice_enabled") != self._cfg.get("voice_enabled"))
-            self._cfg = new
+            if any(new[k] != self._cfg[k] for k in voice_presets.KEYS):
+                new["voice_presets_managed"] = True
+            self._cfg = voice_presets.sync(new)
             self._save_cfg()
         if hotkey_changed:
             self._restart_voice_hotkey()
@@ -1563,8 +1619,14 @@ class Api:
         voice.VOICES_DIR.mkdir(parents=True, exist_ok=True)
         dest = voice.VOICES_DIR / src.name
         try:
-            if src.resolve() != dest.resolve():
-                shutil.copy2(src, dest)
+            with self._config_lock:
+                if src.resolve() != dest.resolve():
+                    # Не заменяем одноимённый файл, которым может пользоваться другой голос.
+                    i = 2
+                    while dest.exists():
+                        dest = voice.VOICES_DIR / f"{src.stem} ({i}){src.suffix}"
+                        i += 1
+                    shutil.copy2(src, dest)
         except Exception as e:
             log.exception("copy voice file")
             return {"error": f"Не получилось скопировать файл: {e}"}
@@ -3035,6 +3097,8 @@ class Api:
 
     def _auto_pick_voice(self) -> None:
         """Если в папке voices одна модель (и один индекс), выбираем их сами."""
+        if self._cfg.get("voice_presets_managed"):
+            return
         try:
             files = voice.list_voice_files()
         except Exception:
@@ -3047,6 +3111,7 @@ class Api:
             self._cfg["rvc_index"] = files["indexes"][0]
             changed = True
         if changed:
+            self._cfg = voice_presets.sync(self._cfg)
             self._save_cfg()
 
     # ---------------------------------------------------------------- горячие клавиши

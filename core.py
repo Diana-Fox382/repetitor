@@ -25,6 +25,7 @@ import requests
 from PIL import Image, ImageDraw
 
 import connections
+import voice_presets
 
 # --------------------------------------------------------------------------
 # Настройки
@@ -348,7 +349,7 @@ def load_config(path: Path) -> dict:
         data = json.loads(path.read_text("utf-8-sig"))
         if isinstance(data, dict):
             cfg.update(data)
-    return connections.load(cfg)
+    return voice_presets.load(connections.load(cfg))
 
 
 def save_config(path: Path, cfg: dict) -> None:
