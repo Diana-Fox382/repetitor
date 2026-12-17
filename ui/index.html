@@ -545,6 +545,10 @@ body.voice .act[data-act=speak]{display:grid}
 .qchoices select{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:4px;color:var(--text);background:var(--panel2);font:inherit}
 .conn-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
 .conn-grid .f{min-width:0}
+#sOpenRouter[hidden],#sManualModel[hidden]{display:none!important}
+#sOpenRouter label:not(:first-child){margin-top:8px}
+#sOrReload{margin-top:7px}
+#sOpenRouter #sOrAll{width:auto;margin:0 5px 0 0;vertical-align:middle}
 .conn-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .conn-buttons .btn{padding:5px 8px}
 #sConnStatus{min-height:1.4em}
@@ -806,13 +810,20 @@ body.voice .act[data-act=speak]{display:grid}
       <p class="sub">Адрес, ключ и модель сохраняются автоматически. Чтобы сохранить ещё один вариант, сначала нажми «+ Подключение» или «+ Модель».</p>
       <p class="sub" id="sConnStatus" role="status" aria-live="polite"></p>
     </div>
-    <div class="f"><label for="sFmt">Формат API</label>
-      <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option></select>
-      <small>Если не знаешь, начни с OpenAI-совместимого: его понимают почти все провайдеры.</small></div>
+    <div class="f"><label for="sFmt">Формат модели</label>
+      <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option><option value="openrouter">OpenRouter</option></select>
+      <small>Для OpenRouter адрес подставится сам, а модели загрузятся по ключу. Для других провайдеров оставь их текущий формат.</small></div>
     <div class="f"><label for="sUrl">Адрес API</label><input id="sUrl" placeholder="https://…/v1" spellcheck="false"></div>
     <div class="f"><label for="sKey">Ключ</label><input id="sKey" type="password" placeholder="sk-…" spellcheck="false"></div>
-    <div class="f"><label for="sModel">ID модели у провайдера</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
+    <div class="f" id="sManualModel"><label for="sModel">ID модели у провайдера</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
       <small>Название точно как в кабинете провайдера. Модель должна понимать картинки.</small></div>
+    <div class="f" id="sOpenRouter" hidden>
+      <label for="sOrSearch">Найти модель OpenRouter</label><input type="search" id="sOrSearch" placeholder="Название или ID" spellcheck="false" autocomplete="off">
+      <label for="sOrPick">Модель OpenRouter</label><select id="sOrPick" aria-describedby="sOrStatus"></select>
+      <label><input type="checkbox" id="sOrAll"> Также модели без поддержки скриншотов</label>
+      <button class="btn" id="sOrReload" type="button">Обновить список</button>
+      <small id="sOrStatus" role="status" aria-live="polite"></small>
+    </div>
     <div class="f"><label for="sPriceIn">Цена за миллион токенов: на входе, на выходе, валюта</label>
       <div class="trio"><input id="sPriceIn" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sPriceOut" inputmode="decimal" placeholder="выход" spellcheck="false"><input id="sCur" placeholder="₽" maxlength="4" spellcheck="false"></div>
       <small id="sSpend">Цены есть в кабинете провайдера, у выбранной модели. Без них репетитор считает только токены.</small></div>
@@ -972,8 +983,8 @@ const api = () => window.pywebview && window.pywebview.api;
 
 // Редактор хранит черновик отдельно от активного подключения. Списки в чате не получают ключи.
 const C = {supported: false, profile: '', model: '', hasKey: false, timer: 0,
-           dirty: false, rev: 0, job: null, moving: false};
-const connectionInputs = ['#sProfileName', '#sModelName', '#sFmt', '#sUrl', '#sKey', '#sModel',
+           dirty: false, rev: 0, job: null, moving: false, savedFormat: 'openai', catalogPick: false};
+const connectionInputs = ['#sProfileName', '#sModelName', '#sUrl', '#sKey', '#sModel',
                           '#sPriceIn', '#sPriceOut', '#sCur'];
 
 function connOptions(sel, values, current, empty) {
@@ -990,7 +1001,8 @@ function syncConnectionButtons(){
   });
   $('#sProfileAdd').disabled = locked;
   $('#sModelAdd').disabled = locked || !C.profile;
-  if (C.supported) connectionInputs.forEach(k => $(k).disabled = S.busy || C.moving);
+  if (C.supported) ['#sFmt', ...connectionInputs].forEach(k => $(k).disabled = locked);
+  syncOpenRouterButtons();
 }
 function renderConnectionOptions(){
   const data = S.info.connection;
@@ -1014,7 +1026,9 @@ function fillConnEditor(f){
   clearTimeout(C.timer);
   C.dirty = false; C.rev++;
   C.profile = f.profile_id || ''; C.model = f.model_id || ''; C.hasKey = !!f.has_key;
-  $('#sFmt').value = f.api_format === 'anthropic' ? 'anthropic' : 'openai';
+  C.savedFormat = ['openai', 'anthropic', 'openrouter'].includes(f.api_format) ? f.api_format : 'openai';
+  C.catalogPick = false;
+  $('#sFmt').value = C.savedFormat;
   $('#sUrl').value = f.base_url || ''; $('#sKey').value = '';
   $('#sKey').placeholder = C.hasKey ? 'Ключ сохранён (пустое поле не меняет его)' : 'Вставь ключ провайдера';
   $('#sProfileName').value = f.profile_name || '';
@@ -1024,11 +1038,12 @@ function fillConnEditor(f){
   $('#chk').textContent = '';
   $('#sConnStatus').textContent = C.profile ? '' : 'Введи адрес и ключ. Сохраню их автоматически.';
   renderConnectionOptions();
+  configureOpenRouter();
 }
 function connForm(){
   return {profile_id: C.profile, model_id: C.model, api_format: $('#sFmt').value,
           base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
-          model: $('#sModel').value.trim(), profile_name: $('#sProfileName').value.trim(),
+          model: $('#sModel').value.trim(), catalog_pick: C.catalogPick, profile_name: $('#sProfileName').value.trim(),
           model_name: $('#sModelName').value.trim(), price_in: $('#sPriceIn').value.trim(),
           price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽'};
 }
@@ -1056,7 +1071,7 @@ async function saveConnection(){
     status.textContent = 'Для сохранения подключения нужны адрес и ключ.'; return false;
   }
   if (!d.model && (d.model_id || d.model_name)){
-    status.textContent = 'Для сохранения модели нужен её ID.'; return false;
+    status.textContent = isOpenRouter() ? 'Выбери модель из списка.' : 'Для сохранения модели нужен её ID.'; return false;
   }
   if (S.busy){ status.textContent = 'Сохраню подключение после ответа.'; return false; }
   const job = Promise.resolve().then(async () => {
@@ -1067,9 +1082,21 @@ async function saveConnection(){
       C.profile = f.profile_id;
       if (d.model) C.model = f.model_id;
       C.hasKey = f.has_key;
+      C.savedFormat = f.api_format || d.api_format;
       if (C.rev === rev) {
         C.dirty = false;
-        status.textContent = f.model_id ? 'Подключение и модель сохранены.' : 'Ключ сохранён. Теперь введи ID модели.';
+        if (d.catalog_pick){
+          C.catalogPick = false;
+          $('#sModelName').value = f.model_name || '';
+          $('#sPriceIn').value = priceField(f.price_in); $('#sPriceOut').value = priceField(f.price_out);
+          $('#sCur').value = f.price_currency || '₽';
+        }
+        if (d.api_key && d.api_format === 'openrouter'){
+          $('#sKey').value = '';
+          $('#sKey').placeholder = 'Ключ сохранён (пустое поле не меняет его)';
+        }
+        status.textContent = f.model_id ? 'Подключение и модель сохранены.'
+          : (isOpenRouter() ? 'Ключ сохранён. Выбери модель OpenRouter.' : 'Ключ сохранён. Теперь введи ID модели.');
       }
       applyConnection(r);
       return true;
@@ -1115,10 +1142,11 @@ $('#sProfileAdd').onclick = async () => {
 };
 $('#sModelAdd').onclick = async () => {
   if (S.busy || !(await saveConnection()) || C.dirty || !C.profile) return;
-  C.model = ''; $('#sModel').value = ''; $('#sModelName').value = '';
+  C.model = ''; C.catalogPick = false; $('#sModel').value = ''; $('#sModelName').value = '';
   $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
-  $('#sConnStatus').textContent = 'Введи ID новой модели. Ключ уже сохранён.';
-  renderConnectionOptions(); $('#sModel').focus();
+  $('#sConnStatus').textContent = isOpenRouter() ? 'Выбери ещё одну модель из каталога OpenRouter.' : 'Введи ID новой модели. Ключ уже сохранён.';
+  renderConnectionOptions();
+  if (isOpenRouter()){ renderOpenRouter(); $('#sOrSearch').focus(); } else $('#sModel').focus();
 };
 $('#sConnUndo').onclick = async () => {
   if (C.job) await C.job;
@@ -1131,6 +1159,104 @@ connectionInputs.forEach(k => {
   $(k).addEventListener('input', connectionChanged);
   if ($(k).tagName === 'SELECT') $(k).addEventListener('change', connectionChanged);
 });
+
+const OR_URL = 'https://openrouter.ai/api/v1';
+const OR = {token: 0, timer: 0, items: [], status: '', loading: false};
+function isOpenRouter(){ return $('#sFmt').value === 'openrouter'; }
+function syncOpenRouterButtons(){
+  const locked = S.busy || !!C.job || C.moving;
+  const key = !!($('#sKey').value.trim() || C.hasKey && C.profile);
+  $('#sOrPick').disabled = locked || !Array.from($('#sOrPick').options).some(o => !o.disabled);
+  $('#sOrReload').disabled = locked || OR.loading || !key;
+}
+function renderOpenRouter(){
+  const q = $('#sOrSearch').value.trim().toLowerCase();
+  const current = $('#sModel').value.trim();
+  const items = OR.items.filter(m => (m.images || $('#sOrAll').checked || m.id === current)
+    && (!q || (m.name + ' ' + m.id).toLowerCase().includes(q)));
+  const sel = $('#sOrPick');
+  sel.replaceChildren();
+  const placeholder = new Option(OR.loading ? 'Загрузка…' : items.length ? 'Выбери модель' : 'Нет моделей в списке', '', false, true);
+  placeholder.disabled = true; sel.appendChild(placeholder);
+  if (current && !items.some(m => m.id === current)){
+    const existing = OR.items.find(m => m.id === current);
+    const note = existing ? existing.name + ' (' + current + ')' : current + ' · сохранена';
+    const option = new Option(note, current, false, true);
+    option.disabled = true; sel.appendChild(option);
+  }
+  for (const m of items){
+    const text = m.name + ' (' + m.id + ')' + (m.images ? '' : ' · без скриншотов');
+    sel.appendChild(new Option(text, m.id, false, m.id === current));
+  }
+  let status = OR.status;
+  if (!status && OR.items.length){
+    status = items.length ? 'В списке моделей: ' + items.length + '.' : 'Ничего не найдено. Измени поиск или включи модели без скриншотов.';
+  }
+  $('#sOrStatus').textContent = status;
+  syncOpenRouterButtons();
+}
+function cancelOpenRouter(){
+  clearTimeout(OR.timer); ++OR.token; OR.items = []; OR.status = ''; OR.loading = false;
+}
+function queueOpenRouter(delay = 380){
+  cancelOpenRouter();
+  if (!isOpenRouter()) return;
+  const key = $('#sKey').value.trim();
+  if (!key && !(C.hasKey && C.profile)){
+    OR.status = 'Вставь ключ OpenRouter: список загрузится автоматически.';
+    renderOpenRouter(); return;
+  }
+  const token = OR.token;
+  OR.loading = true; OR.status = 'Загружаю список OpenRouter…'; renderOpenRouter();
+  OR.timer = setTimeout(async () => {
+    try {
+      const a = api();
+      const r = a && a.openrouter_models ? await a.openrouter_models(C.profile, key) : null;
+      if (token !== OR.token || !isOpenRouter()) return;
+      OR.items = Array.isArray(r && r.models) ? r.models : [];
+      OR.status = r && r.error || (!OR.items.length ? 'Нет доступных моделей OpenRouter.' : '');
+    } catch (err) {
+      if (token === OR.token) OR.status = 'Не удалось загрузить список. Нажми «Обновить список».';
+    } finally {
+      if (token === OR.token){ OR.loading = false; renderOpenRouter(); }
+    }
+  }, delay);
+}
+function configureOpenRouter(){
+  const on = isOpenRouter();
+  $('#sManualModel').hidden = on; $('#sOpenRouter').hidden = !on;
+  $('#sUrl').readOnly = on;
+  if (on) $('#sUrl').value = OR_URL;
+  $('#sOrSearch').value = ''; $('#sOrAll').checked = false;
+  queueOpenRouter();
+}
+$('#sFmt').onchange = () => {
+  const desired = $('#sFmt').value;
+  const knownOR = /^https:\/\/openrouter\.ai\/api\/v1\/*$/.test($('#sUrl').value.trim());
+  if ((desired === 'openrouter' && !knownOR) || (desired !== 'openrouter' && $('#sUrl').readOnly)){
+    fillConnEditor({});
+    $('#sFmt').value = desired;
+    if (desired === 'openrouter') $('#sProfileName').value = 'OpenRouter';
+  }
+  configureOpenRouter();
+  if (desired === 'openrouter' && !$('#sKey').value && !C.hasKey){
+    $('#sConnStatus').textContent = 'Вставь отдельный ключ OpenRouter. Сохранённые подключения не изменятся.';
+    return;
+  }
+  connectionChanged();
+};
+$('#sKey').addEventListener('input', () => { if (isOpenRouter()) queueOpenRouter(); });
+$('#sOrSearch').addEventListener('input', renderOpenRouter);
+$('#sOrAll').onchange = renderOpenRouter;
+$('#sOrReload').onclick = () => queueOpenRouter(0);
+$('#sOrPick').onchange = () => {
+  const id = $('#sOrPick').value;
+  if (!isOpenRouter() || !OR.items.some(m => m.id === id) || id === $('#sModel').value) return;
+  C.model = ''; C.catalogPick = true;
+  $('#sModel').value = id; $('#sModelName').value = '';
+  $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
+  connectionChanged();
+};
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 140;
@@ -1915,7 +2041,7 @@ async function openSettings(connectionsFirst = false){
     fillConnEditor(s.connection_editor);
   } else {
     $('#sFmt').value = s.api_format || 'openai'; $('#sUrl').value = s.base_url || ''; $('#sKey').value = s.api_key || '';
-    $('#sModel').value = s.model || '';
+    $('#sModel').value = s.model || ''; configureOpenRouter();
   }
   $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
   $('#sMarks').checked = s.screen_marks !== false;
@@ -1966,7 +2092,7 @@ async function openSettings(connectionsFirst = false){
   // Сверху открываются обычные настройки; из чата можно сразу перейти к подключениям.
   if (connectionsFirst || s.needs_setup || S.info.needs_setup){
     $('#sConnectionHeading').scrollIntoView({block: 'start'});
-    (s.base_url ? $('#sModel') : $('#sUrl')).focus({preventScroll: true});
+    (isOpenRouter() ? (C.hasKey ? $('#sOrSearch') : $('#sKey')) : (s.base_url ? $('#sModel') : $('#sUrl'))).focus({preventScroll: true});
   }
 }
 const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay', 'sis'];
@@ -2020,7 +2146,7 @@ async function closeSettings(){
     return;
   }
   if (C.dirty) return;
-  $('#sKey').value = '';
+  $('#sKey').value = ''; cancelOpenRouter();
   $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info);
 }
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };

@@ -715,7 +715,10 @@ def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
     fmt = cfg.get("api_format", "openai")
     key = str(cfg.get("api_key", "")).strip()
     msgs = build_messages(turns, fmt, int(cfg.get("keep_images_in_last_turns", 2)), pin)
-    url = endpoint_url(cfg.get("base_url", ""), fmt)
+    base_url = cfg.get("base_url", "")
+    if fmt == "openrouter" and not connections.openrouter_url(base_url):
+        raise ApiError("Формат OpenRouter работает только с официальным адресом OpenRouter.")
+    url = endpoint_url(base_url, fmt)
     if fmt == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
                    "content-type": "application/json"}
@@ -847,7 +850,7 @@ def _post(url: str, headers: dict, body: dict, stream: bool, fmt: str, retries: 
         resp.close()
         resp = go(headers, body)
     # Новые модели OpenAI хотят max_completion_tokens вместо max_tokens.
-    if resp.status_code == 400 and fmt == "openai" and "max_completion_tokens" in resp.text:
+    if resp.status_code == 400 and fmt in ("openai", "openrouter") and "max_completion_tokens" in resp.text:
         b2 = dict(body)
         b2["max_completion_tokens"] = b2.pop("max_tokens")
         resp.close()

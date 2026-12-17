@@ -14,7 +14,17 @@ from urllib.parse import urlsplit
 PROVIDER_FIELDS = ("api_format", "base_url", "api_key")
 MODEL_FIELDS = ("model", "price_in", "price_out", "price_cached", "price_currency")
 TRANSPORT_FIELDS = PROVIDER_FIELDS + MODEL_FIELDS
-FORMATS = ("openai", "anthropic")
+FORMATS = ("openai", "anthropic", "openrouter")
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+
+
+def openrouter_url(addr: str) -> bool:
+    return _text(addr).rstrip("/") == OPENROUTER_URL
+
+
+def openrouter_saved_key(cfg: dict, profile_id: str) -> str:
+    p = _find(cfg.get("connection_profiles", []), profile_id)
+    return p["api_key"] if p and openrouter_url(p["base_url"]) else ""
 
 
 def _text(v) -> str:
@@ -192,6 +202,12 @@ def _save(cfg: dict, data: dict, *, check_address: bool) -> dict:
         p = {"id": uuid.uuid4().hex, "models": [], "active_model": ""}
         profiles.append(p)
     values = _provider(p | data)
+    if values["api_format"] == "openrouter":
+        if not openrouter_url(values["base_url"]):
+            raise ValueError("Для формата OpenRouter используется только официальный адрес OpenRouter.")
+        values["base_url"] = OPENROUTER_URL
+        if p.get("base_url") and not openrouter_url(p["base_url"]):
+            raise ValueError("Для OpenRouter добавь отдельное подключение с его ключом.")
     if not values["api_key"] and "api_key" in data:
         prev_url = _text(p.get("base_url"))
         if check_address and prev_url and not same_origin(prev_url, values["base_url"]):
@@ -206,6 +222,11 @@ def _save(cfg: dict, data: dict, *, check_address: bool) -> dict:
     p.update(values)
     p["name"] = _text(data.get("profile_name", p.get("name")))[:100]
 
+    if data.get("catalog_pick") is True and values["api_format"] == "openrouter":
+        existing = next((m for m in p["models"] if m["model"] == _text(data.get("model"))), None)
+        if existing:
+            p["active_model"] = existing["id"]
+            return _apply(cfg, profiles, p["id"])
     prev = _find(p["models"], mid)
     if mid and prev is None:
         raise ValueError("Эта модель не принадлежит выбранному подключению.")
