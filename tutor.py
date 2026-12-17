@@ -903,7 +903,9 @@ class Api:
 
     def _ask(self, text: str, ids: list, review=None) -> dict:
         images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
-        text = (text or "").strip() or self._default_question()
+        text = (text or "").strip()
+        if not text:
+            text = core.IMAGE_ONLY_CAPTION if images and self._space == "chat" else self._default_question()
         turn = self._conv.add(core.Turn("user", text, images, review=core.review_mode(review)))
         self._start_answer()
         return {"ok": True, "turn": turn}

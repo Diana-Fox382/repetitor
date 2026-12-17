@@ -1429,13 +1429,16 @@ function cancelEdit(m){
   const box = m.querySelector(':scope > .editbox'); if (box) box.remove();
   m.classList.remove('editing'); if (S.editing === m) S.editing = null;
 }
+function imageOnlyText(){
+  return S.space === 'journal' ? (S.info.default_question || 'Посмотри на мой экран и подскажи.') : 'Вот';
+}
 async function submitEdit(m){
   const box = m.querySelector(':scope > .editbox'); if (!box) return;
   let text = box.querySelector('textarea').value.trim(); const atts = box._atts.slice();
   if (!text && !atts.length){ toast('Напиши вопрос или оставь картинку'); return; }
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
-  if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
+  if (!text) text = imageOnlyText();
   const from = truncPoint(m);
   laterMsgs(m).forEach(x => x.remove());
   cancelEdit(m); fillUser(m, text, atts); delete m.dataset.turn;
@@ -1808,7 +1811,7 @@ async function send(spoken, review){
   const atts = S.atts.slice();
   if (!text && !atts.length) return;
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
-  if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
+  if (!text) text = imageOnlyText();
   if (S.editing) cancelEdit(S.editing);
   if (review === undefined) review = S.review;  // кто «стоит», тот и отвечает
   const m = addUser(text, atts);
