@@ -86,6 +86,13 @@ if IS_WINDOWS:
     user32.IsZoomed.argtypes = [wintypes.HWND]
     user32.IsZoomed.restype = wintypes.BOOL
     kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
     if dwmapi is not None:
         dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
         dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
@@ -224,6 +231,25 @@ def window_title(hwnd: int | None) -> str:
     buf = ctypes.create_unicode_buffer(n + 1)
     user32.GetWindowTextW(hwnd, buf, n + 1)
     return buf.value
+
+
+def is_photoshop_window(hwnd: int | None) -> bool:
+    """Для показа мышкой проверяем процесс окна: одного названия документа недостаточно."""
+    if not IS_WINDOWS or not hwnd:
+        return False
+    pid = wintypes.DWORD()
+    if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) or not pid.value:
+        return False
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        buf = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buf))
+        return bool(kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size))
+                    and os.path.basename(buf.value).casefold() == "photoshop.exe")
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def is_own_window(hwnd: int | None) -> bool:

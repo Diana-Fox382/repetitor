@@ -42,6 +42,13 @@ PROGRAMS: dict = {
         "actions": ("script", "mouse"),
         "question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
     },
+    "photoshop": {
+        "title": "Adobe Photoshop",
+        "prompt": "prompt_photoshop.txt", "voice_prompt": "voice_prompt_photoshop.txt",
+        "friend_prompt": "friend_prompt.txt", "review_subject": "review_photoshop.txt",
+        "actions": ("photoshop", "mouse"),
+        "question": "Посмотри на мой экран в Photoshop: что здесь можно улучшить и как это сделать?",
+    },
     "1c": {
         "title": "1С: Зарплата и управление персоналом",
         "prompt": "prompt_1c.txt", "voice_prompt": "voice_prompt_1c.txt",
@@ -63,7 +70,7 @@ CHAT_ROLE_COMMON = "common"  # раздел chat_roles.txt с общими пр�
 
 
 # Кнопка «Оценить работу»: роли. Инструкция для модели собирается из трёх файлов:
-# общие правила (review_common.txt), предмет (review_illustrator.txt или review_1c.txt)
+# общие правила (review_common.txt), предмет (review_illustrator.txt, review_photoshop.txt или review_1c.txt)
 # и сама роль (review_strict.txt и так далее).
 REVIEW_MODES: dict = {
     "strict": "Строгий учитель",
@@ -265,7 +272,7 @@ DEFAULTS: dict = {
     "window_frame": "custom",        # custom: своя шапка окна в цветах темы; system: рамка Windows
     "friendly": False,               # тёплый режим: общаться нежно, как близкий друг
     "history": True,                 # сохранять разговоры в папку history
-    "journals": True,                # Illustrator: оценки складываются в журналы работ (папка journals)
+    "journals": True,                # Illustrator и Photoshop: оценки складываются в журналы работ (папка journals)
     "cleanup_tools": None,           # уборка диска (кнопка с метлой): None = в 1С нет, в остальных режимах да
     "quarantine_days": 7,            # через сколько дней спросить про карантин: ничего не сломалось?
     "swipe_undo_seconds": 5,         # Свайпалка: сколько секунд висит плашка «Удалено · Отменить»
@@ -296,7 +303,7 @@ DEFAULTS: dict = {
     "price_currency": "₽",
     "show_cost": True,               # строчка «сколько стоил ответ» под каждым ответом
     "review_mode": "",               # кто сейчас отвечает: strict, soft, loving, fan или пусто
-    "program": "illustrator",        # чему учит: illustrator, 1c (1С: Зарплата и управление персоналом) или free
+    "program": "illustrator",        # чему учит: illustrator, photoshop, 1c (1С: Зарплата и управление персоналом) или free
     "update_check": True,            # раз в запуск спрашивать GitHub, нет ли новой версии
     "update_repo": "Diana-Fox382/repetitor",  # откуда брать обновления
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
@@ -1263,21 +1270,29 @@ def overlay_html(params: str, body: str, images: list[ImageRec], keys_out: list 
             f'width="{W}" height="{H}"/><g class="marks">{marks}</g></svg></figure>')
 
 
-# Скрипты для Illustrator из ответов: ключ -> код. Запускаются только по кнопке.
+# По кнопке доступны только действия своей программы. Планы Photoshop не являются скриптами.
 SCRIPTS: dict[str, str] = {}
+PHOTOSHOP_PLANS: dict[str, str] = {}
 
 
-def script_html(body: str) -> str:
-    import illustrator
+def script_html(body: str, *, is_ps: bool = False) -> str:
+    if is_ps:
+        import photoshop as bridge
+        target, label, store = "Photoshop", "План действий", PHOTOSHOP_PLANS
+    else:
+        import illustrator as bridge
+        target, label, store = "Illustrator", "Код скрипта", SCRIPTS
     key = uuid.uuid4().hex[:10]
-    SCRIPTS[key] = body
-    while len(SCRIPTS) > 200:
-        SCRIPTS.pop(next(iter(SCRIPTS)))
-    what = illustrator.describe(body) or "действие в Illustrator"
-    return (f'<div class="aiscript" data-script="{key}">'
-            f'<div class="aititle">Сделать в Illustrator: {html_escape(what)}</div>'
-            f'<div class="aibtns"><button type="button" class="airun">Выполнить в Illustrator</button></div>'
-            f'<details><summary>Код скрипта</summary><pre><code>{html_escape(body.strip())}</code></pre></details>'
+    store[key] = body
+    while len(store) > 200:
+        store.pop(next(iter(store)))
+    what = bridge.describe(body) or f"действие в {target}"
+    note = ('<div class="aihelp">Проверь, что в Photoshop открыт нужный документ. '
+            'Всё новое попадёт в группу «Репетитор …» активного документа. Чтобы отменить, удали группу.</div>' if is_ps else "")
+    return (f'<div class="aiscript" data-script="{key}" data-program="{target}">'
+            f'<div class="aititle">Сделать в {target}: {html_escape(what)}</div>'
+            f'{note}<div class="aibtns"><button type="button" class="airun">Выполнить в {target}</button></div>'
+            f'<details><summary>{label}</summary><pre><code>{html_escape(body.strip())}</code></pre></details>'
             f'<div class="aires"></div></div>')
 
 
@@ -1285,10 +1300,10 @@ def script_html(body: str) -> str:
 MOUSE_TASKS: dict[str, tuple[str, int | None, str]] = {}
 
 
-def mouse_html(body: str, images: list[ImageRec]) -> str:
+def mouse_html(body: str, images: list[ImageRec], *, is_ps: bool = False) -> str:
     task = " ".join(body.strip().split())
     win = next((r for r in images if r.hwnd), None)
-    key = uuid.uuid4().hex[:10]
+    key = ('ps_' if is_ps else '') + uuid.uuid4().hex[:10]
     MOUSE_TASKS[key] = (task, win.hwnd if win else None, win.label if win else "")
     while len(MOUSE_TASKS) > 100:
         MOUSE_TASKS.pop(next(iter(MOUSE_TASKS)))
@@ -1331,8 +1346,10 @@ def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None
             return block(overlay_html(params, body, images, keys_out))
         if lang in ("illustrator", "jsx", "extendscript") and "script" in actions:
             return block(script_html(body))
+        if lang == "photoshop" and "photoshop" in actions:
+            return block(script_html(body, is_ps=True))
         if lang == "mouse" and "mouse" in actions:
-            return block(mouse_html(body, images))
+            return block(mouse_html(body, images, is_ps="photoshop" in actions))
         if lang == "next":
             step, card = next_html(body)
             if step and next_out is not None:

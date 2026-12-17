@@ -739,7 +739,7 @@ def images_in_first_question():
         if isinstance(first["content"], list) else 0
 
 
-for program, pinned in (("illustrator", 1), ("1c", 0)):
+for program, pinned in (("illustrator", 1), ("photoshop", 1), ("1c", 0)):
     api.save_settings({"program": program})
     api.new_chat()
     pics = [api.add_image(data_url, "окно") for _ in range(3)]
@@ -1067,8 +1067,87 @@ r = api.save_settings({"program": "1c"})
 check("switching to 1С closes the journal and gives the questions back", api._space == "chat" and r.get("space") == "chat"
       and isinstance(r.get("chat"), dict) and r["journals"] is False)
 r = api.save_settings({"program": "illustrator"})
-check("settings saved in the questions do not send the conversation again", "chat" not in r)
+check("switching program restores its own questions, ordinary settings do not reload them",
+      isinstance(r.get("chat"), dict) and "chat" not in api.save_settings({"program": "illustrator"}))
 api.space_chat()
+
+# ------------------------------------------------------------------ раздельные оценки, диалоги и действия Photoshop
+from unittest.mock import patch
+from tutor import core
+
+api.new_chat()
+api.send("Вопрос про Illustrator", [])
+wait_idle(api)
+ai_chat = api._chat_id
+api.journal_for_rate([a1["id"]])
+api.send("Оцени мою работу.", [a1["id"]], "strict")
+wait_idle(api)
+ai_journal = api._chat_id
+api._next_step = "Открой монтажную область"
+ai_key = "illustrator_test"
+core.SCRIPTS[ai_key] = "var i = 1;"
+core.MOUSE_TASKS[ai_key] = ("Задача Illustrator", None, "")
+ps_info = api.save_settings({"program": "photoshop"})
+check("Photoshop: leaves art journal, fresh questions and no stale tutorial steps",
+      ps_info["journals"] and ps_info["rate_work"] and ps_info["space"] == "chat"
+      and not ps_info["chat"]["messages"] and not api._next_step and "Photoshop" in ps_info["default_question"])
+check("Photoshop: old Illustrator journal inaccessible", "error" in api.journal_open(ai_journal)
+      and api._space == "chat" and "error" in api.history_open(ai_chat))
+check("Photoshop: old actions refused", not api.run_script(ai_key)["ok"] and not api.run_mouse(ai_key)["ok"])
+for tone in core.REVIEW_MODES:
+    p = api._system_prompt("short", tone)
+    check("Photoshop review and voice: " + tone, "Предмет: рисунок, ретушь" in p and "Layer Mask" in p
+          and "Illustrator" not in p and "```speak" in p and "{speak_length}" not in p)
+api.send("Вопрос про Photoshop", [])
+wait_idle(api)
+ps_chat = api._chat_id
+check("Photoshop: real chat sends PS instruction, no old questions",
+      "Adobe Photoshop" in LAST["body"]["messages"][0]["content"]
+      and "Вопрос про Illustrator" not in json.dumps(LAST["body"]["messages"], ensure_ascii=False))
+ps_pic = api.add_image(data_url, "окно «Adobe Photoshop»")
+api._store.get(ps_pic["id"]).hwnd = 101
+with patch.object(tutor.photoshop, "document_name", return_value="Кот-принц_002.psb") as get_doc, \
+        patch.object(tutor.illustrator, "document_name", side_effect=AssertionError("wrong editor")):
+    ps_j = api.journal_for_rate([ps_pic["id"]])
+check("Photoshop: reads active document and makes separate journal for same filename",
+      get_doc.called and ps_j.get("created") and ps_j["chat"]["journal"]["work"] == "Кот-принц")
+api.send("Оцени мою работу.", [ps_pic["id"]], "soft")
+wait_idle(api)
+ps_jid = api._chat_id
+check("Photoshop: only its own assessment is listed", [i["id"] for i in api.journal_list()["items"]] == [ps_jid]
+      and (tutor.JOURNALS_DIR / "photoshop" / ps_jid / "chat.json").exists())
+check("Photoshop: progress works", api.progress().get("ok"))
+wait_idle(api)
+check("Photoshop: overall progress uses its own data", api.journal_open_all().get("ok") and api.progress().get("ok"))
+wait_idle(api)
+core.PHOTOSHOP_PLANS["plan"] = '[{"op":"layer"}]'
+core.MOUSE_TASKS["ps_task"] = ("Задача Photoshop", 101, "")
+ps_target = ("Кот.psd", 111, "Основа", 7)
+with patch.object(tutor.photoshop, "run", return_value=(True, "ok")) as execute, \
+        patch.object(tutor.photoshop, "document_target", return_value=ps_target), \
+        patch.object(tutor.illustrator, "run", side_effect=AssertionError("wrong editor")):
+    prompt = api.run_script("plan")
+    check("Photoshop: names actual target, does not execute on first tap",
+          prompt.get("confirm") and "Кот.psd" in prompt["message"] and "Основа" in prompt["message"] and not execute.called)
+    check("approved plan routed to Photoshop only", api.run_script("plan", prompt["confirm"])["ok"]
+          and execute.call_count == 1 and execute.call_args.kwargs["target"] == ps_target)
+    check("confirmation cannot be replayed", not api.run_script("plan", prompt["confirm"])["ok"]
+          and execute.call_count == 1)
+    core.PHOTOSHOP_PLANS["bad"] = "alert(3)"
+    check("arbitrary JSX rejected before calling Photoshop", not api.run_script("bad")["ok"] and execute.call_count == 1)
+with patch.object(tutor.mouse, "IS_WINDOWS", True), patch.object(tutor.wincapture, "user32", create=True), \
+        patch.object(tutor.wincapture, "is_photoshop_window", return_value=False):
+    check("Photoshop: wrong app blocked before mouse starts", "Photoshop" in api.run_mouse("ps_task")["message"])
+ai_info = api.save_settings({"program": "illustrator"})
+check("Illustrator: chat restored and photoshop actions disabled", ai_info["chat"]["id"] == ai_chat
+      and not api.run_mouse("ps_task")["ok"] and not api.run_script("plan")["ok"])
+check("Illustrator: same work's old journal kept, PS journal absent",
+      ai_journal in [i["id"] for i in api.journal_list()["items"]] and "error" in api.journal_open(ps_jid))
+ps_info = api.save_settings({"program": "photoshop"})
+check("Photoshop: chat and work-specific progress restored", ps_info["chat"]["id"] == ps_chat
+      and api.journal_for_rate([api.add_image(data_url, "окно «Кот-принц_003.psd @ 50%»")["id"]])["chat"]["journal"]["id"] == ps_jid)
+api.save_settings({"program": "illustrator"})
+api.new_chat()
 
 # ------------------------------------------------------------------ прошлый ответ не освобождает новый
 api._busy = False

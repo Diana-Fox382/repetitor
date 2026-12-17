@@ -72,9 +72,9 @@ def make_title(turns: list, default_questions=()) -> str:
     return _cut(q) or "Разговор"
 
 
-_FILE = re.compile(r"([^\\/:*?\"<>|\[\]@«»]+?\.(?:ai|ait|eps|pdf|svg|psd|png|jpe?g|webp))(?=\*?\s*(?:@|\]|»|$|\s-\s|\s\(|\s\[))",
+_FILE = re.compile(r"([^\\/:*?\"<>|\[\]@«»]+?\.(?:ai|ait|eps|pdf|svg|psd|psb|psdt|tiff?|png|jpe?g|webp))(?=\*?\s*(?:@|\]|»|$|\s-\s|\s\(|\s\[))",
                    re.I)
-_APP_PREFIX = re.compile(r"^\s*Adobe Illustrator(?:\s+CC)?(?:\s+\d{2,4})?\s+-\s+", re.I)  # «Adobe Illustrator 2025 - Кот.ai»
+_APP_PREFIX = re.compile(r"^\s*Adobe (?:Illustrator|Photoshop)(?:\s+CC)?(?:\s+\d{2,4})?\s+-\s+", re.I)  # «Adobe Illustrator 2025 - Кот.ai»
 _TAG = re.compile(r"\s*\[[^\].]*\]")  # «[Восстановлен]», «[Recovered]»: в имя работы не входит
 _VERSION = re.compile(r"[\s_\-.]*(?:(?:v|ver|вер|версия)\s*)?\d{1,3}$|[\s_\-.]*(?:copy|копия|final|финал|new|новый)$", re.I)
 

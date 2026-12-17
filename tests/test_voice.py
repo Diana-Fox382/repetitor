@@ -621,12 +621,16 @@ srv.shutdown()
 check("1c abbreviations read aloud", n("Сформируй 6-НДФЛ и РСВ в 1С.") == "Сформируй шесть-эн дэ эф эл и эр эс вэ в один эс.",
       n("Сформируй 6-НДФЛ и РСВ в 1С."))
 check("abbreviation inside a word untouched", n("Пункт ИНН-ка не трогаем, а вот ООО и ИП да.").count("о о о") == 1)
-check("whisper hints per program", set(voice.WHISPER_PROMPTS) == {"illustrator", "1c", "free"} and "НДФЛ" in voice.WHISPER_PROMPTS["1c"]
+check("whisper hints per program", set(voice.WHISPER_PROMPTS) == {"illustrator", "photoshop", "1c", "free"} and "НДФЛ" in voice.WHISPER_PROMPTS["1c"]
       and "Tool" not in voice.WHISPER_PROMPTS["free"] and "НДФЛ" not in voice.WHISPER_PROMPTS["free"])
 eng_1c = voice.VoiceEngine(dict(cfg, program="1c"))
 eng_1c.stt = FakeSTT()
 eng_1c.transcribe(b"")
 check("1c engine hints whisper with payroll words", "больничный" in (log.get("stt_prompt") or ""), str(log.get("stt_prompt"))[:80])
+eng_1c.apply(dict(cfg, program="photoshop", voice_enabled=False))
+eng_1c.transcribe(b"")
+check("photoshop: whisper switches to masks and retouching", "Layer Mask" in log["stt_prompt"]
+      and "ретушь" in log["stt_prompt"] and "Width Tool" not in log["stt_prompt"])
 eng_1c.apply(dict(cfg, program="illustrator", voice_enabled=False))
 eng_1c.transcribe(b"")
 check("switching back to illustrator", "Width Tool" in (log.get("stt_prompt") or ""))
