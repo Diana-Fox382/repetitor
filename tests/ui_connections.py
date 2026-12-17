@@ -334,6 +334,17 @@ def exercise(work, server, page):
         select_program("illustrator")
         assert page.input_value("#in") == "Мой текст. Продиктовала." and page.locator("#atts .att").count() == 1
         assert page.locator('[data-program="Photoshop"]').count() == 0
+        # Отправка обычного скриншота без текста: «Вот» в окне и у модели.
+        page.fill("#in", "")
+        nr = len(requests)
+        page.click("#bSend")
+        wait(lambda: len(requests) == nr + 1 and not app._busy, "ordinary screenshot send")
+        user = page.locator(".msg.user").last
+        assert "Вот" in user.inner_text() and "Посмотри" not in user.inner_text()
+        image_parts = requests[-1][2]["messages"][-1]["content"]
+        assert any(p.get("text") == "Вот" for p in image_parts)
+        assert any(p.get("type") in ("image", "image_url") for p in image_parts)
+        assert any("Оцени мою работу." in str(r[2]["messages"][-1]["content"]) for r in requests)
         assert not errors, errors
         for p in (work / "history").rglob("*.json"):
             assert "Краткая сверка" not in p.read_text("utf-8") and "PRIVATE" not in p.read_text("utf-8")
