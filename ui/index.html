@@ -538,7 +538,9 @@ body.voice .act[data-act=speak]{display:grid}
 .qconnection{font-size:12px;margin:0 0 3px;min-width:0}
 .qconnection[hidden],.qchoices[hidden]{display:none}
 .qlink{border:0;background:none;color:var(--accent2);padding:2px 5px;text-align:left}
-#qConnectionToggle{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#qConnectionToggle{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+:where(html[data-theme^="soft"],html[data-theme="clay"]) #qConnectionToggle{color:color-mix(in srgb,var(--muted) 74%,var(--text))}
+#qConnectionToggle:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--text);text-decoration:underline;text-underline-offset:3px}
 .qchoices{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:5px;align-items:center;margin-bottom:5px}
 .qchoices select{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:4px;color:var(--text);background:var(--panel2);font:inherit}
 .conn-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
@@ -652,7 +654,7 @@ body.voice .act[data-act=speak]{display:grid}
 <div id="jour">
   <div class="card">
     <h3>Журналы оценок</h3>
-    <p class="sub" id="jSub">У каждой работы свой журнал: её оценки по порядку и вопросы к ним. Работу я узнаю по имени файла в Illustrator.</p>
+    <p class="sub" id="jSub">У каждой работы свой журнал: её оценки по порядку и вопросы к ним. Работу я узнаю по имени файла в <span id="jEditor">Illustrator</span>.</p>
     <button class="jall" id="jAll" type="button"><i>📈</i><span><b>Мой прогресс по всем работам</b><small>Что получается всё увереннее и какие замечания повторяются от работы к работе</small></span></button>
     <div id="jList"></div>
     <div class="btns">
@@ -780,7 +782,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="card">
     <h3>Программа</h3>
     <div class="f"><label for="sProgram">Чему учит репетитор</label>
-      <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="1c">1С: Зарплата и управление персоналом</option><option value="free">Свободный режим: просто общаться</option></select>
+      <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="photoshop">Adobe Photoshop</option><option value="1c">1С: Зарплата и управление персоналом</option><option value="free">Свободный режим: просто общаться</option></select>
       <small>От этого зависит, как он объясняет и какие кнопки под ответами. В 1С нет кнопок «Сделать за меня» и «Показать мышкой»: там легко задеть настоящий учёт, поэтому репетитор только объясняет и показывает пометками. В свободном режиме можно говорить о чём угодно, а кнопка со звёздочками просто выбирает, кто отвечает: строгий, мягкий, любящий учитель или фанат.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sFriendly"> Общаться нежно, как близкий друг</label>
       <small>Тёплые слова и иногда немного приятной отсебятины к месту: заметит, как быстро ты продвинулась, или какой милый получился персонаж. Объяснения остаются такими же точными.</small></div>
@@ -958,6 +960,7 @@ function syncGender(){
       : 'Так говорит выбранный диктор Silero.');
   } else hint.textContent = 'Так репетитор пишет и говорит о себе, даже если голос выключен.';
 }
+const drafts = new Map();  // черновики и снимки остаются в своём разделе
 const S = {atts: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
            editing: null, afterStop: null, maxed: false, review: null,
            space: 'chat', journal: null,  // открыт обычный разговор или журнал оценок одной работы
@@ -1432,6 +1435,8 @@ function preview(raw){
     .replace(/```[ \t]*speak[^\n]*(?:\n[\s\S]*?)?(?:```|$)/gi, '')
     .replace(/```[ \t]*mouse[^\n]*\n[\s\S]*?```/gi, '\n✎ показ мышкой готов\n')
     .replace(/```[ \t]*mouse[^\n]*\n[\s\S]*$/i, '\n✎ готовлю показ мышкой…\n')
+    .replace(/```[ \t]*photoshop[^\n]*\n[\s\S]*?```/gi, '\n✎ действие для Photoshop готово\n')
+    .replace(/```[ \t]*photoshop[^\n]*\n[\s\S]*$/i, '\n✎ готовлю действие для Photoshop…\n')
     .replace(/```[ \t]*(illustrator|jsx|extendscript)[^\n]*\n[\s\S]*?```/gi, '\n✎ действие для Illustrator готово\n')
     .replace(/```[ \t]*(illustrator|jsx|extendscript)[^\n]*\n[\s\S]*$/i, '\n✎ готовлю действие для Illustrator…\n')
     .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*?```/gi, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ схема готова\n' : '\n✎ пометки готовы\n')
@@ -1604,35 +1609,56 @@ function wire(root){
     };
     f.after(b);
   });
+  // Второй щелчок по отдельной кнопке. Имя файла выводим только локально и только текстом.
+  function confirmTarget(card, r, apply){
+    const run = card.querySelector('.airun'), res = card.querySelector('.aires');
+    run.disabled = false; run.textContent = 'Отмена';
+    const proceed = document.createElement('button');
+    proceed.type = 'button'; proceed.className = 'aifix psConfirm'; proceed.textContent = 'Подтвердить';
+    res.textContent = r.message;
+    const start = run.onclick;
+    const reset = () => {
+      proceed.remove(); res.textContent = ''; run.onclick = start;
+      run.textContent = card.dataset.mouse ? 'Показать мышкой' : 'Выполнить в Photoshop';
+    };
+    run.onclick = reset;
+    proceed.onclick = () => { reset(); apply(r.confirm); };
+    card.querySelector('.aibtns').appendChild(proceed);
+  }
   root.querySelectorAll('.aimouse[data-mouse]').forEach(card => {
     const run = card.querySelector('.airun'), res = card.querySelector('.aires');
-    run.onclick = async () => {
+    const show = async token => {
       if (!api()) return;
       card.querySelector('.ailog').innerHTML = ''; res.className = 'aires'; res.textContent = '';
       run.disabled = true; run.textContent = 'Показываю…';
-      const r = await api().run_mouse(card.dataset.mouse);
+      const r = token ? await api().run_mouse(card.dataset.mouse, token) : await api().run_mouse(card.dataset.mouse);
+      if (r && r.confirm){ confirmTarget(card, r, show); return; }
       if (!r || !r.ok){ run.disabled = false; run.textContent = 'Показать мышкой'; res.className = 'aires bad'; res.textContent = '✕ ' + ((r && r.message) || 'Не получилось начать.'); }
     };
+    run.onclick = () => show('');
   });
   root.querySelectorAll('.aiscript[data-script]').forEach(card => {
     const run = card.querySelector('.airun'), res = card.querySelector('.aires');
-    run.onclick = async () => {
+    const execute = async token => {
       if (!api()) return;
       run.disabled = true; run.textContent = 'Выполняю…'; res.className = 'aires'; res.textContent = '';
-      const r = await api().run_script(card.dataset.script);
+      card.querySelectorAll('.aifix').forEach(x => x.remove());
+      const r = token ? await api().run_script(card.dataset.script, token) : await api().run_script(card.dataset.script);
+      if (r && r.confirm){ confirmTarget(card, r, execute); return; }
       run.disabled = false; run.textContent = 'Выполнить ещё раз';
       res.className = 'aires ' + (r && r.ok ? 'ok' : 'bad');
       res.textContent = (r && r.ok ? '✓ ' : '✕ ') + ((r && r.message) || '');
-      card.querySelectorAll('.aifix').forEach(x => x.remove());
+      const ps = card.dataset.program === 'Photoshop';
       if (r && r.ok) {
-        res.textContent += '\nНовое лежит на отдельном слое «Репетитор …». Не понравилось: Ctrl+Z в Illustrator или удали этот слой.';
-      } else if (r && r.message && !/не запущен|только в Windows|нет открытого/.test(r.message)) {
+        if (!ps) res.textContent += '\nНовое лежит на отдельном слое «Репетитор …». Не понравилось: Ctrl+Z в Illustrator или удали этот слой.';
+      } else if (r && r.message && !/не запущен|только в Windows|нет открытого|не вижу активный|Подтверждение устарело|документ или слой/i.test(r.message)) {
         const fix = document.createElement('button');
         fix.className = 'aifix'; fix.type = 'button'; fix.textContent = 'Попросить исправить';
-        fix.onclick = () => { if (S.busy) return; input.value = 'Скрипт для Illustrator выдал ошибку: ' + r.message + '\nИсправь его, пожалуйста.'; input.dispatchEvent(new Event('input')); send(); };
+        fix.onclick = () => { if (S.busy) return; input.value = (ps ? 'План действий для Photoshop выдал ошибку: ' : 'Скрипт для Illustrator выдал ошибку: ') + r.message + '\nИсправь его, пожалуйста.'; input.dispatchEvent(new Event('input')); send(); };
         card.querySelector('.aibtns').appendChild(fix);
       }
     };
+    run.onclick = () => execute('');
   });
 }
 
@@ -1787,6 +1813,8 @@ window.app = app;
 
 function voiceOn(){ const v = S.info.voice || {}; return S.info.voice_enabled && !['off', 'missing'].includes(v.state); }
 function applyHint(){
+  const title = $('#empty h2.nofree');
+  if (title) title.textContent = S.info.program === 'photoshop' ? 'Покажи, что у тебя в Photoshop' : 'Покажи, что у тебя на экране';
   const hk = S.info.hotkey_display || 'F9', vhk = S.info.voice_hotkey_display || 'F10';
   document.querySelectorAll('[data-hotkey]').forEach(e => e.textContent = hk);
   document.querySelectorAll('[data-vhotkey]').forEach(e => e.textContent = vhk);
@@ -1942,7 +1970,7 @@ async function openSettings(connectionsFirst = false){
   }
 }
 const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay', 'sis'];
-const PROGRAMS = ['illustrator', '1c', 'free'];
+const PROGRAMS = ['illustrator', 'photoshop', '1c', 'free'];
 // клетка пиксельной темы: целое число точек экрана при любом масштабе Windows, иначе пиксели расплываются
 function pixelGrid(){
   const r = window.devicePixelRatio || 1, st = document.documentElement.style;
@@ -2063,8 +2091,17 @@ $('#sSave').onclick = async () => {
   }
   const r = await api().save_settings(d);
   if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
+  if (r.program && r.program !== S.info.program){
+    drafts.set(S.info.program, {text: input.value, atts: S.atts});
+    const draft = drafts.get(r.program);
+    drafts.delete(r.program);
+    input.value = draft ? draft.text : '';
+    S.atts = draft ? draft.atts : [];
+    S.pending = null;
+    renderAtts(); autosize(); updateSend();
+  }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
-  if (r.chat && S.space === 'journal'){ leaveJournal(); renderChat(r.chat); }  // в 1С журналов нет: снова обычный разговор
+  if (r.chat){ leaveJournal(); renderChat(r.chat); }  // вернулись к вопросам своего раздела
 };
 $('#sClose').onclick = closeSettings;
 $('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSettings(); else openSettings(); };
@@ -2212,7 +2249,7 @@ async function openHistory(){
     const row = document.createElement('div'); row.className = 'hitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
     row.innerHTML = '<div class="hx"><div class="ht"></div><div class="hm"></div></div>';
     row.querySelector('.ht').textContent = it.title || 'Разговор';
-    const prog = {'1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
+    const prog = {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
     row.querySelector('.hm').textContent = whenText(it.updated) + ' · ' + plural(it.count, 'сообщение', 'сообщения', 'сообщений')
       + (it.images ? ' · ' + plural(it.images, 'снимок', 'снимка', 'снимков') : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
     const del = actsEl(['del'], false).firstChild; del.title = 'Удалить этот разговор'; row.appendChild(del);
@@ -2254,7 +2291,7 @@ $('#hClear').onclick = async () => {
   toast('История очищена'); openHistory();
 };
 /* ---------- журналы оценок ---------- */
-// У каждой работы в Illustrator свой журнал: оценки по порядку и вопросы к ним. «Оценить работу»
+// У каждой работы в своём редакторе свой журнал: оценки по порядку и вопросы к ним. «Оценить работу»
 // само открывает журнал своей работы (её узнают по имени файла), «← Вопросы» возвращает обычный разговор.
 const PLACEHOLDER = input.placeholder;
 function journalMeta(j){
@@ -2288,12 +2325,14 @@ function actButton(kind, title){
 }
 async function openJournals(){
   if (!api()) return;
+  const editor = S.info.program === 'photoshop' ? 'Photoshop' : 'Illustrator';
+  $('#jEditor').textContent = editor;
   const r = await api().journal_list() || {};
   const list = $('#jList'); list.innerHTML = '';
   const items = r.items || [];
   if (r.error){ list.innerHTML = '<div class="hempty"></div>'; list.firstChild.textContent = r.error; }
-  else if (!items.length) list.innerHTML = '<div class="hempty">' + (r.enabled === false ? 'Журналы оценок есть только для Illustrator.'
-    : 'Пока пусто. Нажми «Оценить работу», когда рисуешь в Illustrator: оценка ляжет в журнал этой работы.') + '</div>';
+  else if (!items.length) list.innerHTML = '<div class="hempty">' + (r.enabled === false ? 'Журналы оценок выключены.'
+    : 'Пока пусто. Нажми «Оценить работу», когда работаешь в ' + editor + ': оценка ляжет в журнал этой работы.') + '</div>';
   $('#jAll').hidden = !items.some(i => i.evals);
   if (r.all) list.appendChild(journalRow(r.all, items, true));
   items.forEach(it => list.appendChild(journalRow(it, items, false)));
@@ -3630,15 +3669,19 @@ document.addEventListener('drop', e => {
 const RATE = {
   strict: {emoji: '🧐', title: 'Строгий учитель', title_f: 'Строгая учительница',
     illustrator: 'Покажет, что сильнее всего влияет на рисунок и с чего начать правку.',
+    photoshop: 'Скажет, что мешает читать работу и с какого слоя начать правку.',
     '1c': 'Проверка по делу: что пропущено и что выглядит подозрительно. С пометками.'},
   soft: {emoji: '🌿', title: 'Мягкий учитель', title_f: 'Мягкая учительница',
     illustrator: 'Сначала что получилось хорошо, потом что поправить.',
+    photoshop: 'Отметит, где удались свет и цвет, потом подскажет, что поправить.',
     '1c': 'Сначала что сделано хорошо, потом что стоит проверить.'},
   loving: {emoji: '💗', title: 'Любящий учитель', title_f: 'Любящая учительница',
     illustrator: 'Много тепла и похвалы, а потом бережные советы.',
+    photoshop: 'Похвалит за находки и бережно подскажет, как их подчеркнуть.',
     '1c': 'Много тепла и похвалы, а потом бережные подсказки.'},
   fan: {emoji: '🤩', title: 'Фанат', title_f: 'Фанатка',
     illustrator: 'Восторг от каждой детали, чтобы хотелось рисовать дальше.',
+    photoshop: 'Порадуется удачным деталям, фактурам и настроению работы.',
     '1c': 'Замечает удачные детали и поддерживает. Скажет, если увидит важную ошибку.'},
 };
 // свободный режим: роли как стиль общения в чате, без оценки работы
@@ -3651,7 +3694,7 @@ const rateWorks = () => S.info.rate_work !== false;  // false: кнопка то
 const roleTitle = mode => { const r = RATE[mode]; return r ? (S.info.gender === 'female' && r.title_f) || r.title : ''; };
 function openRate(){
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
-  const pop = $('#ratePop'), works = rateWorks(), prog = !works ? 'free' : S.info.program === '1c' ? '1c' : 'illustrator';
+  const pop = $('#ratePop'), works = rateWorks(), prog = !works ? 'free' : S.info.program || 'illustrator';
   pop.querySelectorAll('.rmode').forEach(b => {
     b.querySelector('b').textContent = roleTitle(b.dataset.mode);
     b.querySelector('span').textContent = RATE[b.dataset.mode][prog];
@@ -3691,8 +3734,8 @@ async function rateWork(mode){
     if (!a || a.error){ toast((a && a.error) || 'Не получилось снять окно. Прикрепи снимок или попробуй ещё раз.', 5000); return; }
     S.atts.push(a); renderAtts();
   }
-  if (S.info.journals){  // в Illustrator оценка идёт в журнал своей работы (по имени файла)
-    let slow = false;  // имени файла нет в заголовке окна: спросить у Illustrator занимает секунду-другую
+  if (S.info.journals){  // в графическом редакторе оценка идёт в журнал своей работы (по имени файла)
+    let slow = false;  // имени файла нет в заголовке окна: спросить у редактора занимает секунду-другую
     const t = setTimeout(() => { slow = true; toast('Узнаю, какая это работа…', 8000); }, 700);
     const j = await api().journal_for_rate(S.atts.map(a => a.id));
     clearTimeout(t);

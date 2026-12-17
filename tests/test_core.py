@@ -312,15 +312,28 @@ except core.ApiError:
 busy.shutdown()
 
 srv.shutdown()
-# ------------------------------------------------------------------ программы: Illustrator и 1С
+# ------------------------------------------------------------------ программы: Illustrator, Photoshop и 1С
 ROOT = Path(__file__).resolve().parents[1]
-check("programs known", set(core.PROGRAMS) == {"illustrator", "1c", "free"})
+check("programs known", set(core.PROGRAMS) == {"illustrator", "photoshop", "1c", "free"})
 check("free mode is a program of its own", core.program_of({"program": "free"}) == "free")
-check("unknown program is illustrator", core.program_of({"program": "photoshop"}) == "illustrator" and core.program_of(None) == "illustrator")
+check("unknown program is illustrator", core.program_of({"program": "excel"}) == "illustrator" and core.program_of(None) == "illustrator")
 check("default config is illustrator", core.program_of(core.DEFAULTS) == "illustrator")
 for key, prog in core.PROGRAMS.items():
     check(f"{key}: prompt files exist", (ROOT / prog["prompt"]).exists() and (ROOT / prog["voice_prompt"]).exists()
           and (ROOT / prog["friend_prompt"]).exists() and (not prog.get("roles") or (ROOT / prog["roles"]).exists()))
+ps = core.PROGRAMS["photoshop"]
+pps = (ROOT / ps["prompt"]).read_text("utf-8")
+check("photoshop: dedicated programme and action format",
+      all("```" + tag in pps for tag in ("overlay", "svg", "mouse", "next", "photoshop"))
+      and "Illustrator" not in pps and "маска" in pps and "Photoshop" in pps and ps.get("rate", True))
+both = '```photoshop\n[{"op":"layer","name":"<img>"}]\n```\n```jsx\nalert(1)\n```\n```mouse\nСлой\n```'
+photo = core.render_reply(both, [], actions=ps["actions"])
+check("photoshop: only plan and mouse, no arbitrary JSX", photo.count('class="aiscript') == 2 and
+      'data-mouse="ps_' in photo and 'Выполнить в Photoshop' in photo and 'Выполнить в Illustrator' not in photo
+      and "&lt;img&gt;" in photo and "<img>" not in photo)
+check("photoshop plans do not cross to other programs",
+      all("Выполнить в Photoshop" not in core.render_reply(both, [], actions=core.PROGRAMS[k]["actions"])
+          for k in ("illustrator", "free", "1c")))
 pfree = (ROOT / "prompt_free.txt").read_text("utf-8")
 check("free prompt: marks, diagrams and steps; no script or mouse blocks; honest about facts",
       "```overlay" in pfree and "```svg" in pfree and "```next" in pfree and "```illustrator" not in pfree
@@ -396,7 +409,8 @@ check("last images numbered like the model sees them", [r.id for r in conv2.last
 # ---------------- оценка работы и тёплый режим
 ROOT = Path(__file__).resolve().parents[1]
 read = lambda name: (ROOT / name).read_text("utf-8")  # noqa: E731
-texts = [core.REVIEW_COMMON, "review_illustrator.txt", "review_1c.txt", core.GENDER_PROMPT, "friend_prompt.txt",
+texts = [core.REVIEW_COMMON, "prompt_photoshop.txt", "review_photoshop.txt", "voice_prompt_photoshop.txt",
+         "review_illustrator.txt", "review_1c.txt", core.GENDER_PROMPT, "friend_prompt.txt",
          "friend_prompt_1c.txt", "prompt.txt", "prompt_1c.txt", "voice_prompt.txt", "voice_prompt_1c.txt",
          "prompt_free.txt", "voice_prompt_free.txt", "friend_prompt_free.txt", "chat_roles.txt",
          *core.REVIEW_ROLE_FILES.values()]

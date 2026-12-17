@@ -1,5 +1,6 @@
 """«Проведи мышкой»: разбор и проверка действий, выполнение на подделке мыши и клавиатуры,
 цикл «снимок -> модель -> действия» в репетиторе на подделках."""
+import os
 import shutil
 import sys
 import tempfile
@@ -144,7 +145,7 @@ try:
 except ms.Stopped as e:
     check("taking the mouse stops mid-move, no click", "мышку" in str(e) and not inp.events)
 inp = FakeInput()
-inp.pid_map = lambda x, y: 7      # в этом месте чужое окно
+inp.pid_map = lambda x, y: os.getpid() + 1000  # чужое окно: PID 7 может совпасть с процессом теста
 ex = ms.Executor(inp, to_screen, target_pid=42, sleep=lambda s: None)
 try:
     ex.run(ms.validate([{"click": [5, 5]}], 10, 10))
@@ -266,6 +267,23 @@ api._mouse_worker("k2", "что-то", 99, "окно")
 done = [a for a in js if a[0] == "mouseDone"][-1]
 check("worker: Esc stops the whole show", done[2] is False and "Остановлено" in done[3], str(done))
 fin.esc = False
+
+# Другой документ в той же вкладке, пока отвечала модель: не нажимаем.
+js.clear()
+asked.clear()
+fin.events.clear()
+api._mouse_running = True
+api._mouse_stop.clear()
+replies[:] = ['```actions\n{"say": "Беру кисть", "do": [{"click": [10, 10]}], "done": false}\n```']
+target = ("Кот.psd", 17, "Фон", 1)
+targets = iter([target, ("Кот.psd", 19, "Фон", 1)])
+tutor.photoshop.document_target = lambda: next(targets)
+tutor.wincapture.is_photoshop_window = lambda h: True
+api._mouse_worker("ps_task", "Выбрать кисть", 99, "окно Photoshop", target)
+done = [a for a in js if a[0] == "mouseDone"][-1]
+check("Photoshop: its own shortcut map", asked and "B кисть" in asked[0][0] and "Illustrator" not in asked[0][0])
+check("Photoshop: no clicks if document changed during model response",
+      done[2] is False and "сменился" in done[3] and not fin.events, str(done))
 
 print(f"\nfails: {fails}")
 sys.exit(1 if fails else 0)

@@ -98,7 +98,8 @@ with sync_playwright() as p:
     pg.wait_for_timeout(200)
     opts = pg.evaluate("[...document.querySelectorAll('#sProgram option')].map(o => [o.value, o.textContent])")
     r["settings: the free mode in the list"] = (pg.input_value("#sProgram") == "free"
-                                                and ["free", "Свободный режим: просто общаться"] in opts and len(opts) == 3)
+                                                and ["free", "Свободный режим: просто общаться"] in opts
+                                                and ["photoshop", "Adobe Photoshop"] in opts and len(opts) == 4)
     pg.select_option("#sProgram", "1c")
     r["the broom follows: off for 1С"] = not pg.is_checked("#sClean")
     pg.select_option("#sProgram", "free")

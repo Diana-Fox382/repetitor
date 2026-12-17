@@ -1,8 +1,8 @@
-"""Репетитор: окно-помощник для Illustrator и любых других программ.
+"""Репетитор: окно-помощник для Illustrator, Photoshop и других программ.
 
 Горячая клавиша делает снимок активного окна, ты пишешь вопрос, а модель
 отвечает текстом, схемами и пометками прямо на твоём скриншоте.
-Голосовая клавиша делает снимок и слушает вопрос, а ответ звучит вслух
+Голосовая клавиша слушает вопрос без нового снимка, а ответ звучит вслух
 выбранным голосом (нужен install_voice.bat).
 
 Запуск: run.bat (или python tutor.py).
@@ -15,6 +15,7 @@ import logging
 import os
 import random
 import re
+import secrets
 import shutil
 import socket
 import sys
@@ -92,6 +93,7 @@ try:
     import dossier
     import history
     import illustrator
+    import photoshop
     import instance
     import mouse
     import mover
@@ -143,6 +145,8 @@ class Api:
         self._voice_heard = 0
         self._marks_sync = False    # на экране пометки, которые ждут голоса
         self._mouse_stop = threading.Event()
+        self._ps_action_lock = threading.Lock()
+        self._ps_confirmation = None
         self._mouse_running = False
         self._answer_gen = 0        # номер последнего начатого ответа
         self._cleaner = None
@@ -164,7 +168,7 @@ class Api:
         self._friend_prompt = ""    # тёплый режим (friend_prompt*.txt)
         self._gender_prompt = ""    # как говорить о себе: мужской, женский род или без рода (gender_prompt.txt)
         self._review_common = ""    # кнопка «Оценить работу»: общие правила (review_common.txt)
-        self._review_subject = ""   # что оценивать в этой программе (review_illustrator.txt, review_1c.txt)
+        self._review_subject = ""   # что оценивать в выбранной программе
         self._review_roles = {}     # роли: review_strict.txt и так далее
         self._chat_roles = {}       # свободный режим: роли как стиль общения (chat_roles.txt по разделам)
         self._load_prompts()
@@ -172,8 +176,9 @@ class Api:
                                       int(self._cfg["max_image_pixels"]))
         # история разговоров: каждый разговор в своей папке history/<номер>/
         self._history = history.History(HISTORY_DIR, float(self._cfg.get("history_max_mb", 1000) or 0))
-        # журналы оценок (Illustrator): у каждой работы свой, сами не удаляются
-        self._journals = history.History(JOURNALS_DIR, 0)
+        # У Photoshop отдельные работы и прогресс. Старые журналы Illustrator никуда не переносим.
+        self._journals = self._journal_store(self._cfg)
+        self._parked_chats = {}  # при смене раздела не теряем разговор даже с выключенной историей
         # два разговора: обычные вопросы и открытый журнал; работаем с тем, что открыт (_conv)
         self._spaces = {"chat": {"store": self._history, "conv": core.Conversation(), "id": None, "meta": {}},
                         "journal": {"store": self._journals, "conv": core.Conversation(), "id": None, "meta": {}}}
@@ -325,7 +330,8 @@ class Api:
         if not self._cfg.get("history", True) or self._conv.all_turns():
             return None
         try:
-            last = self._history.latest()
+            program = core.program_of(self._cfg)
+            last = next((i for i in self._history.list() if core.program_of(i) == program), None)
             hours = float(self._cfg.get("history_resume_hours", 3) or 0)
             if not last or hours <= 0 or time.time() - last["updated"] > hours * 3600:
                 return None
@@ -388,6 +394,10 @@ class Api:
             return {"error": "Подожди, я ещё отвечаю. Разговор откроется, когда договорю."}
         if self._space == "chat" and str(chat_id) == self._chat_id:
             return {"ok": True, "chat": self._chat_payload(), "same": True}
+        program = next((i["program"] for i in self._history.list() if i["id"] == str(chat_id)), None)
+        if program and core.program_of({"program": program}) != core.program_of(self._cfg):
+            title = core.PROGRAMS[core.program_of({"program": program})]["title"]
+            return {"error": f"Чтобы продолжить этот разговор, выбери «{title}» в настройках."}
         self._switch_space("chat")
         self._save_chat()
         if self._voice:
@@ -407,6 +417,9 @@ class Api:
             return {"error": "Подожди, пока я договорю: этот разговор сейчас открыт."}
         current = str(chat_id) == chat["id"]
         ok = self._history.delete(str(chat_id))
+        for program, parked in list(self._parked_chats.items()):
+            if parked["id"] == str(chat_id):
+                del self._parked_chats[program]
         if current:
             self._forget_current()
         return {"ok": ok, "current": current and self._space == "chat"}
@@ -415,6 +428,7 @@ class Api:
         if self._busy:
             return {"error": "Подожди, пока я договорю."}
         n = self._history.clear()
+        self._parked_chats.clear()
         had = bool(self._spaces["chat"]["id"])
         if had:
             self._forget_current()
@@ -433,8 +447,13 @@ class Api:
                 self._voice.stop_speaking()
 
     # ------------------------------------------------------------ журналы оценок
+    @staticmethod
+    def _journal_store(cfg: dict) -> history.History:
+        folder = JOURNALS_DIR / "photoshop" if core.program_of(cfg) == "photoshop" else JOURNALS_DIR
+        return history.History(folder, 0)
+
     def _journals_on(self) -> bool:
-        return core.program_of(self._cfg) == "illustrator" and bool(self._cfg.get("journals", True))
+        return core.program_of(self._cfg) in ("illustrator", "photoshop") and bool(self._cfg.get("journals", True))
 
     def _journal_brief(self) -> dict:
         sp = self._spaces["journal"]
@@ -448,8 +467,10 @@ class Api:
         p["journal"] = self._journal_brief()
         return p
 
-    def _load_journal(self, jid: str) -> dict:
+    def _load_journal(self, jid: str, *, enter: bool = False) -> dict:
         brief, turns = self._journals.load(jid, TMP_DIR)
+        if enter:  # не закрываем вопросы, если журнала в этом разделе нет
+            self._enter_journal()
         sp = self._spaces["journal"]
         sp["conv"].load(turns)
         sp["id"] = jid
@@ -493,9 +514,8 @@ class Api:
         sp = self._spaces["journal"]
         if self._space == "journal" and str(jid) == sp["id"]:
             return {"ok": True, "chat": self._journal_payload(), "same": True}
-        self._enter_journal()
         try:
-            brief = self._load_journal(str(jid))
+            brief = self._load_journal(str(jid), enter=True)
         except FileNotFoundError:
             return {"error": "Этого журнала уже нет."}
         except Exception as e:
@@ -531,7 +551,7 @@ class Api:
 
     def journal_for_rate(self, ids) -> dict:
         """Перед «Оценить работу»: в какой журнал пойдёт оценка. Работу узнаём по имени файла в
-        заголовке окна, а если его там нет, спрашиваем у Illustrator. Открыт журнал этой же работы
+        заголовке окна, а если его там нет, спрашиваем у редактора. Открыт журнал этой же работы
         (или имя файла не узнать): оценка идёт в него; другая работа: в её журнал или новый."""
         if self._busy:
             return {"error": self._busy_text()}
@@ -544,7 +564,8 @@ class Api:
             if key:
                 break
         if not key and any(getattr(r, "hwnd", None) for r in recs):
-            key, name = history.work_of(illustrator.document_name())
+            editor = photoshop if core.program_of(self._cfg) == "photoshop" else illustrator
+            key, name = history.work_of(editor.document_name())
         sp = self._spaces["journal"]
         in_work = self._space == "journal" and (sp["meta"].get("kind") or "journal") == "journal" and sp["meta"].get("work")
         if in_work and (not key or key in (sp["meta"].get("keys") or [])):
@@ -592,7 +613,7 @@ class Api:
         for n, t in enumerate(turns, 1):
             t.id = n
         keys = list(dict.fromkeys((b_dst.get("keys") or []) + (b_src.get("keys") or [])))
-        self._journals.save(dst, turns, b_dst.get("program") or "illustrator", self._default_questions(),
+        self._journals.save(dst, turns, b_dst.get("program") or core.program_of(self._cfg), self._default_questions(),
                             meta={"kind": "journal", "work": b_dst.get("work") or "Работа", "keys": keys})
         self._journals.delete(src)
         sp = self._spaces["journal"]
@@ -629,7 +650,7 @@ class Api:
             sp = self._spaces["journal"]
             if (sp["meta"].get("kind") or "journal") == "progress_all":
                 if not any(i.get("evals") for i in self._journals.list() if i.get("kind") != "progress_all"):
-                    return {"error": "Пока нет оценённых работ: нажми «Оценить работу» в Illustrator."}
+                    return {"error": "Пока нет оценённых работ: нажми «Оценить работу» в этом разделе."}
                 text, images, kind = "📈 Мой прогресс по всем работам", [], "progress_all"
             else:
                 rated = [t for t in sp["conv"].all_turns() if core.is_rate_request(t) and t.images]
@@ -986,31 +1007,64 @@ class Api:
             watch.start()
         return {"ok": True, "seconds": seconds}
 
-    def run_script(self, key: str) -> dict:
-        """«Сделай за меня»: запустить скрипт из ответа в открытом Illustrator (только по кнопке)."""
-        if "script" not in self._actions():
+    def _confirm_photoshop(self, key, payload, token):
+        """Подтверждение привязано к действию и цели; имя файла не уходит поставщику модели."""
+        pending, self._ps_confirmation = self._ps_confirmation, None
+        if "photoshop" not in self._actions() or self._mouse_running or self._busy:
+            return None, {"ok": False, "message": "Действие сейчас недоступно. Попробуй ещё раз в разделе Photoshop."}
+        if token:
+            if not pending or pending[:3] != (key, payload, token) or time.monotonic() > pending[3]:
+                return None, {"ok": False, "message": "Подтверждение устарело. Проверь документ ещё раз."}
+            return pending[4], None
+        target = photoshop.document_target()
+        if not target:
+            return None, {"ok": False, "message": "Не вижу активный документ. Открой работу в Photoshop для Windows."}
+        nonce = secrets.token_urlsafe(18)
+        self._ps_confirmation = (key, payload, nonce, time.monotonic() + 90, target)
+        label = f"«{target[0]}»" + (f", слой «{target[2]}»" if target[2] else "")
+        return None, {"ok": False, "confirm": nonce, "message": f"Выполнить в Photoshop: {label}?"}
+
+    def run_script(self, key: str, confirmation: str = "") -> dict:
+        """«Сделай за меня»: только по кнопке и только в том редакторе, для которого готовился ответ."""
+        actions = self._actions()
+        if "photoshop" in actions:
+            editor, store = photoshop, core.PHOTOSHOP_PLANS
+        elif "script" in actions:
+            editor, store = illustrator, core.SCRIPTS
+        else:
             return {"ok": False, "message": "Для этой программы скрипты выключены."}
-        code = core.SCRIPTS.get(str(key))
+        code = store.get(str(key))
         if not code:
             return {"ok": False, "message": "Этот скрипт уже недоступен: он из старого ответа."}
-        danger = illustrator.file_danger(code)
+        danger = editor.file_danger(code)
         if danger:
-            log.info("run_script %s refused: touches files on disk", key)
+            log.info("run_script %s refused by action validator", key)
             return {"ok": False, "message": danger}
+        if editor is photoshop:
+            with self._ps_action_lock:
+                target, response = self._confirm_photoshop(key, code, confirmation)
+                if response:
+                    return response
+                if self._overlay.visible:
+                    self._hide_overlay(wait=True)
+                    self._js("marksShown", False)
+                ok, msg = photoshop.run(code, target=target)
+                return {"ok": ok, "message": msg}
         if self._overlay.visible:
             self._hide_overlay(wait=True)
             self._js("marksShown", False)
-        ok, msg = illustrator.run(code)
+        ok, msg = editor.run(code)
         log.info("run_script %s: %s %s", key, ok, msg[:200])
         return {"ok": ok, "message": msg}
 
     # ------------------------------------------------------------ «Проведи мышкой»
-    def run_mouse(self, key: str) -> dict:
+    def run_mouse(self, key: str, confirmation: str = "") -> dict:
         """Запускает показ мышкой. Сам показ идёт в своём потоке, ход виден в карточке."""
         if "mouse" not in self._actions():
             return {"ok": False, "message": "Для этой программы показ мышкой выключен."}
+        is_ps = "photoshop" in self._actions()
         item = core.MOUSE_TASKS.get(str(key))
-        if not item:
+        if not item or str(key).startswith("ps_") != is_ps:
             return {"ok": False, "message": "Эта задача уже недоступна: она из старого ответа."}
         if not mouse.IS_WINDOWS:
             return {"ok": False, "message": "Показ мышкой работает только в Windows."}
@@ -1022,9 +1076,19 @@ class Api:
             label = "окно, где ты работала"
         if not hwnd:
             return {"ok": False, "message": "Не знаю, в каком окне показывать. Сделай снимок окна (F9) и попроси ещё раз."}
-        self._mouse_running = True
+        target = None
+        if is_ps:
+            if not wincapture.is_photoshop_window(hwnd):
+                return {"ok": False, "message": "Для показа в Photoshop сделай снимок окна Photoshop и попроси ещё раз."}
+            with self._ps_action_lock:
+                target, response = self._confirm_photoshop(key, (task, hwnd), confirmation)
+                if response:
+                    return response
+                self._mouse_running = True
+        else:
+            self._mouse_running = True
         self._mouse_stop.clear()
-        threading.Thread(target=self._mouse_worker, args=(key, task, hwnd, label), daemon=True).start()
+        threading.Thread(target=self._mouse_worker, args=(key, task, hwnd, label, target), daemon=True).start()
         return {"ok": True}
 
     def _mouse_caption(self, rect, text: str) -> None:
@@ -1041,7 +1105,7 @@ class Api:
             self._stop_watch()  # окно пометок занято показом мышкой
             self._overlay.show(res[0], res[1], res[2], None, None, 0)
 
-    def _mouse_worker(self, key: str, task: str, hwnd: int, label: str) -> None:
+    def _mouse_worker(self, key: str, task: str, hwnd: int, label: str, target=None) -> None:
         inp = mouse.WinInput()
         steps: list[str] = []
         problem = ""
@@ -1071,14 +1135,30 @@ class Api:
         self._window.hide()
         try:
             pid = inp.pid_of(hwnd)
+            is_ps = target is not None
+            guide = mouse.PHOTOSHOP_PROMPT if is_ps else mouse.AGENT_PROMPT
+
+            def check_target():
+                if not is_ps:
+                    return
+                if not pid or inp.pid_of(hwnd) != pid or not wincapture.is_photoshop_window(hwnd):
+                    raise mouse.Stopped("не вижу исходное окно Photoshop")
+                current = photoshop.document_target()
+                if not current or current[:2] != target[:2]:
+                    raise mouse.Stopped("в Photoshop сменился активный документ")
+
+
             for n in range(1, mouse.MAX_ROUNDS + 1):
                 if self._mouse_stop.is_set():
                     raise mouse.Stopped(ex.stop_reason if ex else "остановлено")
                 if not wincapture.user32.IsWindow(hwnd):
                     summary = "Окно программы закрылось."
                     break
+                if is_ps and not wincapture.is_photoshop_window(hwnd):
+                    raise mouse.Stopped("не вижу исходное окно Photoshop")
                 wincapture.focus_window(hwnd)
                 time.sleep(0.25)
+                check_target()
                 rect = wincapture.window_rect(hwnd)
                 self._hide_overlay(wait=True)
                 img = wincapture.grab(rect)
@@ -1090,7 +1170,7 @@ class Api:
                           f"Уже сделано:\n{done_text}\n" + (f"Прошлый шаг не выполнен: {problem}\n" if problem else "")
                           + "Что дальше?")
                 mu: dict = {}
-                text, _ = core.ask(self._cfg, mouse.AGENT_PROMPT, [core.Turn("user", prompt, [rec])],
+                text, _ = core.ask(self._cfg, guide, [core.Turn("user", prompt, [rec])],
                                    should_stop=self._mouse_stop.is_set, usage=mu)
                 self._ledger.add(spend.record(mu, self._cfg), kind="mouse")
                 if self._mouse_stop.is_set():
@@ -1107,6 +1187,7 @@ class Api:
                 if reply["done"] and not actions:
                     summary, ok = say, True
                     break
+                check_target()  # пока отвечала модель, вкладка могла смениться при том же HWND
                 self._js("mouseStep", key, n, say)
                 self._mouse_caption(rect, f"Шаг {n}: {say} · Esc: стоп")
                 sx, sy = rect[2] - rect[0], rect[3] - rect[1]
@@ -1291,9 +1372,11 @@ class Api:
                 new = connections.reset_edited_roles(self._cfg, connections.update_legacy(self._cfg, new, data or {}))
             except ValueError as e:
                 return {"error": str(e)}
-            leave_journal = self._space == "journal" and core.program_of(new) != "illustrator"
-            if leave_journal and self._busy:  # журналы есть только в Illustrator
-                return {"error": "Подожди, пока я договорю: сейчас открыт журнал оценок, а журналы есть только в Illustrator."}
+            old_program, program = core.program_of(self._cfg), core.program_of(new)
+            changed = old_program != program
+            leave_journal = changed and self._space == "journal"
+            if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked()):
+                return {"error": "Подожди, пока я договорю или закончу показ и запись, потом смени программу."}
             hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
             voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
                                     or new["voice_enabled"] != self._cfg.get("voice_enabled"))
@@ -1302,9 +1385,25 @@ class Api:
             except OSError:
                 log.exception("save config")
                 return {"error": "Не получилось сохранить настройки. Проверь, доступна ли папка для записи."}
+            if leave_journal:
+                self._switch_space("chat")  # сохранить под старым названием и в старой папке
+            if changed:
+                self._ps_confirmation = None
+                self._save_chat()
+                self._next_step = self._next_turn = None
+                self._hide_overlay()
+                if self._voice:
+                    self._voice.stop_speaking()
+                self._reset_voice_plan()
+                self._parked_chats[old_program] = self._spaces["chat"]
+                self._spaces["chat"] = self._parked_chats.pop(program, None) or {
+                    "store": self._history, "conv": core.Conversation(), "id": None, "meta": {}
+                }
+                self._journals = self._journal_store(new)
+                self._spaces["journal"] = {"store": self._journals, "conv": core.Conversation(), "id": None, "meta": {}}
             self._cfg = new
+            self._load_prompts()
         clean_chat_bg(new.get("chat_bg", ""))
-        self._load_prompts()  # программа могла смениться
         if hotkey_changed:
             self._restart_hotkey(push=False)
         if voice_hotkey_changed:
@@ -1313,10 +1412,8 @@ class Api:
             self._voice.apply(self._cfg)
         self._chrome_theme = None
         self._apply_chrome()
-        if leave_journal:  # журналы есть только в Illustrator: возвращаемся к обычному разговору
-            self._switch_space("chat")
         info = self._info()
-        if leave_journal:
+        if changed:
             info["chat"] = self._chat_payload()
         if (new["window_frame"] == "custom") != self._frame_custom:
             info["restart_note"] = "Рамка окна поменяется, когда репетитор запустится заново."
@@ -2540,7 +2637,7 @@ class Api:
 
     # ------------------------------------------------------------ чему учит репетитор
     def _load_prompts(self) -> None:
-        """Подсказки для нейросети под выбранную программу (Illustrator, 1С или свободный режим)."""
+        """Подсказки для нейросети под выбранную программу (Illustrator, Photoshop, 1С или свободный режим)."""
         prog = core.PROGRAMS[core.program_of(self._cfg)]
 
         def read(name: str) -> str:
@@ -2678,7 +2775,7 @@ class Api:
             # снимок последней оценки виден и после других снимков: «было и стало», «почему второе?»
             # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем;
             # к «Моему прогрессу» нужные снимки уже приложены)
-            pin = (core.pinned_images(turns) if review and core.program_of(self._cfg) == "illustrator"
+            pin = (core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop")
                    and not getattr(last_user, "kind", "") else None)
             if self._warm(review):  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
