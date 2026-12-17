@@ -99,6 +99,7 @@ try:
     import mover
     import relocate
     import overlay
+    import openrouter_catalog
     import safety
     import shellmenu
     import spend
@@ -1361,6 +1362,18 @@ class Api:
     def connection_select(self, profile_id: str, model_id: str = "") -> dict:
         return self._change_connection(connections.select, profile_id, model_id)
 
+    def openrouter_models(self, profile_id: str = "", draft_key: str = "") -> dict:
+        if not isinstance(profile_id, str) or not isinstance(draft_key, str):
+            return {"error": "Не получилось прочитать подключение OpenRouter."}
+        with self._config_lock:
+            key = draft_key.strip() or connections.openrouter_saved_key(self._cfg, profile_id)
+        if not key:
+            return {"error": "Вставь ключ API OpenRouter."}
+        try:
+            return {"models": openrouter_catalog.models(key)}
+        except ValueError as e:
+            return {"error": str(e)}
+
     def save_settings(self, data: dict) -> dict:
         with self._ask_lock, self._config_lock:
             new, err = self._merge_settings(data)
@@ -1603,7 +1616,7 @@ class Api:
         new["program"] = core.program_of(new)
         new["capture"] = "screen" if new.get("capture") == "screen" else "window"
         new["window_frame"] = "system" if new.get("window_frame") == "system" else "custom"
-        if new["api_format"] not in ("openai", "anthropic"):
+        if new["api_format"] not in connections.FORMATS:
             return new, "Неизвестный формат API."
         if new.get("voice_reply") not in core.VOICE_REPLIES:
             new["voice_reply"] = "short"
