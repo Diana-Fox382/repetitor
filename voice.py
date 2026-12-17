@@ -1055,7 +1055,7 @@ class VoiceEngine:
         return {
             "state": self.state, "note": self.note, "warning": self.warning,
             "tts_error": self.tts_error,
-            "missing": self.missing, "can_speak": bool(self.tts or self.fish),
+            "missing": self.missing, "can_speak": self.can_speak(),
             "engine": self.cfg.get("tts_engine") or "silero",
             "fish": self.fish.voice_id if self.fish else "", "fish_error": self.fish_error,
             "can_listen": self.stt is not None, "stt": self.stt_note,
@@ -1273,7 +1273,13 @@ class VoiceEngine:
         except Exception:
             log.exception("sentence callback")
 
+    def _voice_reloading(self) -> bool:
+        return not {"tts", "fish", "rvc", "rvc_conf"}.isdisjoint(self._jobs | self._active)
+
     def _synth(self, text: str):
+        # Не отправлять новую фразу через предыдущий голос, пока загружается выбранный.
+        if self._voice_reloading():
+            return None, 0
         audio, sr = None, 0
         fish = self.fish if self.cfg.get("tts_engine") == "fish" else None
         if fish is not None and time.monotonic() >= self._fish_pause_until:
@@ -1304,7 +1310,8 @@ class VoiceEngine:
         return audio, sr
 
     def can_speak(self) -> bool:
-        return self.state != "off" and bool(self.tts or self.fish) and self.speaker is not None
+        return (self.state != "off" and bool(self.tts or self.fish) and self.speaker is not None
+                and not self._voice_reloading())
 
     def say(self, text: str) -> None:
         if self.can_speak():
