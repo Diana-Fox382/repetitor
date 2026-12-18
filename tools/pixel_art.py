@@ -1,7 +1,7 @@
-"""Пиксельные рисунки темы «Special for sis»: значки, рамки, фактуры, колючая проволока и значок окна.
+"""Пиксельные рисунки темы «Special for sis»: значки, рамки, фактуры, колючая проволока.
 
 Запуск из корня репозитория: python tools/pixel_art.py
-Пишет ui/pixels.css (переменные темы), icons/sis.ico и превью tests/out/pixel_icons.png.
+Пишет ui/pixels.css (переменные темы) и превью tests/out/pixel_icons.png.
 
 Всё нарисовано здесь по клеточкам: «#» закрашенная клетка, «.» пустая. Значок кладётся в холст 12x12
 ровно по центру, поэтому ширина и высота каждого рисунка чётные: иначе он встал бы на полклетки
@@ -20,7 +20,6 @@ from PIL import Image, ImageColor, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 CSS_OUT = ROOT / "ui" / "pixels.css"
-ICO_OUT = ROOT / "icons" / "sis.ico"
 CANVAS = 12
 THEME = "sis"
 
@@ -401,47 +400,6 @@ def write_css() -> None:
     CSS_OUT.write_text(head + f'html[data-theme="{THEME}"]{{\n{body}}}\n', encoding="utf-8")
 
 
-def icon_image(size: int) -> Image.Image:
-    """Значок окна: костяной череп на тёмно-красном блоке со ступенчатыми углами."""
-    k = max(1, size // 16)  # размер клетки
-    cells = size // k
-    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    off = (size - cells * k) // 2
-
-    def cell(x, y, color):
-        d.rectangle([off + x * k, off + y * k, off + x * k + k - 1, off + y * k + k - 1], fill=color)
-
-    n = cells
-    for y in range(n):
-        for x in range(n):
-            edge = min(x, y, n - 1 - x, n - 1 - y)
-            corner = (x in (0, n - 1)) and (y in (0, n - 1))
-            if corner:
-                continue
-            if edge == 0:
-                cell(x, y, K)
-            elif edge == 1 and (x == 1 or y == 1) and x < n - 2 and y < n - 2:
-                cell(x, y, "#8a2a36")
-            elif edge == 1:
-                cell(x, y, "#25060b")
-            else:
-                cell(x, y, "#4a0d16")
-    skull = centered(grid(ICONS["skull"]))
-    sx = (n - CANVAS) // 2
-    for y, r in enumerate(skull):
-        for x, c in enumerate(r):
-            if c == "#":
-                cell(sx + x, sx + y, "#e6d8b5")
-    return im
-
-
-def write_icon() -> None:
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    frames = [icon_image(s) for s in sizes]
-    frames[-1].save(ICO_OUT, format="ICO", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
-
-
 def write_preview() -> Path:
     """Лист для проверки глазами: каждый значок в своей кнопке, рядом крупно по клеточкам."""
     out = ROOT / "tests" / "out"
@@ -471,9 +429,8 @@ def main() -> int:
             print(f"{name}: {e}", file=sys.stderr)
             return 1
     write_css()
-    write_icon()
     prev = write_preview()
-    print(f"{CSS_OUT.relative_to(ROOT)}, {ICO_OUT.relative_to(ROOT)}, превью {prev.relative_to(ROOT)}")
+    print(f"{CSS_OUT.relative_to(ROOT)}, превью {prev.relative_to(ROOT)}")
     return 0
 
 

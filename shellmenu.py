@@ -74,9 +74,11 @@ def _sendto(app_dir: Path) -> None:
     pyw = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" else exe
     lnk = str(d / (SENDTO_NAME + ".lnk")).replace("'", "''")
     args = f'"{app_dir / "tutor.py"}" --ask'.replace("'", "''")
+    ico = str(app_dir / "icons" / "classic.ico").replace("'", "''")
     ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}');"
           f"$s.TargetPath='{str(pyw).replace(chr(39), chr(39) * 2)}';$s.Arguments='{args}';"
-          f"$s.WorkingDirectory='{str(app_dir).replace(chr(39), chr(39) * 2)}';$s.Save()")
+          f"$s.WorkingDirectory='{str(app_dir).replace(chr(39), chr(39) * 2)}';"
+          f"$s.IconLocation='{ico},0';$s.Save()")
     try:
         subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
                        timeout=20, creationflags=0x08000000)

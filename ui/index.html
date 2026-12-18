@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Репетитор</title>
+<link rel="icon" type="image/png" href="img/repetitor-logo.png">
 <style>
 :root{
   --bg:#1a191b; --panel:#222023; --panel2:#2a272b; --panel3:#332f34; --line:#3c383d;
@@ -19,7 +20,8 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 
 .top{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 14px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none}
 .brand{flex:1;display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
-.brand b{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(213,140,162,.18)}
+.app-logo{display:block;flex:none;object-fit:contain;image-rendering:auto}
+.brand .app-logo{width:24px;height:24px}
 .ib{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--muted);flex:none}
 .ib:hover{background:var(--panel2);color:var(--text)}
 .ib.on{color:var(--accent);background:var(--panel2);border-color:var(--line)}
@@ -39,7 +41,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .thumbs{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 0 6px}
 .thumbs img{display:block;height:74px;max-width:190px;object-fit:cover;border-radius:9px;border:1px solid var(--line);cursor:zoom-in}
 .who{font-size:12px;color:var(--muted);margin:0 0 4px;display:flex;align-items:center;gap:6px}
-.who b{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.who .app-logo{width:16px;height:16px}
 
 .md{overflow-wrap:anywhere}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
@@ -562,7 +564,7 @@ body.voice .act[data-act=speak]{display:grid}
 </head>
 <body>
 <div class="top">
-  <div class="brand"><b></b><span>Репетитор</span></div>
+  <div class="brand"><img class="app-logo" src="img/repetitor-logo.png" alt=""><span>Репетитор</span></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
   <button class="ib" id="bJour" title="Журналы оценок: у каждой работы свой" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.2"/><path d="M8.6 3.5v17"/><path d="M11.2 15.2l2.2-2.6 1.8 1.6 2.3-3.4"/></svg></button>
   <button class="ib" id="bClean" title="Уборка диска" hidden><svg class="i" viewBox="0 0 24 24"><path d="M16.2 3.2l-4.3 7.6"/><path d="M8.2 11h7.4l1.6 9.4H6.6z"/><path d="M10.4 14.6v5.6M13.4 14.6v5.6"/></svg></button>
@@ -1552,7 +1554,7 @@ function renderCheck(m, r){
 
 function whoHtml(review){  // в шапке ответа видно, кто отвечает: учитель или фанат
   const r = review && RATE[review];
-  return '<div class="who"><b></b>Репетитор' + (r ? ' <span class="persona">· ' + r.emoji + ' ' + roleTitle(review) + '</span>' : '') + '</div>';
+  return '<div class="who"><img class="app-logo" src="img/repetitor-logo.png" alt="">Репетитор' + (r ? ' <span class="persona">· ' + r.emoji + ' ' + roleTitle(review) + '</span>' : '') + '</div>';
 }
 function startAi(body){
   if (!body){
@@ -4094,7 +4096,7 @@ function showUpdate(info){
 function noteMessage(title, items, releases){
   hideEmpty();
   const m = document.createElement('div'); m.className = 'msg ai';
-  m.innerHTML = '<div class="who"><b></b>Репетитор</div><div class="body"><div class="md"></div></div>';
+  m.innerHTML = '<div class="who"><img class="app-logo" src="img/repetitor-logo.png" alt="">Репетитор</div><div class="body"><div class="md"></div></div>';
   const md = m.querySelector('.md'), h = document.createElement('p'), b = document.createElement('strong');
   b.textContent = title; h.appendChild(b); md.appendChild(h);
   function addNotes(notes){
