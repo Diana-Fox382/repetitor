@@ -35,6 +35,21 @@ class TestOpenRouter(unittest.TestCase):
         self.assertFalse(g.call_args.kwargs["allow_redirects"])
         self.assertEqual(g.call_args.kwargs["params"]["output_modalities"], "text")
 
+    def test_flash_direct_answers_are_limited_to_openrouter_route(self):
+        base = {"base_url": connections.OPENROUTER_URL, "api_format": "openrouter", "api_key": "fixture"}
+        for model in ("deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214",
+                      "deepseek/deepseek-v4.1-flash-1017:tee"):
+            for stream in (True, False):
+                _, _, body = core.build_request(base | {"model": model}, "", [], stream)
+                self.assertEqual(body["reasoning"], {"effort": "none"})
+                self.assertEqual(body["max_tokens"], 4096)
+        _, _, body = core.build_request(base | {"model": "deepseek/deepseek-v4-pro"}, "", [], True)
+        self.assertNotIn("reasoning", body)
+        proxy = dict(base, api_format="openai", base_url="https://proxy.invalid/v1",
+                     model="deepseek/deepseek-v4.1-flash-1214")
+        _, _, body = core.build_request(proxy, "", [], True)
+        self.assertNotIn("reasoning", body)
+
     def test_page_two_and_safe_errors(self):
         with patch.object(catalog, "_LIMIT", 2), patch.object(catalog.requests, "get", side_effect=[
             self.result(200, {"data": [{"id": "org/first"}, {"id": "org/second"}]}),

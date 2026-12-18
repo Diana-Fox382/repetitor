@@ -45,6 +45,13 @@ class H(BaseHTTPRequestHandler):
         n_img = sum(1 for p in last if isinstance(p, dict) and p.get("type") == "image_url") if isinstance(last, list) else 0
         answer = (f"Вижу картинок: {n_img}.\n\n```overlay 1\n<circle cx=\"20\" cy=\"20\" r=\"8\" fill=\"none\" "
                   f"stroke=\"#ff3b6b\" stroke-width=\"4\"/>\n```\n\n**Готово.**")
+        if said == "тест лимита модели":
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            event = {"choices": [{"delta": {"reasoning_content": "HIDDEN-FIXTURE"}, "finish_reason": "length"}]}
+            self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\ndata: [DONE]\n\n")
+            return
         if "скрипт" in said:
             answer += "\n\n```illustrator\n// круг\nREP.say('ok');\n```"
         if "экспорт" in said:
@@ -1466,6 +1473,14 @@ api._cfg["cleanup_tools"] = False
 check("switched off: the panel says so", api.clean_state() == {"enabled": False}
       and "выключена" in api.clean_undo("x").get("error", ""))
 api._cfg["cleanup_tools"] = True
+
+win.calls.clear()
+before_turns = api._conv.snapshot()
+api.send("тест лимита модели", [])
+wait_idle(api)
+check("a reasoning-only truncated answer has a useful error", any("исчерпала лимит" in code for code in win.calls))
+check("reasoning does not appear, failed question stays out of history",
+      not any("HIDDEN-FIXTURE" in code for code in win.calls) and api._conv.snapshot() == before_turns)
 
 api._on_closed()
 check("tmp cleaned on close", not tutor.TMP_DIR.exists())

@@ -2872,7 +2872,11 @@ class Api:
                 if stopped:
                     done("onStopped")
                 else:
-                    done("onError", "Модель прислала пустой ответ. Попробуй ещё раз.", True)
+                    msg = ("Модель исчерпала лимит до начала ответа. Попробуй короткий вопрос в новом чате "
+                           "или выбери другую модель."
+                           if truncated else "Провайдер не прислал текст ответа. Попробуй отправить короткий вопрос без картинки "
+                           "в новом чате. Если и он пустой, проверь подключение или выбери другую модель.")
+                    done("onError", msg, True)
                 self._save_chat(space)
                 return
             turn = conv.add(core.Turn("assistant", text, usage=spent))
