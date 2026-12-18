@@ -191,6 +191,18 @@ def check(cfg: dict | None, app_dir: Path = APP_DIR, get=requests.get, *, channe
             "releases": [r for r in remote.get("releases", []) if is_newer(r["version"], current)]}
 
 
+def installed_release_notes(result: dict, app_dir: Path = APP_DIR) -> list[dict]:
+    """После установки, включая переход со старой копии, не показываем её выпуски."""
+    before, after = result.get("from"), result.get("to")
+    if not result.get("ok") or not all(isinstance(v, str) and _VERSION_RE.fullmatch(v) for v in (before, after)):
+        return []
+    local = local_info(app_dir)
+    if parse_version(local["version"]) != parse_version(after) or not is_newer(after, before):
+        return []
+    releases = _releases(local.get("releases"), after, local.get("channel", "stable"))
+    return [r for r in releases if is_newer(r["version"], before)]
+
+
 def archive_urls(repo: str, commit: str | None = None, *, channel: str = "stable") -> list[str]:
     """Preview скачивается только по полному SHA. У старого main остался запасной путь."""
     commit = str(commit or "").strip().lower()

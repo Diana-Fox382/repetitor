@@ -29,7 +29,9 @@ assert tutor.IMPORT_ERROR is None, tutor.IMPORT_ERROR
 
 SHA = "9fa4" * 10
 OTHER_SHA = "1234" * 10
-MARKER = {"version": "1.5.3.1", "channel": "preview", "date": "2026-12-16", "notes": ["Снимки и голос."]}
+MARKER = {"version": "1.5.3.1", "channel": "preview", "date": "2026-12-16", "notes": ["Снимки и голос."],
+          "releases": [{"version":"1.5.3.1","notes":["Снимки и голос."]},
+                       {"version":"1.5.3","notes":["Эта версия была установлена"]}]}
 
 
 def build_fixture():
@@ -252,6 +254,12 @@ def verify(page, base, payload, exact):
         ready = again.ready()
         assert ready["version"] == "1.5.3.1" and ready["update_channel"] == "preview"
         assert ready["updated"]["to"] == "1.5.3.1"
+        if not exact:
+            assert [r["version"] for r in ready["updated"]["releases"]] == ["1.5.3.1"]
+            page.evaluate("r => updated(r)", ready["updated"])
+            md = page.locator(".msg.ai .md").last
+            assert md.locator("h3").all_text_contents() == ["Версия 1.5.3.1"]
+            assert "Снимки и голос." in md.inner_text() and "Эта версия" not in md.inner_text()
         assert again.update_set_channel("stable")["update_channel"] == "stable"
         github.hang_main = False
         result = again.update_check()

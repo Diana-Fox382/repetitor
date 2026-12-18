@@ -4133,6 +4133,11 @@ function updated(r){
   if (!r || !r.ok) return;
   toast('Репетитор обновлён до версии ' + r.to + '.', 5000);
   if (r.note) noteMessage(r.note, []);
+  if (r.releases?.length){
+    const title = r.releases.length === 1 ? 'Что нового в версии ' + r.releases[0].version
+                                          : 'Что нового: ' + r.from + ' → ' + r.to;
+    noteMessage(title, [], r.releases);
+  }
 }
 $('#uNotes').onclick = () => {
   if (!U.info) return;
