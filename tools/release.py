@@ -46,30 +46,8 @@ def commit(message: str) -> None:
     git("commit", "-q", "-m", message + ("\n\n" + trailer if trailer else ""))
 
 
-def _legacy_notes(releases: list[dict]) -> list[str]:
-    """Клиенты без истории читают не больше 20 строк по 300 символов."""
-    if len(releases) == 1:
-        return releases[0]["notes"][:20]
-    # Новые выпуски получают максимум места. Старые объединяем в компактные строки.
-    slots = min(20, len(releases))
-    pos, result = 0, []
-    for left in range(slots, 0, -1):
-        count = max(1, (len(releases) - pos) // left)
-        width = (290 - 3 * (count - 1)) // count
-        items = []
-        for r in releases[pos:pos + count]:
-            text = r["version"] + ": " + (" ".join(" ".join(n.split()) for n in r["notes"]) or "нет описания")
-            if len(text) > width:
-                cut = text[:width-1]
-                text = (cut.rsplit(" ",1)[0] if " " in cut else cut) + "…"
-            items.append(text)
-        result.append(" · ".join(items))
-        pos += count
-    return result
-
-
 def build_manifest(previous: dict, version: str, date: str, notes: list[str]) -> dict:
-    """Сохраняет подробную историю и короткий совместимый список для старых сборок."""
+    """Сохраняет историю отдельно; старым сборкам отдаёт только текущий выпуск."""
     history = previous.get("releases")
     if not isinstance(history, list):
         history = [{k: previous.get(k, default) for k, default in
@@ -85,7 +63,7 @@ def build_manifest(previous: dict, version: str, date: str, notes: list[str]) ->
         by_number[num] = {"version": rec["version"], "date": rec.get("date", ""),
                           "notes": [n for n in ns if isinstance(n, str) and n.strip()] if isinstance(ns, list) else []}
     releases = [by_number[k] for k in sorted(by_number, reverse=True)]
-    return {"version": version, "date": date, "notes": _legacy_notes(releases), "releases": releases}
+    return {"version": version, "date": date, "notes": by_number[parse(version)]["notes"][:20], "releases": releases}
 
 
 def main(argv: list[str]) -> int:

@@ -335,6 +335,18 @@ offer = updates.check({}, folder, get=lambda *a, **k: ManifestResponse(), channe
 check("nothing newer means no release notes", not offer["available"] and not offer["releases"])
 check("legacy manifest without history remains readable", updates.clean_manifest({"version":"1.5.11","notes":["Текст"]})["notes"] == ["Текст"])
 
+(folder / "version.json").write_text(json.dumps({"version":"1.5.11","releases":history}))
+check("after one version only that release is displayed",
+      [r["version"] for r in updates.installed_release_notes({"ok":True,"from":"1.5.10","to":"1.5.11"},folder)] == ["1.5.11"])
+check("after bigger jump exact missed releases",
+      [r["version"] for r in updates.installed_release_notes({"ok":True,"from":"1.5.8","to":"1.5.11"},folder)] ==
+      ["1.5.11","1.5.10","1.5.9"])
+check("stale installer result cannot show notes",
+      not updates.installed_release_notes({"ok":True,"from":"1.5.8","to":"1.5.10"},folder))
+legacy = release.build_manifest({"releases":history[:4]}, "1.5.12", "2026-12-18", ["Лишь 1.5.12"])
+check("legacy input stays restricted to the latest notes", legacy["notes"] == ["Лишь 1.5.12"]
+      and len(legacy["releases"]) == 5)
+
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"\nfails: {fails}")
 sys.exit(1 if fails else 0)

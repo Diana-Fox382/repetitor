@@ -237,7 +237,8 @@ class Api:
         self._ui_ready.set()
         info = self._info()
         if self._update_result:  # «Репетитор обновлён до версии …» показываем один раз
-            info["updated"], self._update_result = self._update_result, None
+            result, self._update_result = self._update_result, None
+            info["updated"] = result | {"releases": updates.installed_release_notes(result, APP_DIR)}
         chat = self._resume_chat()
         if chat:
             info["chat"] = chat
