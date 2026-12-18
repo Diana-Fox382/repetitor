@@ -4088,20 +4088,30 @@ function showUpdate(info){
   U.info = info; U.confirm = false;
   $('#uText').textContent = (info.channel === 'preview' ? 'Доступна тестовая версия\u00a0' : 'Вышла новая версия\u00a0') + info.version;
   $('#uGo').textContent = 'Обновить'; $('#uGo').disabled = false;
-  chipButtons(!!(info.notes && info.notes.length), true, true);
+  chipButtons(Boolean(info.releases?.length || info.notes?.length), true, true);
   $('#uchip').classList.add('show');
 }
-function noteMessage(title, items){
+function noteMessage(title, items, releases){
   hideEmpty();
   const m = document.createElement('div'); m.className = 'msg ai';
   m.innerHTML = '<div class="who"><b></b>Репетитор</div><div class="body"><div class="md"></div></div>';
   const md = m.querySelector('.md'), h = document.createElement('p'), b = document.createElement('strong');
   b.textContent = title; h.appendChild(b); md.appendChild(h);
-  if (items && items.length){
+  function addNotes(notes){
+    if (!notes?.length) return;
     const ul = document.createElement('ul');
-    items.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+    notes.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
     md.appendChild(ul);
   }
+  if (releases?.length){
+    releases.forEach(r => {
+      const sub = document.createElement('h3');
+      sub.textContent = 'Версия ' + r.version;
+      md.appendChild(sub);
+      if (r.notes?.length) addNotes(r.notes);
+      else { const empty = document.createElement('p'); empty.textContent = 'Нет описания изменений.'; md.appendChild(empty); }
+    });
+  } else addNotes(items);
   log.appendChild(m); toBottom(true);
 }
 function updateProgress(p){
@@ -4125,7 +4135,12 @@ function updated(r){
   if (r.note) noteMessage(r.note, []);
 }
 $('#uNotes').onclick = () => {
-  if (U.info) noteMessage('Что нового в ' + (U.info.channel === 'preview' ? 'тестовой ' : '') + 'версии ' + U.info.version, U.info.notes);
+  if (!U.info) return;
+  const channel = U.info.channel === 'preview' ? 'тестовой ' : '';
+  const grouped = U.info.releases;
+  const title = grouped?.length > 1 ? 'Что нового: ' + U.info.current + ' → ' + U.info.version
+                                    : 'Что нового в ' + channel + 'версии ' + U.info.version;
+  noteMessage(title, U.info.notes, grouped);
 };
 $('#uLater').onclick = () => $('#uchip').classList.remove('show');
 $('#uGo').onclick = async () => {

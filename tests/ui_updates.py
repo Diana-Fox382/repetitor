@@ -207,6 +207,17 @@ def verify(page, base, payload, exact):
         # На Linux тестируем общий код до запуска установщика, не Win32 API.
         updates.IS_WINDOWS = True
         page.click("#sClose")
+        page.evaluate("window.savedOfferForNotesTest = U.info")
+        page.evaluate("""showUpdate({version:'1.5.3.4', current:'1.5.3',channel:'preview',
+            releases:[{version:'1.5.3.4',notes:['Первое изменение']},
+                      {version:'1.5.3.2',notes:['Второе изменение <img src=x>']} ]})""")
+        assert page.is_visible("#uNotes")
+        page.click("#uNotes")
+        md = page.locator(".msg.ai .md").last
+        assert md.locator("h3").all_text_contents() == ["Версия 1.5.3.4", "Версия 1.5.3.2"]
+        assert "1.5.3 → 1.5.3.4" in md.inner_text() and md.locator("img").count() == 0
+
+        page.evaluate("showUpdate(window.savedOfferForNotesTest)")
         assert "тестовая версия 1.5.3.1" in page.locator("#uText").inner_text().replace("\u00a0", " ")
         page.click("#uGo")
         assert "Установить тестовую версию 1.5.3.1?" in page.locator("#uText").inner_text()
