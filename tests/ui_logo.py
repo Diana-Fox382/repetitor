@@ -20,7 +20,11 @@ with sync_playwright() as pw:
             for selector in (".brand img.app-logo",".who img.app-logo"):
                 img=p.locator(selector).first
                 expect(img).to_be_visible()
+                target = 36 if selector.startswith(".brand") else 16
+                expect(img).to_have_css("width", f"{target}px")
+                expect(img).to_have_css("height", f"{target}px")
                 assert img.evaluate("(e)=>e.complete && e.naturalWidth === 512 && getComputedStyle(e).maskImage === 'none'"),(theme,width)
+            p.evaluate("document.body.classList.add('frameless')")
             assert p.locator(".top #bSet").bounding_box()["x"] + p.locator(".top #bSet").bounding_box()["width"] <= width
     assert not p.locator(".brand b,.who b").count()
     assert not errors,errors
