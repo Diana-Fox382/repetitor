@@ -734,6 +734,12 @@ def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
         sys_msgs = [{"role": "system", "content": system_prompt}] if system_prompt else []
         body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
                 "messages": sys_msgs + msgs, "stream": stream}
+        # У Flash скрытый этап может израсходовать весь max_tokens до первого слова.
+        # Доверяем этому параметру только у документированного маршрута OpenRouter.
+        model = str(cfg.get("model") or "").strip().lower()
+        if connections.openrouter_url(base_url) and re.fullmatch(
+                r"deepseek/deepseek-v4\.1-flash(?:-[0-9]{4,8})?(?::[a-z0-9_-]+)?", model):
+            body["reasoning"] = {"effort": "none"}
         if stream and cfg.get("stream_usage", True) and url not in NO_STREAM_USAGE:
             body["stream_options"] = {"include_usage": True}  # в конце потока сервер скажет, сколько токенов ушло
     return url, headers, body
