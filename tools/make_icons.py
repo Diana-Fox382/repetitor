@@ -18,6 +18,20 @@ THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
+def windows_canvas(png: Image.Image) -> Image.Image:
+    # Значок Windows выводится в фиксированный маленький квадрат. Убираем
+    # только почти прозрачное поле, оставляя чуть воздуха и мягкую кромку.
+    bounds = png.getchannel("A").point(lambda a: 255 if a >= 4 else 0).getbbox()
+    if not bounds:
+        return png
+    l, t, r, b = bounds
+    side = max(r - l, b - t)
+    padding = max(2, round(side * 0.02))
+    extent = side + 2 * padding
+    x, y = (l + r - extent) // 2, (t + b - extent) // 2
+    return png.crop((x, y, x + extent, y + extent))
+
+
 def export(source: Path | None = None) -> None:
     with Image.open(source or SOURCE) as im:
         if im.width != im.height or im.width < 256:
@@ -27,7 +41,8 @@ def export(source: Path | None = None) -> None:
         png = png.resize((512, 512), Image.Resampling.LANCZOS)
         png.save(SOURCE, format="PNG", optimize=True)
     # Один рисунок для всех тем. Сохраняем имена, на которые уже ссылаются ярлыки.
-    frames = [png.resize((s, s), Image.Resampling.LANCZOS) for s in SIZES]
+    canvas = windows_canvas(png)
+    frames = [canvas.resize((s, s), Image.Resampling.LANCZOS) for s in SIZES]
     buffer = io.BytesIO()
     frames[-1].save(buffer, format="ICO", sizes=[(s, s) for s in SIZES], append_images=frames[:-1])
     for theme in THEMES:
