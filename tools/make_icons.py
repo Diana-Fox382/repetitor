@@ -19,17 +19,15 @@ SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
 def windows_canvas(png: Image.Image) -> Image.Image:
-    # Значок Windows выводится в фиксированный маленький квадрат. Убираем
-    # только почти прозрачное поле, оставляя чуть воздуха и мягкую кромку.
+    # Размер плитки задаёт Windows. Заполняем её рисунком без добавочных
+    # полей, сохраняя пропорции, скругления и исходную прозрачность.
     bounds = png.getchannel("A").point(lambda a: 255 if a >= 4 else 0).getbbox()
     if not bounds:
         return png
     l, t, r, b = bounds
     side = max(r - l, b - t)
-    padding = max(2, round(side * 0.02))
-    extent = side + 2 * padding
-    x, y = (l + r - extent) // 2, (t + b - extent) // 2
-    return png.crop((x, y, x + extent, y + extent))
+    x, y = (l + r - side) // 2, (t + b - side) // 2
+    return png.crop((x, y, x + side, y + side))
 
 
 def export(source: Path | None = None) -> None:

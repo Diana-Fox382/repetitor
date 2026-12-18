@@ -19,9 +19,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
 .top{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 14px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none}
-.brand{flex:1;display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
+.brand{flex:1;min-width:0;display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
+html body .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .app-logo{display:block;flex:none;object-fit:contain;image-rendering:auto}
-.brand .app-logo{width:36px;height:36px}
+.brand .app-logo{width:48px;height:48px}
 .ib{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--muted);flex:none}
 .ib:hover{background:var(--panel2);color:var(--text)}
 .ib.on{color:var(--accent);background:var(--panel2);border-color:var(--line)}
@@ -467,6 +468,12 @@ body.frameless:not(.maxed) .rz{display:block}
 body.frameless #log{margin-right:4px}
 html body.frameless .top{position:relative;z-index:35}  /* шапка окна доступна и поверх настроек и картинок */
 @media (max-width:440px){ body.frameless .brand span{display:none} }
+@media (max-width:520px){
+  html body.frameless .top{gap:3px;padding-inline:8px}
+  html body.frameless .top .wctl{gap:3px;margin-left:0;padding-left:4px}
+  html body.frameless .top .ib{width:29px}
+  html body.frameless .top .wb{width:26px}
+}
 
 /* действия с сообщениями: изменить, удалить, ответить заново, озвучить, скопировать */
 .acts{display:flex;gap:2px;margin:4px 0 0;visibility:hidden;opacity:0;transition:opacity .15s,visibility .15s}

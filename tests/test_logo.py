@@ -14,6 +14,8 @@ with Image.open(png) as im:
     source = im.copy()
 canvas = make_icons.windows_canvas(source)
 assert canvas.width < source.width
+source_bounds = source.getchannel("A").point(lambda a: 255 if a >= 4 else 0).getbbox()
+assert canvas.width == canvas.height == max(source_bounds[2] - source_bounds[0], source_bounds[3] - source_bounds[1])
 alpha = canvas.getchannel("A").point(lambda a: 255 if a >= 8 else 0)
 bounds = alpha.getbbox()
 assert bounds and bounds[2] - bounds[0] > .9 * canvas.width

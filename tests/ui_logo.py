@@ -13,19 +13,26 @@ with sync_playwright() as pw:
     p.on("pageerror",lambda e:errors.append(str(e)))
     p.goto((ROOT/"ui/index.html").as_uri())
     p.evaluate("noteMessage('Тест', ['Сообщение'])")
+    p.evaluate("document.body.classList.add('frameless')")
+    p.evaluate("for (const id of ['#bJour', '#bClean']) document.querySelector(id).hidden = false")
     for theme in ("classic","glass","soft","soft-mint","clay","sis"):
         p.evaluate("applyTheme",theme)
-        for width in (360,500):
+        for width in (360,380,441,500,521,712):
             p.set_viewport_size({"width":width,"height":780})
             for selector in (".brand img.app-logo",".who img.app-logo"):
                 img=p.locator(selector).first
                 expect(img).to_be_visible()
-                target = 36 if selector.startswith(".brand") else 16
+                target = 48 if selector.startswith(".brand") else 16
                 expect(img).to_have_css("width", f"{target}px")
                 expect(img).to_have_css("height", f"{target}px")
                 assert img.evaluate("(e)=>e.complete && e.naturalWidth === 512 && getComputedStyle(e).maskImage === 'none'"),(theme,width)
-            p.evaluate("document.body.classList.add('frameless')")
-            assert p.locator(".top #bSet").bounding_box()["x"] + p.locator(".top #bSet").bounding_box()["width"] <= width
+            for control in p.locator(".top button:visible").all():
+                rect = control.bounding_box()
+                assert rect["x"] >= 0 and rect["x"] + rect["width"] <= width, (theme, width, control.get_attribute("id"))
+            bar = p.locator(".top").bounding_box()
+            logo = p.locator(".brand .app-logo").bounding_box()
+            assert logo["x"] + logo["width"] <= p.locator(".top button:visible").first.bounding_box()["x"], (theme, width)
+            assert bar["y"] <= logo["y"] and logo["y"] + logo["height"] <= bar["y"] + bar["height"]
     assert not p.locator(".brand b,.who b").count()
     assert not errors,errors
     b.close()
