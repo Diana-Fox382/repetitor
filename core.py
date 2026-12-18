@@ -19,7 +19,6 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterator
-from urllib.parse import urlsplit
 
 import markdown as md
 import requests
@@ -714,13 +713,14 @@ def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int,
     return out
 
 
-def _ddtokens_origin(base_url: str) -> bool:
-    try:
-        u = urlsplit(str(base_url).strip())
-        return (u.scheme == "https" and u.hostname in {"ddtnew.com", "apiddt.com"}
-                and u.port in (None, 443) and u.username is None and u.password is None)
-    except ValueError:
-        return False
+def _output_limit(cfg: dict) -> int:
+    limit = int(cfg.get("max_tokens", DEFAULTS["max_tokens"]))
+    model = str(cfg.get("model") or "").strip().lower()
+    # Лимит включает скрытые размышления. Запас относится к модели, а не к провайдеру.
+    if limit == DEFAULTS["max_tokens"] and re.fullmatch(
+            r"(?:deepseek/)?deepseek-(?:v4\.1-flash(?:-[0-9]{4,8})?|flash)(?::[a-z0-9_-]+)?", model):
+        return 8192
+    return limit
 
 
 def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
@@ -735,22 +735,15 @@ def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
     if fmt == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
                    "content-type": "application/json"}
-        body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
+        body = {"model": cfg["model"], "max_tokens": _output_limit(cfg),
                 "messages": msgs, "stream": stream}
         if system_prompt:
             body["system"] = system_prompt
     else:
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         sys_msgs = [{"role": "system", "content": system_prompt}] if system_prompt else []
-        body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
+        body = {"model": cfg["model"], "max_tokens": _output_limit(cfg),
                 "messages": sys_msgs + msgs, "stream": stream}
-        # У DDTokens эта модель на штатном лимите заканчивала генерацию
-        # до видимого текста. Даём запас только нужной связке, без повторной оплаты запроса.
-        model = str(cfg.get("model") or "").strip().lower()
-        if (body["max_tokens"] == DEFAULTS["max_tokens"]
-                and re.fullmatch(r"(?:deepseek/)?deepseek-v4\.1-flash(?:-[0-9]{4,8})?", model)
-                and _ddtokens_origin(base_url)):
-            body["max_tokens"] = 8192
         if stream and cfg.get("stream_usage", True) and url not in NO_STREAM_USAGE:
             body["stream_options"] = {"include_usage": True}  # в конце потока сервер скажет, сколько токенов ушло
     return url, headers, body
