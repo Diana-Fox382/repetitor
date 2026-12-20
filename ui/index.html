@@ -554,8 +554,8 @@ body.voice .act[data-act=speak]{display:grid}
 .qchoices select{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:4px;color:var(--text);background:var(--panel2);font:inherit}
 .conn-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
 .conn-grid .f{min-width:0}
-#sOpenRouter[hidden],#sManualModel[hidden]{display:none!important}
-#sOpenRouter label:not(:first-child){margin-top:8px}
+#sOpenRouter[hidden],#sManualModel[hidden],#sDdtModels[hidden]{display:none!important}
+#sOpenRouter label:not(:first-child),#sDdtModels label:not(:first-child){margin-top:8px}
 #sOrReload{margin-top:7px}
 #sOpenRouter #sOrAll{width:auto;margin:0 5px 0 0;vertical-align:middle}
 #vPresetPanel[hidden]{display:none!important}
@@ -822,9 +822,16 @@ body.voice .act[data-act=speak]{display:grid}
     </div>
     <div class="f"><label for="sFmt">Формат модели</label>
       <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option><option value="openrouter">OpenRouter</option></select>
-      <small>Для OpenRouter адрес подставится сам, а модели загрузятся по ключу. Для других провайдеров оставь их текущий формат.</small></div>
+      <small>OpenRouter и DDTokens загружают список моделей по ключу. Для DDTokens оставь формат, указанный в настройках своего канала.</small></div>
     <div class="f"><label for="sUrl">Адрес API</label><input id="sUrl" placeholder="https://…/v1" spellcheck="false"></div>
     <div class="f"><label for="sKey">Ключ</label><input id="sKey" type="password" placeholder="sk-…" spellcheck="false"></div>
+    <div class="f" id="sDdtModels" hidden>
+      <label for="sDdtSearch">Найти модель DDTokens</label><input type="search" id="sDdtSearch" placeholder="Название или ID" spellcheck="false" autocomplete="off">
+      <label for="sDdtPick">Модель DDTokens</label><select id="sDdtPick" aria-describedby="sDdtStatus"></select>
+      <button class="btn" id="sDdtReload" type="button">Обновить список</button>
+      <small id="sDdtStatus" role="status" aria-live="polite"></small>
+      <small>Список относится к выбранному ключу. Поддержку скриншотов смотри в карточке модели в DDTokens. Если нужной модели нет, введи её ID вручную.</small>
+    </div>
     <div class="f" id="sManualModel"><label for="sModel">ID модели у провайдера</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
       <small>Название точно как в кабинете провайдера. Модель должна понимать картинки.</small></div>
     <div class="f" id="sOpenRouter" hidden>
@@ -1042,6 +1049,7 @@ function syncConnectionButtons(){
   $('#sModelAdd').disabled = locked || !C.profile;
   if (C.supported) ['#sFmt', ...connectionInputs].forEach(k => $(k).disabled = locked);
   syncOpenRouterButtons();
+  syncDdtButtons();
 }
 function renderConnectionOptions(){
   const data = S.info.connection;
@@ -1130,12 +1138,12 @@ async function saveConnection(){
           $('#sPriceIn').value = priceField(f.price_in); $('#sPriceOut').value = priceField(f.price_out);
           $('#sCur').value = f.price_currency || '₽';
         }
-        if (d.api_key && d.api_format === 'openrouter'){
+        if (d.api_key && (d.api_format === 'openrouter' || ddtOrigin(d.base_url))){
           $('#sKey').value = '';
           $('#sKey').placeholder = 'Ключ сохранён (пустое поле не меняет его)';
         }
         status.textContent = f.model_id ? 'Подключение и модель сохранены.'
-          : (isOpenRouter() ? 'Ключ сохранён. Выбери модель OpenRouter.' : 'Ключ сохранён. Теперь введи ID модели.');
+          : (isOpenRouter() ? 'Ключ сохранён. Выбери модель OpenRouter.' : isDdt() ? 'Ключ сохранён. Выбери модель DDTokens.' : 'Ключ сохранён. Теперь введи ID модели.');
       }
       applyConnection(r);
       return true;
@@ -1185,7 +1193,9 @@ $('#sModelAdd').onclick = async () => {
   $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
   $('#sConnStatus').textContent = isOpenRouter() ? 'Выбери ещё одну модель из каталога OpenRouter.' : 'Введи ID новой модели. Ключ уже сохранён.';
   renderConnectionOptions();
-  if (isOpenRouter()){ renderOpenRouter(); $('#sOrSearch').focus(); } else $('#sModel').focus();
+  if (isOpenRouter()){ renderOpenRouter(); $('#sOrSearch').focus(); }
+  else if (isDdt()){ renderDdt(); $('#sDdtSearch').focus(); }
+  else $('#sModel').focus();
 };
 $('#sConnUndo').onclick = async () => {
   if (C.job) await C.job;
@@ -1268,6 +1278,7 @@ function configureOpenRouter(){
   if (on) $('#sUrl').value = OR_URL;
   $('#sOrSearch').value = ''; $('#sOrAll').checked = false;
   queueOpenRouter();
+  configureDdt();
 }
 $('#sFmt').onchange = () => {
   const desired = $('#sFmt').value;
@@ -1291,6 +1302,71 @@ $('#sOrReload').onclick = () => queueOpenRouter(0);
 $('#sOrPick').onchange = () => {
   const id = $('#sOrPick').value;
   if (!isOpenRouter() || !OR.items.some(m => m.id === id) || id === $('#sModel').value) return;
+  C.model = ''; C.catalogPick = true;
+  $('#sModel').value = id; $('#sModelName').value = '';
+  $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
+  connectionChanged();
+};
+
+// DDTokens оставляет протокол канала неизменным: каталог всегда читает /v1/models.
+const DD = {token: 0, timer: 0, items: [], status: '', loading: false};
+const ddtOrigin = addr => /^https:\/\/(apiddt\.com|ddtnew\.com)(?:\/v1)?\/*$/i.test(addr.trim());
+function isDdt(){ return !isOpenRouter() && ddtOrigin($('#sUrl').value); }
+function syncDdtButtons(){
+  const locked = S.busy || !!C.job || C.moving;
+  $('#sDdtPick').disabled = locked || ![...$('#sDdtPick').options].some(o => !o.disabled);
+  $('#sDdtReload').disabled = locked || DD.loading || !($('#sKey').value.trim() || C.hasKey && C.profile);
+}
+function renderDdt(){
+  const q = $('#sDdtSearch').value.trim().toLowerCase();
+  const current = $('#sModel').value.trim();
+  const items = DD.items.filter(m => !q || (m.name + ' ' + m.id).toLowerCase().includes(q));
+  const sel = $('#sDdtPick');
+  connOptions(sel, items.map(m => ({id:m.id, name:m.name === m.id ? m.id : m.name + ' (' + m.id + ')'})),
+              current, DD.loading ? 'Загрузка…' : items.length ? 'Выбери модель' : 'Нет моделей в списке');
+  $('#sDdtStatus').textContent = DD.status || (items.length ? 'В списке моделей: ' + items.length + '.'
+                                          : DD.items.length ? 'По этому запросу ничего не найдено.' : '');
+  syncDdtButtons();
+}
+function cancelDdt(){
+  clearTimeout(DD.timer); ++DD.token; DD.items = []; DD.status = ''; DD.loading = false;
+}
+function queueDdt(delay = 380){
+  cancelDdt();
+  if (!isDdt()) return;
+  const key = $('#sKey').value.trim(), addr = $('#sUrl').value.trim(), profile = C.profile;
+  if (!key && !(C.hasKey && profile)){
+    DD.status = 'Вставь ключ DDTokens: список загрузится автоматически.'; renderDdt(); return;
+  }
+  const token = DD.token;
+  DD.loading = true; DD.status = 'Загружаю список DDTokens…'; renderDdt();
+  DD.timer = setTimeout(async () => {
+    try {
+      const a = api();
+      const r = a && a.ddtokens_models ? await a.ddtokens_models(profile, addr, key) : null;
+      if (token !== DD.token || !isDdt()) return;
+      DD.items = Array.isArray(r && r.models) ? r.models : [];
+      DD.status = r && r.error || (!DD.items.length ? 'У этого ключа нет доступных моделей в каталоге.' : '');
+    } catch {
+      if (token === DD.token) DD.status = 'Не удалось загрузить список. Нажми «Обновить список».';
+    } finally {
+      if (token === DD.token){ DD.loading = false; renderDdt(); }
+    }
+  }, delay);
+}
+function configureDdt(){
+  $('#sDdtModels').hidden = !isDdt();
+  $('#sDdtSearch').value = '';
+  queueDdt();
+}
+$('#sUrl').addEventListener('input', configureDdt);
+$('#sKey').addEventListener('input', () => { if (isDdt()) queueDdt(); });
+$('#sModel').addEventListener('input', () => { if (isDdt()){ C.catalogPick = false; renderDdt(); } });
+$('#sDdtSearch').addEventListener('input', renderDdt);
+$('#sDdtReload').onclick = () => queueDdt(0);
+$('#sDdtPick').onchange = () => {
+  const id = $('#sDdtPick').value;
+  if (!isDdt() || !DD.items.some(m => m.id === id) || id === $('#sModel').value) return;
   C.model = ''; C.catalogPick = true;
   $('#sModel').value = id; $('#sModelName').value = '';
   $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
@@ -2194,7 +2270,7 @@ async function closeSettings(){
     return;
   }
   if (C.dirty) return;
-  $('#sKey').value = ''; cancelOpenRouter();
+  $('#sKey').value = ''; cancelOpenRouter(); cancelDdt();
   $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info);
 }
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };

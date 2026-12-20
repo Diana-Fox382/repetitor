@@ -100,6 +100,7 @@ try:
     import relocate
     import overlay
     import openrouter_catalog
+    import ddtokens_catalog
     import safety
     import shellmenu
     import spend
@@ -1387,6 +1388,21 @@ class Api:
             return {"error": "Вставь ключ API OpenRouter."}
         try:
             return {"models": openrouter_catalog.models(key)}
+        except ValueError as e:
+            return {"error": str(e)}
+
+    def ddtokens_models(self, profile_id: str = "", addr: str = "", draft_key: str = "") -> dict:
+        if not all(isinstance(v, str) for v in (profile_id, addr, draft_key)):
+            return {"error": "Не получилось прочитать подключение DDTokens."}
+        origin = connections.ddtokens_origin(addr)
+        if not origin:
+            return {"error": "Каталог доступен только для адресов DDTokens."}
+        with self._config_lock:
+            key = draft_key.strip() or connections.ddtokens_saved_key(self._cfg, profile_id, origin)
+        if not key:
+            return {"error": "Вставь ключ API для этого адреса DDTokens."}
+        try:
+            return {"models": ddtokens_catalog.models(origin, key)}
         except ValueError as e:
             return {"error": str(e)}
 

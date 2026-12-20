@@ -27,6 +27,27 @@ def openrouter_saved_key(cfg: dict, profile_id: str) -> str:
     return p["api_key"] if p and openrouter_url(p["base_url"]) else ""
 
 
+_DDTOKENS_HOSTS = ("apiddt.com", "ddtnew.com")
+
+
+def ddtokens_origin(addr: str) -> str:
+    """Каталог принимает ключи только на известных HTTPS-адресах DDTokens."""
+    try:
+        u = urlsplit(_text(addr))
+        if (u.scheme == "https" and u.hostname in _DDTOKENS_HOSTS
+                and u.netloc.lower() == u.hostname
+                and u.path.rstrip("/") in ("", "/v1") and not u.query and not u.fragment):
+            return "https://" + u.hostname
+    except ValueError:
+        pass
+    return ""
+
+
+def ddtokens_saved_key(cfg: dict, profile_id: str, origin: str) -> str:
+    p = _find(cfg.get("connection_profiles", []), profile_id)
+    return p["api_key"] if p and origin and ddtokens_origin(p["base_url"]) == origin else ""
+
+
 def _text(v) -> str:
     return v.strip() if isinstance(v, str) else ""
 
@@ -222,7 +243,7 @@ def _save(cfg: dict, data: dict, *, check_address: bool) -> dict:
     p.update(values)
     p["name"] = _text(data.get("profile_name", p.get("name")))[:100]
 
-    if data.get("catalog_pick") is True and values["api_format"] == "openrouter":
+    if data.get("catalog_pick") is True and (values["api_format"] == "openrouter" or ddtokens_origin(values["base_url"])):
         existing = next((m for m in p["models"] if m["model"] == _text(data.get("model"))), None)
         if existing:
             p["active_model"] = existing["id"]
