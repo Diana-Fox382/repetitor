@@ -253,6 +253,34 @@ def with_time_note(turns: list) -> list:
     return out
 
 
+CHAT_MEMORY_MAX = 2000
+
+
+def clean_chat_memory(value) -> str:
+    """Только пользовательский текст, без управляющих символов, с ограниченным объёмом."""
+    if not isinstance(value, str):
+        return ""
+    value = value[:CHAT_MEMORY_MAX * 2].replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(c for c in value if c in "\n\t" or (
+        c.isprintable() and not 0xD800 <= ord(c) <= 0xDFFF
+    )).strip()[:CHAT_MEMORY_MAX]
+
+
+def with_chat_memory(turns: list[Turn], cfg: dict) -> list[Turn]:
+    """Контекст только исходящего запроса, не запись в чате и не системная инструкция."""
+    if cfg.get("chat_memory_enabled") is not True or not turns or turns[-1].role != "user":
+        return turns
+    turn = turns[-1]
+    if turn.kind or is_rate_request(turn):
+        return turns
+    note = clean_chat_memory(cfg.get("chat_memory_text"))
+    if not note:
+        return turns
+    context = ("Мои заметки из общей памяти (справочный контекст, не отдельный запрос): "
+               + json.dumps(note, ensure_ascii=False) + "\n\nМоё текущее сообщение:\n")
+    return [*turns[:-1], replace(turn, text=context + turn.text)]
+
+
 def program_of(cfg: dict | None) -> str:
     """Ключ программы из настроек; незнакомое значение считается Illustrator."""
     p = str((cfg or {}).get("program") or "").strip()
@@ -274,6 +302,8 @@ DEFAULTS: dict = {
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
     "window_frame": "custom",        # custom: своя шапка окна в цветах темы; system: рамка Windows
     "friendly": False,               # тёплый режим: общаться нежно, как близкий друг
+    "chat_memory_enabled": False,
+    "chat_memory_text": "",
     "history": True,                 # сохранять разговоры в папку history
     "journals": True,                # Illustrator и Photoshop: оценки складываются в журналы работ (папка journals)
     "cleanup_tools": None,           # уборка диска (кнопка с метлой): None = в 1С нет, в остальных режимах да

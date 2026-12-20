@@ -1,4 +1,5 @@
-"""Экспорт логотипа приложения в Windows ICO с сохранением старых путей.
+"""Экспорт общего логотипа приложения в Windows ICO с сохранением старых путей.
+Отдельный черепок темы «Special for sis» собирает tools/pixel_art.py.
 
 Запуск: python tools/make_icons.py [исходный_png]
 Без аргумента ICO строятся из сохранённого файла ui/img/repetitor-logo.png.
@@ -14,7 +15,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "ui" / "img" / "repetitor-logo.png"
-THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
+THEMES = ("classic", "glass", "soft", "soft-mint", "clay")
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
@@ -38,7 +39,7 @@ def export(source: Path | None = None) -> None:
     if source is not None:
         png = png.resize((512, 512), Image.Resampling.LANCZOS)
         png.save(SOURCE, format="PNG", optimize=True)
-    # Один рисунок для всех тем. Сохраняем имена, на которые уже ссылаются ярлыки.
+    # Один рисунок для тем с общим логотипом. Сохраняем имена, на которые уже ссылаются ярлыки.
     canvas = windows_canvas(png)
     frames = [canvas.resize((s, s), Image.Resampling.LANCZOS) for s in SIZES]
     buffer = io.BytesIO()
