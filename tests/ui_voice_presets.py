@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright, expect
@@ -45,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="rep-voices-") as tmp, sync_playwright()
         page = b.new_page(viewport={"width": 450, "height": 820})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        allowed = {"ready", "get_settings", "save_settings", "theme_chrome", "voice_preset_save", "voice_preset_select"}
+        allowed = {"ready", "get_settings", "save_settings", "theme_chrome", "voice_preset_save", "voice_preset_select", "teacher_voice_set"}
         def call(_src, name, args):
             assert name in allowed, name
             return getattr(app, name)(*args)
@@ -90,6 +91,15 @@ with tempfile.TemporaryDirectory(prefix="rep-voices-") as tmp, sync_playwright()
         l("vPreset").select_option(label="Мягкий диктор")
         expect(l("vSpk")).to_have_value("kseniya")
         expect(l("vModel")).to_have_value("")
+        expect(l("vTeacherSoft")).to_have_value("")
+        l("vTeacherSoft").select_option(label="Голос персонажа")
+        expect(l("teacherVoiceStatus")).to_have_text("Голос учителя сохранён.")
+        l("vTeacherStrict").select_option(label="Мой голос")
+        expect(l("vTeacherStrict")).to_have_value("original-voice")
+        assert app._cfg["tts_speaker"] == "kseniya" and app._cfg["tts_engine"] == "silero"
+        l("vTeacherStrict").select_option(label="Общий голос")
+        expect(l("vTeacherStrict")).to_have_value("")
+        assert "strict" not in app._cfg["teacher_voices"]
         reloaded = tutor.Api()
         reloaded._auto_pick_voice()
         assert not reloaded._cfg["rvc_model"]
@@ -104,7 +114,80 @@ with tempfile.TemporaryDirectory(prefix="rep-voices-") as tmp, sync_playwright()
             window.create_file_dialog.return_value = [str(newfile)]
             assert app.pick_voice_file("model")["name"] == "Voice (2).pth"
         assert oldfile.read_bytes() == b"original voice" and (voices / "Voice (2).pth").read_bytes() == b"another voice"
+        assert reloaded.get_settings()["voice_presets"]["teachers"] == {"soft": l("vTeacherSoft").input_value()}
+        assert app.teacher_voice_set("unknown", "original-voice").get("error")
+        assert app.teacher_voice_set("strict", "unknown").get("error")
+        before = conf.read_bytes()
+        with patch.object(tutor.core, "save_config", side_effect=OSError):
+            assert app.teacher_voice_set("strict", "original-voice").get("error")
+        assert "strict" not in app._cfg["teacher_voices"] and conf.read_bytes() == before
+
+        class Engine:
+            speaking = False
+            def __init__(self):
+                self.state = "error"
+                self.signature = ("silero", "kseniya", "")
+                self.said = []
+            def apply(self, cfg):
+                self.signature = (cfg["tts_engine"], cfg["tts_speaker"], cfg["fish_voice"])
+                self.state = "loading" if cfg["tts_engine"] == "fish" else "ready"
+                assert cfg["fish_api_key"] == FAKE_KEY
+                assert cfg["voice_hotkey"] == "F11"
+            def status(self):
+                return {"state": self.state, "can_listen": True}
+            def can_speak(self):
+                return self.state == "ready"
+            def loading(self):
+                return self.state == "loading"
+            def say(self, text):
+                self.said.append((self.signature, text))
+            def stop_speaking(self):
+                pass
+            def record(self, stop):
+                return None
+
+        engine = app._voice = Engine()
+        def ask(cfg, system, turns, delta, *_args, **_kwargs):
+            delta("Это вымышленная проверка голоса.")
+            return "Это вымышленная проверка голоса.", False
+        def wait_until(condition):
+            end = time.monotonic() + 3
+            while not condition() and time.monotonic() < end:
+                time.sleep(0.02)
+            assert condition()
+        def answer(role):
+            r = app.send("Вымышленный вопрос", [], role)
+            assert r.get("ok"), r
+            wait_until(lambda: app._conv.snapshot()[-1].role == "assistant" and not app._busy)
+            return app._conv.snapshot()[-1]
+
+        with patch.object(tutor.core, "ask", side_effect=ask):
+            # A broken prior engine does not block switching to a different teacher.
+            t = answer("soft")
+            assert engine.signature == ("fish","kseniya",VOICE_ID)
+            assert not engine.said
+            engine.state = "ready"
+            wait_until(lambda: bool(engine.said))
+            assert t.review == "soft" and engine.said[-1][0][0] == "fish"
+            default = answer(None)
+            assert default.review is None and engine.said[-1][0] == ("silero","kseniya","")
+            # Replay uses the answer's teacher, not today's selected role.
+            assert app.speak_turn(t.id).get("ok")
+            engine.state = "ready"
+            wait_until(lambda: engine.said[-1][0][0] == "fish")
+            answer(None)
+            count = len(engine.said)
+            for cancel in (app.stop, app.stop_speaking, lambda: app.set_muted(True), app._listen_flow):
+                answer("soft")
+                cancel()
+                engine.state = "ready"
+                time.sleep(0.19)
+                assert len(engine.said) == count
+                app._cfg["voice_muted"] = False
+                answer(None)
+                count = len(engine.said)
+        assert app._cfg["tts_engine"] == "silero" and app._cfg["tts_speaker"] == "kseniya"
         assert not errors, errors
         b.close()
 
-print("PASS named voice list, migration, undo, local and Fish presets, global settings, atomic save failure and safe import.")
+print("PASS named voice list, migration, safe import, teacher bindings, default fallback, replay, and cancellation.")

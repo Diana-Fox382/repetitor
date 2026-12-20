@@ -956,6 +956,13 @@ html[data-theme="sis"] .top{gap:calc(var(--px) * 2);padding:calc(var(--px) * 3) 
   box-shadow:inset 0 calc(var(--px) * -1) 0 #25060b,inset 0 var(--px) 0 #6b1824}
 html[data-theme="sis"] .brand{color:var(--bone);gap:calc(var(--px) * 4);min-width:0}
 html[data-theme="sis"] .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-theme="sis"] :is(.brand,.who) .app-logo{display:none}
+html[data-theme="sis"] :is(.brand,.who)::before{
+  content:"";flex:none;display:block;background:var(--bone);
+  -webkit-mask:var(--sis-skull) center/100% 100% no-repeat;mask:var(--sis-skull) center/100% 100% no-repeat
+}
+html[data-theme="sis"] .brand::before{--sis-skull:var(--i-skull);width:48px;height:48px}
+html[data-theme="sis"] .who::before{--sis-skull:var(--i-skull6);width:16px;height:16px}
 html[data-theme="sis"] .ib{width:calc(var(--px) * 18);height:calc(var(--px) * 18)}
 html[data-theme="sis"] .wctl{border-left:var(--px) solid var(--black);padding-left:calc(var(--px) * 3);gap:var(--px)}
 html[data-theme="sis"] .wb{width:calc(var(--px) * 16);height:calc(var(--px) * 16);color:var(--bone);border:var(--b2);background:transparent}

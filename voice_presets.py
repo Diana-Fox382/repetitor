@@ -7,6 +7,7 @@ DEFAULTS = {"tts_engine": "silero", "fish_voice": "", "tts_speaker": "aidar",
             "rvc_model": "", "rvc_index": "", "rvc_pitch": 0,
             "rvc_index_rate": 0.66, "voice_gender": "auto"}
 KEYS = tuple(DEFAULTS)
+TEACHER_ROLES = ("strict", "soft", "loving", "fan")
 
 
 def values(source):
@@ -40,11 +41,13 @@ def load(cfg):
 def sync(cfg):
     selected = cfg["active_voice_preset"]
     presets = [p | values(cfg) if p["id"] == selected else p for p in cfg["voice_presets"]]
-    return dict(cfg, voice_presets=presets)
+    out = dict(cfg, voice_presets=presets)
+    out["teacher_voices"] = teacher_voices(out)
+    return out
 
 
 def public(cfg):
-    return {"active": cfg["active_voice_preset"],
+    return {"active": cfg["active_voice_preset"], "teachers": teacher_voices(cfg),
             "items": [{"id": p["id"], "name": p["name"]} for p in cfg["voice_presets"]]}
 
 
@@ -67,3 +70,19 @@ def save(cfg, ident, name, fields):
     else:
         presets = [p | {"name": name} | values(fields) if p["id"] == ident else p for p in cfg["voice_presets"]]
     return dict(data, voice_presets=presets, active_voice_preset=ident)
+
+
+def teacher_voices(cfg):
+    data = cfg.get("teacher_voices")
+    if not isinstance(data, dict):
+        return {}
+    available = {p["id"] for p in cfg.get("voice_presets", [])}
+    return {role: ident for role, ident in data.items()
+            if role in TEACHER_ROLES and isinstance(ident, str) and ident in available}
+
+
+def for_teacher(cfg, role):
+    ident = teacher_voices(cfg).get(role)
+    preset = find(cfg, ident) if ident else None
+    # Настройки транспорта, Fish API key и микрофона не входят в набор голоса.
+    return cfg | values(preset) if preset else cfg

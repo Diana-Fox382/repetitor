@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Репетитор</title>
-<link rel="icon" type="image/png" href="img/repetitor-logo.png">
+<link id="appFavicon" rel="icon" type="image/png" href="img/repetitor-logo.png">
 <style>
 :root{
   --bg:#1a191b; --panel:#222023; --panel2:#2a272b; --panel3:#332f34; --line:#3c383d;
@@ -406,8 +406,8 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .card .sub{margin:0 0 14px;color:var(--muted);font-size:12.5px}
 .f{margin:0 0 11px}
 .f label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
-.f input,.f select{width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;outline:none}
-.f input:focus,.f select:focus{border-color:#5d4c54}
+.f input,.f select,.f textarea{width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;outline:none}
+.f input:focus,.f select:focus,.f textarea:focus{border-color:#5d4c54}
 .f small{display:block;color:var(--muted);font-size:11.5px;margin-top:4px}
 .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .btn{padding:7px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel2)}
@@ -851,6 +851,13 @@ body.voice .act[data-act=speak]{display:grid}
       <small>Живые пометки идут по номерам: линии прорисовываются, номера выскакивают. На экране пункты ждут голоса: он говорит «первое», и появляется пункт 1. В пошаговом показе вокруг цели расходятся волны.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sHist"> Сохранять разговоры в историю</label>
       <small>Разговоры со снимками лежат у тебя на компьютере, в папке history. Если открыть репетитор в течение трёх часов, разговор продолжится; старые открываются кнопкой с часами вверху.</small></div>
+
+    <div class="f chk"><label><input type="checkbox" id="sChatMemory" aria-describedby="sChatMemoryHelp"> Память между чатами</label>
+      <small id="sChatMemoryHelp">Если включить, этот текст будет отправляться выбранному провайдеру с каждым обычным запросом, даже в новом чате. История, снимки и журналы сами в память не попадают. Не вписывай пароли и ключи.</small></div>
+    <div class="f"><label for="sChatMemoryText">Что запомнить</label>
+      <textarea id="sChatMemoryText" rows="3" maxlength="2000" aria-describedby="sChatMemoryHelp" placeholder="Например: мне удобнее короткие пошаговые подсказки"></textarea>
+      <button type="button" id="sChatMemoryClear" class="btn">Очистить заметки</button>
+      <small>Заметки лежат в настройках приложения на твоём компьютере. Очистка, изменения и выключение вступят в силу после нажатия «Сохранить».</small></div>
     <div class="f"><label for="sTheme">Оформление</label>
       <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option><option value="sis">Special for sis</option></select>
       <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
@@ -890,6 +897,17 @@ body.voice .act[data-act=speak]{display:grid}
       </div>
       <p class="sub" id="vPresetStatus" role="status" aria-live="polite"></p>
       <p class="sub">Голос хранится вместе с диктором и тембром. Ключ Fish Audio общий, настройки микрофона не меняются.</p>
+      <section id="teacherVoices" hidden>
+        <h3 class="sec">Голоса учителей</h3>
+        <div class="grid2">
+          <div class="f"><label for="vTeacherStrict">Строгий учитель</label><select id="vTeacherStrict" data-teacher="strict"></select></div>
+          <div class="f"><label for="vTeacherSoft">Мягкий учитель</label><select id="vTeacherSoft" data-teacher="soft"></select></div>
+          <div class="f"><label for="vTeacherLoving">Любящий учитель</label><select id="vTeacherLoving" data-teacher="loving"></select></div>
+          <div class="f"><label for="vTeacherFan">Фанат</label><select id="vTeacherFan" data-teacher="fan"></select></div>
+        </div>
+        <small>Сохраняется сразу. «Общий голос» означает выбранный выше голос, в том числе для ответов без роли.</small>
+        <p class="sub" id="teacherVoiceStatus" role="status" aria-live="polite"></p>
+      </section>
     </div>
     <div class="f"><label for="vEngine">Чем озвучивать</label>
       <select id="vEngine"><option value="silero">Silero: на компьютере, без интернета</option><option value="fish">Fish Audio: голос из библиотеки, онлайн</option></select></div>
@@ -2093,6 +2111,8 @@ async function openSettings(connectionsFirst = false){
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
   $('#sHist').checked = s.history !== false;
+  $('#sChatMemory').checked = s.chat_memory_enabled === true;
+  $('#sChatMemoryText').value = s.chat_memory_text || '';
   const price = priceField;
   $('#sPriceIn').value = price(s.price_in); $('#sPriceOut').value = price(s.price_out); $('#sCur').value = s.price_currency || '₽';
   $('#sShowCost').checked = s.show_cost !== false;
@@ -2152,6 +2172,8 @@ function syncLook(){  // поля темы видны только у неё; в
 function applyTheme(t){
   if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
+  const favicon = $('#appFavicon'), src = t === 'sis' ? 'img/sis-logo.png' : 'img/repetitor-logo.png';
+  if (favicon.getAttribute('href') !== src) favicon.setAttribute('href', src);
   // системный заголовок окна тоже перекрашиваем под тему
   const name = THEMES.indexOf(t) < 0 ? 'classic' : t, a = api();
   if (name !== applyTheme.last && a && a.theme_chrome){ applyTheme.last = name; a.theme_chrome(name).catch(() => {}); }
@@ -2236,6 +2258,8 @@ $('#sSave').onclick = async () => {
   if (VP.pending || VP.newVoice || VP.nameDirty){ voicePresetNotice('Сначала нажми «Сохранить голос» или «Вернуть сохранённый голос».'); return; }
   if (C.supported && (!(await saveConnection()) || C.dirty)) return;
   const d = formData();
+  d.chat_memory_enabled = $('#sChatMemory').checked;
+  d.chat_memory_text = $('#sChatMemoryText').value;
   if (C.supported){
     // Подключение уже сохранено отдельно. Не перезаписываем его устаревшими полями формы.
     ['api_format', 'base_url', 'api_key', 'model', 'price_in', 'price_out', 'price_currency', 'use_saved_key'].forEach(k => delete d[k]);
@@ -2255,6 +2279,10 @@ $('#sSave').onclick = async () => {
   }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
   if (r.chat){ leaveJournal(); renderChat(r.chat); }  // вернулись к вопросам своего раздела
+};
+$('#sChatMemoryClear').onclick = () => {
+  $('#sChatMemoryText').value = '';
+  $('#sChatMemoryText').focus();
 };
 $('#sClose').onclick = closeSettings;
 $('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSettings(); else openSettings(); };
@@ -2310,13 +2338,45 @@ function renderVoicePresetPick(){
 function setVoicePresets(data){
   VP.data = data || null; VP.newVoice = VP.dirty = VP.nameDirty = false;
   $('#vPresetPanel').hidden = !data;
+  $('#teacherVoiceStatus').textContent = '';
+  renderTeacherVoices();
   if (!data) return;
   $('#vPresetName').value = data.items.find(p => p.id === data.active)?.name || '';
   renderVoicePresetPick();
 }
+function renderTeacherVoices(){
+  const d = VP.data;
+  $('#teacherVoices').hidden = !d || !d.teachers;
+  if (!d?.teachers) return;
+  $('#teacherVoices').querySelectorAll('select[data-teacher]').forEach(el => {
+    const picked = d.teachers[el.dataset.teacher] || '';
+    el.replaceChildren(new Option('Общий голос', '', false, !picked));
+    d.items.forEach(v => el.appendChild(new Option(v.name, v.id, false, v.id === picked)));
+  });
+}
+$('#teacherVoices').onchange = async event => {
+  const el = event.target.closest('select[data-teacher]');
+  if (!el || VP.pending || !api()?.teacher_voice_set) return;
+  VP.pending = true; updateVoicePresetButtons();
+  try {
+    const r = await api().teacher_voice_set(el.dataset.teacher, el.value);
+    if (!r?.voice_presets || r.error) {
+      $('#teacherVoiceStatus').textContent = r?.error || 'Не удалось сохранить голос учителя.';
+    } else {
+      VP.data = r.voice_presets;
+      $('#teacherVoiceStatus').textContent = 'Голос учителя сохранён.';
+    }
+  } catch {
+    $('#teacherVoiceStatus').textContent = 'Не удалось сохранить голос учителя.';
+  } finally {
+    renderTeacherVoices();
+    VP.pending = false; updateVoicePresetButtons();
+  }
+};
 function updateVoicePresetButtons(){
   const fields = ['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender',
-                  'vPreset','vPresetName','vPresetAdd','vPresetSave','vPresetUndo','vModelAdd','vIndexAdd'];
+                  'vPreset','vPresetName','vPresetAdd','vPresetSave','vPresetUndo','vModelAdd','vIndexAdd',
+                  'vTeacherStrict','vTeacherSoft','vTeacherLoving','vTeacherFan'];
   fields.forEach(id => { const e = $('#'+id); if (VP.pending) e.disabled = true; else if (e.dataset.vpLock) e.disabled = false;
                         if (VP.pending) e.dataset.vpLock = '1'; else delete e.dataset.vpLock; });
 }
