@@ -12,12 +12,13 @@
 from __future__ import annotations
 
 import logging
-import re
 import subprocess
 import sys
 import tempfile
 import uuid
 from pathlib import Path
+
+import scriptcheck
 
 log = logging.getLogger("tutor")
 IS_WINDOWS = sys.platform == "win32"
@@ -136,8 +137,11 @@ var REP = (function () {
 WRAP_HEAD = """(function () {
 if (app.documents.length === 0) { return "ERROR: В Illustrator нет открытого документа."; }
 """
-WRAP_TRY = "try {\n"
+# Код модели в своей функции: его return («ничего не выделено, выхожу») заканчивает только его,
+# а отчёт REP.say всё равно доходит до окна.
+WRAP_TRY = "try {\n(function () {\n"
 WRAP_TAIL = """
+})();
 } catch (e) {
     return "ERROR: " + e.message + (e.line ? " @@LINE" + e.line + "@@" : "");
 }
@@ -148,10 +152,14 @@ return "OK " + REP.said();
 
 
 def build_script(code: str) -> tuple[str, int]:
-    """Код модели -> полный скрипт и номер строки, с которой начинается код модели."""
-    head = WRAP_HEAD + HELPERS + WRAP_TRY
+    """Код модели -> полный скрипт и номер строки, с которой начинается код модели.
+    Код, который не прошёл проверку (file_danger), сюда не попадает: тогда ValueError."""
+    problem, body = scriptcheck.prepare(code)
+    if problem:
+        raise ValueError(problem)
+    head = WRAP_HEAD + scriptcheck.GUARD_JS + HELPERS + WRAP_TRY
     first_line = head.count("\n") + 1
-    return head + code.strip() + "\n" + WRAP_TAIL, first_line
+    return head + body + "\n" + WRAP_TAIL, first_line
 
 
 def describe(code: str) -> str:
@@ -200,30 +208,21 @@ try {
 """
 
 
-# Сценарий Illustrator умеет удалять, переименовывать, перезаписывать и запускать файлы на
-# диске (объекты File и Folder). Такие сценарии кнопка «Сделай за меня» не запускает: файлы
-# на диске трогает только уборка, через свой модуль безопасности и с подтверждением.
-_FILE_OBJ = re.compile(r"\b(?:File|Folder)\b")
-_FILE_HARM = re.compile(r"\.(?:remove|rename|execute|changePath|copy|saveAs|exportFile)\s*\("
-                        r"|\.open\s*\(\s*[\"'][wae]", re.I)
-_ALWAYS_HARM = re.compile(r"\b(?:callSystem|evalFile)\b|\bapp\.system\s*\(")
-
-
 def file_danger(code: str) -> str:
-    """Почему этот сценарий нельзя запускать (он трогает файлы на диске), или пусто."""
-    code = str(code or "")
-    if _ALWAYS_HARM.search(code) or (_FILE_OBJ.search(code) and _FILE_HARM.search(code)):
-        return ("Этот скрипт трогает файлы на диске (удаляет, переименовывает, перезаписывает, сохраняет поверх "
-                "или запускает их). "
-                "Такие скрипты репетитор не запускает: файлы на диске убираются только через уборку, "
-                "с проверками и подтверждением.")
-    return ""
+    """Почему этот скрипт нельзя запускать, или пусто. Скрипт Illustrator умеет удалять, перезаписывать
+    и запускать файлы на диске, сохранять и закрывать документ, звать другие программы. Такое кнопка
+    «Сделай за меня» не запускает: файлы на диске трогает только уборка, с проверками и подтверждением.
+    Как устроена проверка, написано в scriptcheck.py."""
+    return scriptcheck.check(code)
 
 
 def run(code: str, timeout: float = TIMEOUT) -> tuple[bool, str]:
     """Запускает код в открытом Illustrator. Возвращает (получилось ли, сообщение)."""
     if not IS_WINDOWS:
         return False, "Запуск скриптов в Illustrator работает только в Windows."
+    danger = file_danger(code)  # ещё раз здесь: запуск не должен зависеть от того, проверил ли вызывающий
+    if danger:
+        return False, danger
     full, first_line = build_script(code)
     tmp = Path(tempfile.gettempdir()) / "repetitor_scripts"
     tmp.mkdir(exist_ok=True)
