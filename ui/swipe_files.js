@@ -96,7 +96,7 @@ function about(v, it){  // под карточкой: имя, что это, о�
   const call = async name => { const r = await api()[name](it.id); if (r && r.error) toast(r.error, 4500); };
   if (v.open) act('Открыть', 'Как двойной щелчок в Проводнике', () => call('swipe_launch'));
   act('Показать в папке', 'Открыть Проводник на этом файле', () => call('swipe_reveal'));
-  act('Что это за файл?', 'Спросить советчика: ему уйдёт досье, без содержимого', () => { $('#adv').classList.add('over'); app.advOpen([v.path]); });
+  act('Что это за файл?', 'Спросить советчика, а потом поговорить об этом', () => { $('#adv').classList.add('over'); app.advOpen([v.path]); });
   $('#swName').replaceChildren(line, el('div', 'swfabout', v.about.join(' · ')), ...(v.note ? [el('div', 'swfnote', v.note)] : []), acts);
 }
 my.back = () => {  // закрыли советчика: вдруг он как раз убрал этот файл

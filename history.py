@@ -54,6 +54,9 @@ def make_title(turns: list, default_questions=()) -> str:
     first = next((t for t in turns if t.role == "user"), None)
     if first is None:
         return "Разговор"
+    if first.kind == "file":  # разговор о файле: его имя и первый вопрос
+        q = next((_plain(t.text) for t in turns if t.role == "user" and not t.kind), "")
+        return _cut(str((first.data or {}).get("title") or "Файл") + (": " + q if q else ""))
     q = _plain(first.text)
     generic = (not q or (bool(first.images) and q == core.IMAGE_ONLY_CAPTION)
                or q in {_plain(d) for d in default_questions if d}
@@ -119,6 +122,10 @@ def turn_to_dict(t) -> dict:
         d["kind"] = t.kind
     if getattr(t, "check", None):
         d["check"] = t.check
+    if getattr(t, "files", None):
+        d["files"] = t.files
+    if getattr(t, "data", None):
+        d["data"] = t.data
     return d
 
 
@@ -236,7 +243,7 @@ class History:
         out = {"id": data["id"], "title": data.get("title") or "Разговор",
                "created": float(data.get("created") or 0), "updated": float(data.get("updated") or 0),
                "program": data.get("program") or "illustrator",
-               "count": sum(1 for t in turns if t.get("role") in ("user", "assistant")),
+               "count": sum(1 for t in turns if t.get("role") in ("user", "assistant") and t.get("kind") not in core.START_KINDS),
                "images": sum(len(t.get("images") or []) for t in turns), "size": self._size(d),
                "evals": sum(1 for t in turns if is_rating(t))}
         for k in ("kind", "work", "keys"):
@@ -300,6 +307,10 @@ class History:
                 turn.kind = str(t["kind"])
             if isinstance(t.get("check"), dict):
                 turn.check = t["check"]
+            if isinstance(t.get("files"), list):
+                turn.files = [f for f in t["files"] if isinstance(f, dict) and f.get("id")]
+            if isinstance(t.get("data"), dict):
+                turn.data = t["data"]
             turns.append(turn)
         return self._brief(data, self.folder / chat_id), turns
 

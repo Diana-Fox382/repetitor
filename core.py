@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 from html import escape as html_escape
+from html.parser import HTMLParser
 import io
 import json
 import re
@@ -240,6 +241,11 @@ def time_note(prev_at: float | None, at: float) -> str:
     return f"[Время от программы: пауза с её прошлого вопроса {duration_ru(at - prev_at)}, сейчас {clock}]"
 
 
+def sees_no_pictures(e: Exception) -> bool:
+    """Похоже, модель или посредник не принимает картинки: стоит спросить ещё раз без них."""
+    return bool(re.search(r"Ошибка (400|404|413|415|422)\b", str(e)))
+
+
 def with_time_note(turns: list) -> list:
     """Копия разговора, где перед последним вопросом стоит строка про время.
     Сохранённые реплики не меняются: в ленте и в истории строки нет."""
@@ -319,6 +325,7 @@ DEFAULTS: dict = {
     "advisor_api_key": "",
     "advisor_price_in": 0,
     "advisor_price_out": 0,
+    "advisor_content": "",           # что видит нейросеть в «Что это за файл?»: names (список), all (и содержимое), пусто: ещё не спросили
     "answer_check": "button",        # перепроверка ответов: button (кнопка под ответом), always (каждый ответ), off
     "answer_check_detail": "short",  # подробность итога подстраховщика: short (коротко), medium (средне), full (развёрнуто)
     "guard_mode": "risky",           # подстраховщик: risky (когда предлагают удалить или не уверены), always, off
@@ -574,6 +581,11 @@ class Turn:
     usage: dict | None = None      # сколько токенов ушло на этот ответ (и сколько это стоит)
     kind: str = ""                 # особый вопрос: "progress" (мой прогресс в работе) или "progress_all"
     check: dict | None = None      # перепроверка ответа подстраховщиком: вердикт, замечания, как правильно
+    files: list[dict] = field(default_factory=list)  # приложенные файлы: id, name, type, size, text, note (contents.read)
+    data: dict | None = None       # для карточки вверху разговора о файле (kind "file"): о чём он и какая была оценка
+
+
+START_KINDS = ("file", "advice")   # начало разговора о файле: досье и оценка. Модель видит их всегда, сколько бы ни говорили
 
 
 class Conversation:
@@ -588,10 +600,11 @@ class Conversation:
         self._next_id = 1
 
     def _trim(self) -> None:
-        while len(self._turns) > self.max_turns:
-            self._archive.append(self._turns.pop(0))
-        while self._turns and self._turns[0].role != "user":
-            self._archive.append(self._turns.pop(0))
+        start = sum(1 for t in self._turns[:len(START_KINDS)] if t.kind in START_KINDS)
+        while len(self._turns) > self.max_turns + start:
+            self._archive.append(self._turns.pop(start))
+        while len(self._turns) > start and self._turns[start].role != "user":
+            self._archive.append(self._turns.pop(start))
 
     def add(self, turn: Turn) -> int:
         with self._lock:
@@ -614,7 +627,7 @@ class Conversation:
     def all_turns(self) -> list[Turn]:
         """Все реплики ленты, и старые тоже: так разговор сохраняется в историю."""
         with self._lock:
-            return list(self._archive) + list(self._turns)
+            return sorted(self._archive + self._turns, key=lambda t: t.id)
 
     def pop_last_user(self) -> None:
         with self._lock:
@@ -656,8 +669,7 @@ class Conversation:
             old = len(self._archive)
             self._archive = [t for t in self._archive if t.id not in drop]
             gone += old - len(self._archive)
-            while self._turns and self._turns[0].role != "user":
-                self._archive.append(self._turns.pop(0))
+            self._trim()
             return gone
 
     def last_role(self) -> str | None:
@@ -706,10 +718,47 @@ def merge_runs(turns: list[Turn]) -> list[Turn]:
         if out and out[-1].role == t.role:
             prev = out[-1]
             text = "\n\n".join(x for x in (prev.text.strip(), t.text.strip()) if x)
-            out[-1] = replace(t, text=text, images=list(prev.images) + list(t.images), review=t.review or prev.review)
+            out[-1] = replace(t, text=text, images=list(prev.images) + list(t.images), review=t.review or prev.review,
+                              files=list(prev.files) + list(t.files))
         else:
             out.append(t)
     return out
+
+
+FILES_CHARS = 120_000   # столько знаков приложенных файлов уходит с одним вопросом, свежие первыми
+
+
+def file_text(f: dict, chars: int | None = 1 << 30) -> str:
+    """Приложенный файл словами для модели. Содержимое отделено: это данные, а не просьбы ученицы. chars: сколько знаков
+    помещается, None: только напомнить, что файл был."""
+    size = int(f.get("size") or 0)
+    size = f"{size / 1048576:.1f} МБ".replace(".", ",") if size >= 1048576 else f"{round(size / 1024)} КБ" if size >= 1024 else f"{size} байт"
+    head = (f"[Файл «{f.get('name')}»: {f.get('type') or 'файл'}, {size}." + (f" Лежит здесь: {f['path']}." if f.get("path") else "")
+            + (f" {f['note']}" if f.get("note") else "") + "]")
+    text = f.get("text")
+    if not text:
+        return head
+    if chars is None:
+        return head[:-1] + " Содержимое было показано раньше и сейчас не приложено.]"
+    if len(text) > chars:
+        text = text[:chars] + "\n[… дальше не поместилось]"
+    return f"{head}\n<<<\n{text}\n>>>"
+
+
+def fresh_files(turns: list[Turn]) -> dict:
+    """Сколько знаков каждого файла приложить: номер -> знаки. В последнем вопросе приложены все: короткие целиком, длинным
+    достаётся поровну. Прошлые файлы только целиком и пока хватает места, остальных в ответе нет."""
+    said = [t.files for t in reversed(turns) if t.files]
+    size, left, room = (lambda f: len(f.get("text") or "")), FILES_CHARS, {}
+    for i, f in enumerate(sorted(said[0], key=size) if said else []):
+        room[f["id"]] = min(size(f), left // (len(said[0]) - i))
+        left -= room[f["id"]]
+    for f in (f for files in said[1:] for f in reversed(files)):
+        if size(f) > left:
+            break
+        room[f["id"]] = size(f)
+        left -= size(f)
+    return room
 
 
 def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int,
@@ -717,6 +766,10 @@ def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int,
     """pin: номера картинок (ImageRec.id), которые прикладываются, даже если они старые."""
     turns = merge_runs(turns)
     pin = set(pin or ())
+    if any(t.files for t in turns):
+        fresh = fresh_files(turns)
+        turns = [replace(t, text="\n\n".join([file_text(f, fresh.get(f["id"])) for f in t.files] + [t.text])) if t.files else t
+                 for t in turns]
     with_images = [i for i, t in enumerate(turns) if t.role == "user" and t.images]
     keep = set(with_images[-keep_image_turns:]) if keep_image_turns > 0 else set()
     out = []
@@ -1207,6 +1260,58 @@ def sanitize(html: str, allow_style: bool = False) -> str:
     return html
 
 
+class _Offline(HTMLParser):
+    """Собирает страницу заново, пропуская всё, что браузер загрузил бы сам."""
+    TAGS = {"script", "style", "iframe", "object", "embed", "link", "meta", "base", "frame", "frameset", "form", "input", "button", "textarea",
+            "select", "audio", "video", "source", "track", "foreignobject", "noscript", "template", "feimage", "portal"}
+    LOADS = {"src", "srcset", "href", "xlink:href", "poster", "background", "data", "lowsrc", "dynsrc", "ping"}
+    LOCAL = re.compile(r"(tmp/[\w.-]+|#[\w.:-]*|data:image/[\w.+-]+;base64,[\w+/=\s]+)$")
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.out: list[str] = []
+
+    def _keep(self, tag: str, name: str, value: str) -> bool:
+        if tag == "a" and name == "href":       # по ссылке переходят сами, и только на сайт
+            return bool(re.match(r"\s*https?://", value, re.I))
+        if name in self.LOADS:
+            return bool(self.LOCAL.match(value.strip()))
+        if name == "style":
+            return not re.search(r"//|\\|url|image|src", value, re.I)
+        return name.startswith("data-") or not re.search(r"url\((?!\s*[\"']?#)", value, re.I)
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.TAGS:
+            self.out.append(f"<{tag}" + "".join(f' {k}="{html_escape(v or "")}"' for k, v in attrs if self._keep(tag, k, v or "")) + ">")
+
+    def handle_startendtag(self, tag, attrs):   # в HTML косая черта ничего не закрывает, а внутри рисунка закрывает
+        self.handle_starttag(tag, attrs)
+        if tag not in self.TAGS and tag not in ("img", "br", "hr", "wbr", "col"):
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag not in self.TAGS:
+            self.out.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        self.out.append(data.replace("<", "&lt;").replace(">", "&gt;"))
+
+    def handle_entityref(self, name):
+        self.out.append(f"&{name};")
+
+    def handle_charref(self, name):
+        self.out.append(f"&#{name};")
+
+
+def offline(html: str) -> str:
+    """Ничего не загружать со стороны: в разговоре о файле адрес картинки мог бы подсказать сам чужой файл, и вместе с
+    запросом картинки наружу ушло бы то, что в нём написано. Обычные ссылки остаются: по ним переходят нажатием."""
+    p = _Offline()
+    p.feed(html)
+    p.close()
+    return "".join(p.out)
+
+
 def _attr_num(attrs: str, name: str) -> float | None:
     m = re.search(r'(?<![\w-])' + name + r'\s*=\s*["\']?\s*([\d.]+)', attrs, re.I)
     try:
@@ -1375,10 +1480,12 @@ def next_html(body: str) -> tuple[str, str]:
 
 
 def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None,
-                 actions: tuple = ("script", "mouse"), next_out: list | None = None) -> str:
+                 actions: tuple = ("script", "mouse"), next_out: list | None = None,
+                 files: Callable[[str], str] | None = None) -> str:
     """Markdown-ответ модели -> HTML со схемами и пометками.
     actions: какие кнопки действий разрешены; остальные блоки показываются просто кодом.
-    next_out: сюда попадает шаг из блока next, если модель ведёт пошагово."""
+    next_out: сюда попадает шаг из блока next, если модель ведёт пошагово.
+    files: в разговоре о файле рисует блок file, где модель просит показать ей что-то внутри папки."""
     blocks: list[str] = []
     codes: list[str] = []
 
@@ -1403,6 +1510,8 @@ def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None
             if step and next_out is not None:
                 next_out.append(step)
             return block(card) if card else ""
+        if lang == "file" and files:
+            return block(files(body))
         codes.append(m.group(0))
         return f"@@C{len(codes) - 1}@@"
 
@@ -1412,6 +1521,8 @@ def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None
     text = re.sub(r"@@C(\d+)@@", lambda m: codes[int(m.group(1))], text)
     html = md.markdown(text, extensions=["fenced_code", "tables", "sane_lists"])
     html = sanitize(html)
+    if files:   # рисунки модели тоже; остальные блоки собирает программа, и чужого в них нет
+        html, blocks = offline(html), [offline(b) if b.startswith("<figure") else b for b in blocks]
     for i, b in enumerate(blocks):
         html = html.replace(f"<p>@@B{i}@@</p>", b).replace(f"@@B{i}@@", b)
     return html

@@ -113,35 +113,35 @@ def office_text(path: str, chars: int = 4000) -> str:
     return "\n".join(out)
 
 
-def table_rows(path: str) -> list[list[str]]:
-    """Первые строки таблицы: .csv, .tsv и первый лист .xlsx."""
+def table_rows(path: str, most: int = ROWS, cols: int = COLS, member: str = "", chars: int = 60) -> list[list[str]]:
+    """Первые most строк таблицы: .csv, .tsv и лист .xlsx (member: который, пусто: первый)."""
     if not path.lower().endswith((".xlsx", ".xlsm")):
-        text = read_text(path, 40_000)
+        text = read_text(path, 40_000 if most <= ROWS else 400_000)
         head = text.split("\n", 1)[0]
         sep = max(";,\t|", key=head.count)
-        rows = [r[:COLS] for r in csv.reader(io.StringIO(text), delimiter=sep)]
-        return [[c.strip()[:60] for c in r] for r in rows if any(c.strip() for c in r)][:ROWS]
+        rows = [r[:cols] for r in csv.reader(io.StringIO(text), delimiter=sep)]
+        return [[c.strip()[:chars] for c in r] for r in rows if any(c.strip() for c in r)][:most]
     cells: list[list[tuple[str, str]]] = []   # (тип, значение); общий текст лежит в другом файле под номерами
     with zipfile.ZipFile(path) as z:
-        sheet = _member(z, "xl/worksheets/sheet1.xml") or next(
+        sheet = (member and _member(z, member)) or _member(z, "xl/worksheets/sheet1.xml") or next(
             (n for n in sorted(z.namelist()) if n.startswith("xl/worksheets/") and n.endswith(".xml")), "")
         if not sheet:
             return []
-        for tag, el in _xml(z, sheet, lambda: len(cells) >= ROWS):
+        for tag, el in _xml(z, sheet, lambda: len(cells) >= most):
             if tag != "row":
                 continue
-            row = [("", "")] * COLS
+            row = [("", "")] * cols
             for c in el:
                 m = re.match(r"([A-Z]+)", c.get("r") or "")
                 col = 0
                 for ch in m[1] if m else "":
                     col = col * 26 + ord(ch) - 64
-                if not 1 <= col <= COLS:
+                if not 1 <= col <= cols:
                     continue
                 val = "".join(x.text or "" for x in c.iter() if x.tag.endswith(("}v", "}t")))
                 row[col - 1] = (c.get("t") or "n", val)
             el.clear()
-            if any(v for _, v in row) and len(cells) < ROWS:
+            if any(v for _, v in row) and len(cells) < most:
                 cells.append(row)
         need = {int(v) for r in cells for t, v in r if t == "s" and v.isdigit()}
         shared: dict[int, str] = {}
@@ -163,7 +163,7 @@ def table_rows(path: str) -> list[list[str]]:
         if t == "n" and re.fullmatch(r"-?\d+\.\d{3,}(E-?\d+)?", v or ""):
             return f"{float(v):.2f}"
         return v
-    rows = [[show(t, v).strip()[:60] for t, v in r] for r in cells]
+    rows = [[show(t, v).strip()[:chars] for t, v in r] for r in cells]
     width = max((i + 1 for r in rows for i, c in enumerate(r) if c), default=0)
     return [r[:width] for r in rows]
 
