@@ -252,6 +252,7 @@ wc.window_normal_rect = lambda hwnd: (300, 200, 800, 1000) if hwnd == 4242 else 
 api._own = lambda: tutor.Api._own(api)
 api._save_chat = lambda: None  # история разговоров здесь не проверяется
 api._pomo = types.SimpleNamespace(close=lambda: None)  # и таймер тоже
+api._eye = types.SimpleNamespace(hide=lambda: None)
 tutor.Api._on_closing(api)
 check("closing: saved in screen pixels", json.loads(state.read_text("utf-8")) == {"v": 2, "rect": [300, 200, 800, 1000]})
 wc.window_normal_rect = lambda hwnd: None  # свёрнуто или развёрнуто
@@ -283,7 +284,7 @@ rec = types.SimpleNamespace(public=lambda: {"id": "x"})
 js = []
 hk = types.SimpleNamespace(_capture_lock=threading.Lock(), _capture=lambda target, popup=None: rec,
                            _work_target=lambda: (None, None), _next_step=None, _busy=False,
-                           _own=lambda: 4242, _window_size=lambda: (500, 820), _js=lambda *a: js.append(a),
+                           _own=lambda: 4242, _window_size=lambda: (500, 820), _js=lambda *a: js.append(a), _folded=False,
                            _cfg={"auto_send": False})
 tutor.Api._hotkey_worker(hk)
 check("F9: lost window is brought back before focusing",

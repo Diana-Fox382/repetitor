@@ -1356,19 +1356,131 @@ def bgra_premultiplied(img: Image.Image) -> bytes:
     return Image.merge("RGBA", (b, g, r, a)).tobytes()
 
 
-class ScreenOverlay:
-    """Прозрачное окно поверх экрана. Все действия с окном идут в его собственном потоке."""
+class LayeredWindow:
+    """Окно поверх экрана с прозрачностью по пикселям: картинку для него рисует Pillow. Нет ни рамки, ни кнопки
+    в панели задач, фокус оно не забирает. Все действия с окном идут в его собственном потоке, через _call."""
+    CLASS, NAME = "RepetitorLayered", "Репетитор"
+    STYLE = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
 
-    def __init__(self, rect_of=None):
-        """rect_of(hwnd) -> (l, t, r, b) или None: где сейчас окно, к которому привязаны пометки."""
+    def __init__(self):
         self._q: queue.Queue = queue.Queue()
         self._hwnd = None
         self._thread = None
         self._ready = threading.Event()
+        self._proc = None
+
+    def _created(self) -> None:
+        """Окно только что создано: пора завести таймеры."""
+
+    def _message(self, msg, wp, lp):
+        """Ответ на сообщение Windows или None, если пусть ответит она сама."""
+
+    def _start(self):
+        if self._thread:
+            self._ready.wait(3)
+            return
+        self._thread = threading.Thread(target=self._loop, name="overlay", daemon=True)
+        self._thread.start()
+        self._ready.wait(3)
+
+    def _call(self, fn, *args):
+        self._q.put((fn, args))
+        if self._hwnd:
+            user32.PostMessageW(self._hwnd, WM_APP, 0, 0)
+
+    def _loop(self):
+        try:
+            try:  # окно живёт в настоящих пикселях экрана, как и снимки
+                import wincapture
+                wincapture.physical_pixels_for_thread()
+            except Exception:
+                pass
+            hinst = kernel32.GetModuleHandleW(None)
+
+            def proc(hwnd, msg, wp, lp):
+                try:
+                    if msg == WM_APP:
+                        self._drain()
+                        return 0
+                    answer = self._message(msg, wp, lp)
+                    if answer is not None:
+                        return answer
+                except Exception:
+                    log.exception("overlay")
+                return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+            self._proc = WNDPROC(proc)
+            wc = WNDCLASSEXW()
+            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+            wc.lpfnWndProc = self._proc
+            wc.hInstance = hinst
+            wc.lpszClassName = self.CLASS
+            user32.RegisterClassExW(ctypes.byref(wc))
+            self._hwnd = user32.CreateWindowExW(self.STYLE, self.CLASS, self.NAME, WS_POPUP,
+                                                0, 0, 1, 1, None, None, hinst, None)
+            if not self._hwnd:
+                log.error("overlay: окно не создалось, код %s", ctypes.get_last_error())
+                return
+            self._created()
+        finally:
+            self._ready.set()
+        self._drain()
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+    def _drain(self):
+        while True:
+            try:
+                fn, args = self._q.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                fn(*args)
+            except Exception:
+                log.exception("overlay call")
+
+    def _paint(self, img: Image.Image, x: int, y: int, alpha: int = 255) -> bool:
+        w, h = img.size
+        screen_dc = user32.GetDC(None)
+        mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth, bmi.biHeight = w, -h          # сверху вниз
+        bmi.biPlanes, bmi.biBitCount = 1, 32
+        bits = ctypes.c_void_p()
+        hbmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        ok = False
+        if hbmp and bits.value:
+            data = bgra_premultiplied(img)
+            ctypes.memmove(bits, data, len(data))
+            old = gdi32.SelectObject(mem_dc, hbmp)
+            blend = BLENDFUNCTION(AC_SRC_OVER, 0, max(0, min(255, int(alpha))), AC_SRC_ALPHA)
+            ok = bool(user32.UpdateLayeredWindow(self._hwnd, screen_dc, ctypes.byref(wintypes.POINT(x, y)),
+                                                 ctypes.byref(SIZE(w, h)), mem_dc,
+                                                 ctypes.byref(wintypes.POINT(0, 0)), 0,
+                                                 ctypes.byref(blend), ULW_ALPHA))
+            gdi32.SelectObject(mem_dc, old)
+            gdi32.DeleteObject(hbmp)
+        gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(None, screen_dc)
+        if not ok:
+            log.error("overlay: UpdateLayeredWindow не сработал, код %s", ctypes.get_last_error())
+        return ok
+
+
+class ScreenOverlay(LayeredWindow):
+    """Окно с пометками: мышь проходит сквозь него."""
+    CLASS, NAME = "RepetitorOverlay", "Пометки репетитора"
+    STYLE = LayeredWindow.STYLE | WS_EX_TRANSPARENT
+
+    def __init__(self, rect_of=None):
+        """rect_of(hwnd) -> (l, t, r, b) или None: где сейчас окно, к которому привязаны пометки."""
+        super().__init__()
         self._rect_of = rect_of
         self._shown = None      # (картинка, x, y, привязка, rect при снимке, когда скрыть)
         self.on_hidden = None   # вызывается, когда пометки исчезли сами
-        self._proc = None
         self._anim = None       # идущая анимация: {"kind": "fade"|"draw"|"live", "step": n, ...}
         self._seconds = 0.0
         self.capture_safe = False  # окно пометок не попадает в снимки экрана: можно сравнивать вид в окне
@@ -1419,109 +1531,23 @@ class ScreenOverlay:
         return self._shown is not None
 
     # ---------- поток окна
-    def _start(self):
-        if self._thread:
-            self._ready.wait(3)
-            return
-        self._thread = threading.Thread(target=self._loop, name="overlay", daemon=True)
-        self._thread.start()
-        self._ready.wait(3)
+    def _created(self):
+        user32.SetTimer(self._hwnd, 1, 250, None)
+        try:  # свои пометки не должны попадать ни в снимки, ни в сравнение вида в окне
+            self.capture_safe = bool(user32.SetWindowDisplayAffinity(self._hwnd, WDA_EXCLUDEFROMCAPTURE))
+        except Exception:
+            self.capture_safe = False
+        if not self.capture_safe:
+            log.info("overlay: this Windows cannot exclude the marks window from captures")
 
-    def _call(self, fn, *args):
-        self._q.put((fn, args))
-        if self._hwnd:
-            user32.PostMessageW(self._hwnd, WM_APP, 0, 0)
-
-    def _loop(self):
-        try:
-            try:  # окно пометок живёт в настоящих пикселях экрана, как и снимки
-                import wincapture
-                wincapture.physical_pixels_for_thread()
-            except Exception:
-                pass
-            hinst = kernel32.GetModuleHandleW(None)
-
-            def proc(hwnd, msg, wp, lp):
-                try:
-                    if msg == WM_APP:
-                        self._drain()
-                        return 0
-                    if msg == WM_TIMER:
-                        if wp == ANIM_TIMER:
-                            self._anim_step()
-                        else:
-                            self._tick()
-                        return 0
-                except Exception:
-                    log.exception("overlay")
-                return user32.DefWindowProcW(hwnd, msg, wp, lp)
-
-            self._proc = WNDPROC(proc)
-            wc = WNDCLASSEXW()
-            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
-            wc.lpfnWndProc = self._proc
-            wc.hInstance = hinst
-            wc.lpszClassName = "RepetitorOverlay"
-            user32.RegisterClassExW(ctypes.byref(wc))
-            ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-            self._hwnd = user32.CreateWindowExW(ex, "RepetitorOverlay", "Пометки репетитора", WS_POPUP,
-                                                0, 0, 1, 1, None, None, hinst, None)
-            if not self._hwnd:
-                log.error("overlay: окно не создалось, код %s", ctypes.get_last_error())
-                return
-            user32.SetTimer(self._hwnd, 1, 250, None)
-            try:  # свои пометки не должны попадать ни в снимки, ни в сравнение вида в окне
-                self.capture_safe = bool(user32.SetWindowDisplayAffinity(self._hwnd, WDA_EXCLUDEFROMCAPTURE))
-            except Exception:
-                self.capture_safe = False
-            if not self.capture_safe:
-                log.info("overlay: this Windows cannot exclude the marks window from captures")
-        finally:
-            self._ready.set()
-        self._drain()
-        msg = wintypes.MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-
-    def _drain(self):
-        while True:
-            try:
-                fn, args = self._q.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                fn(*args)
-            except Exception:
-                log.exception("overlay call")
-
-    def _paint(self, img: Image.Image, x: int, y: int, alpha: int = 255) -> bool:
-        w, h = img.size
-        screen_dc = user32.GetDC(None)
-        mem_dc = gdi32.CreateCompatibleDC(screen_dc)
-        bmi = BITMAPINFOHEADER()
-        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bmi.biWidth, bmi.biHeight = w, -h          # сверху вниз
-        bmi.biPlanes, bmi.biBitCount = 1, 32
-        bits = ctypes.c_void_p()
-        hbmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
-        ok = False
-        if hbmp and bits.value:
-            data = bgra_premultiplied(img)
-            ctypes.memmove(bits, data, len(data))
-            old = gdi32.SelectObject(mem_dc, hbmp)
-            blend = BLENDFUNCTION(AC_SRC_OVER, 0, max(0, min(255, int(alpha))), AC_SRC_ALPHA)
-            ok = bool(user32.UpdateLayeredWindow(self._hwnd, screen_dc, ctypes.byref(wintypes.POINT(x, y)),
-                                                 ctypes.byref(SIZE(w, h)), mem_dc,
-                                                 ctypes.byref(wintypes.POINT(0, 0)), 0,
-                                                 ctypes.byref(blend), ULW_ALPHA))
-            gdi32.SelectObject(mem_dc, old)
-            gdi32.DeleteObject(hbmp)
-        gdi32.DeleteDC(mem_dc)
-        user32.ReleaseDC(None, screen_dc)
-        if not ok:
-            log.error("overlay: UpdateLayeredWindow не сработал, код %s", ctypes.get_last_error())
-        return ok
+    def _message(self, msg, wp, lp):
+        if msg == WM_TIMER:
+            if wp == ANIM_TIMER:
+                self._anim_step()
+            else:
+                self._tick()
+            return 0
+        return None
 
     def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None, live=None, seconds=0):
         self._stop_anim()

@@ -1,0 +1,14 @@
+/* Глазик: логотип в шапке это кнопка, щелчок сворачивает окно в значок поверх остальных окон (eye.js, eye.py).
+   Кнопка прозрачная и лежит ровно на логотипе, поэтому подходит и к глазу, и к черепку. */
+.brand{position:relative}
+.eyebtn{position:absolute;left:0;top:50%;width:min(48px,100%);height:48px;margin-top:-24px;padding:0;border:0;border-radius:11px;background:none}
+.eyebtn[hidden]{display:none}
+.eyebtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.brand .app-logo,html[data-theme="sis"] .brand::before{transition:transform .18s cubic-bezier(.3,1.6,.6,1),filter .18s}
+.brand:has(.eyebtn:hover) .app-logo{transform:scale(1.07);filter:brightness(1.12)}
+.brand:has(.eyebtn:active) .app-logo{transform:scale(.93)}
+html[data-theme="sis"] .brand::before{transition:none}
+html[data-theme="sis"] .brand:has(.eyebtn:hover)::before{background:var(--bone-hi);transform:translateY(calc(var(--px) * -1))}
+html[data-theme="sis"] .brand:has(.eyebtn:active)::before{transform:translateY(var(--px))}
+#sAutoNote:empty{display:none}
+@media (prefers-reduced-motion:reduce){.brand .app-logo{transition:none;transform:none!important}}
