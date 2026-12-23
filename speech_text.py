@@ -236,6 +236,14 @@ _SYMBOLS = [("&", " и "), ("=", " равно "), ("~", " около "), ("≈",
             ("[", ", "), ("]", ", "), ("{", ", "), ("}", ", "), ("#", " "), ("№", " номер ")]
 
 
+# num2words всегда считает в мужском роде, а минута и секунда женского: «одну минуту», «две секунды»
+_FEM_RE = re.compile(r"\b(один|два)(?=\s+(?:минут|секунд)([аыу])\b)")
+
+
+def _feminine(m: re.Match) -> str:
+    return "две" if m.group(1) == "два" else "одну" if m.group(2) == "у" else "одна"
+
+
 def _plural(num: str, forms: tuple[str, str, str]) -> str:
     if "." in num or "," in num:
         return forms[1]  # «две целых пять десятых пикселя»
@@ -274,6 +282,7 @@ def normalize_for_tts(s: str) -> str:
     s = _FKEY_RE.sub(lambda m: "эф " + _number_words(m.group(1)), s)
     s = _UNIT_RE.sub(_unit, s)
     s = re.sub(r"\d+(?:[.,]\d+)?", lambda m: _number_words(m.group(0)), s)
+    s = _FEM_RE.sub(_feminine, s)
     s = re.sub(r"[A-Za-z][A-Za-z']*", lambda m: _KEYS.get(m.group(0).lower()) or _translit_word(m.group(0)), s)
     s = s.replace("+", " плюс ")
     for sym, rep in _SYMBOLS:
