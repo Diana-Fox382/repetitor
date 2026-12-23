@@ -1,0 +1,90 @@
+/* «Что это за файл?» и разговор о файле. Сами карточки советчика (.acard, .vplate) общие с переселением, они в index.html */
+.alook{margin:0 0 12px;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2)}
+.alook>b{display:block;font-size:12.5px;font-weight:600;line-height:1.45;margin-bottom:8px}
+.alook small{display:block;margin-top:8px;font-size:11.5px;line-height:1.45;color:var(--muted)}
+.alopts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.alopts button{padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.alopts b{display:block;font-size:13px;font-weight:600}
+.alopts span{display:block;margin-top:2px;font-size:11.5px;line-height:1.4;color:var(--muted)}
+.alopts button:hover{border-color:var(--muted)}
+.alopts [aria-checked=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.alook.ask{border-color:var(--accent)}
+@media (max-width:430px){ .alopts{grid-template-columns:1fr} }
+.acard .am.say{word-break:normal}
+#advSum>.btn{align-self:flex-start;margin-top:4px}
+.apoints{margin:8px 0;font-size:13.5px;line-height:1.5}
+.apoints>b{display:block;font-size:12px;color:var(--muted);font-weight:600}
+.apoints ul{margin:2px 0 0;padding-left:18px}
+.apoints li{margin:2px 0;overflow-wrap:anywhere}
+.apoints.save{padding:8px 10px;border-radius:9px;border:1px solid rgba(226,179,91,.5);background:rgba(226,179,91,.09)}
+.apoints.save>b{color:#e2b35b}
+.atalk{display:flex;gap:7px;margin-top:11px}
+.atalk input{flex:1;min-width:0;padding:8px 11px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;outline:none}
+.atalk input:focus{border-color:var(--accent)}
+.atalk .btn{flex:none}
+.asheet{display:block;max-width:100%;max-height:240px;margin:8px 0 0;border-radius:8px;border:1px solid var(--line);cursor:zoom-in}
+
+/* разговор о файле: полоска над лентой, карточка вверху, подсказки */
+#fbar .btn{flex:none;padding:4px 11px;font-size:12.5px;line-height:1.5;white-space:nowrap}
+#fCards{padding:4px 9px}
+.fcards{margin:0 0 18px}
+.fcard{margin-bottom:8px}
+.fcard summary{display:flex;align-items:center;gap:8px;padding:7px 11px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);font-size:12.5px;cursor:pointer;list-style:none}
+.fcard summary::-webkit-details-marker{display:none}
+.fcard summary b{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.fcard[open] summary{margin-bottom:7px}
+.fcards>details:not(.fcard){margin-top:6px;font-size:12px;color:var(--muted)}
+.fcards>details pre{white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto;font-size:11.5px;background:var(--panel3);padding:8px;border-radius:8px}
+.fcards summary{cursor:pointer}
+.ftips{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:8px}
+.ftips p{margin:0 0 4px;font-size:12.5px}
+.ftips .btn{max-width:100%;font-size:12.5px;white-space:normal}
+
+/* файлы, приложенные к вопросу */
+#bClip{display:none}
+body[data-space=file] #bClip{display:grid}
+#dzFile,body[data-space=file] #dzAttach,.dz[hidden]{display:none}
+body[data-space=file] #dzFile{display:grid}
+body[data-space=file] #atts:not(:empty){max-height:34vh;margin:-8px -8px 0 0;padding:8px 8px 8px 0;overflow-y:auto}
+.fchip{display:flex;align-items:center;gap:8px;max-width:250px;min-height:40px;padding:5px 11px 5px 7px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);text-align:left}
+.fchip i{flex:none;font-style:normal;font-size:19px;line-height:1}
+.fchip span{min-width:0}
+.fchip b,.fchip small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fchip b{font-size:12.5px;font-weight:600;line-height:1.35}
+.fchip small{font-size:11px;color:var(--muted);line-height:1.35}
+.fchip img,.att .fchip img{flex:none;width:34px;height:34px;padding:0;border:0;border-radius:6px;object-fit:cover;box-shadow:none;cursor:zoom-in}
+.fchip.warn{border-color:#e2b35b}
+.fchip.warn small{color:#e2b35b}
+.fchip.wait{padding-left:11px;font-size:12.5px;color:var(--muted)}
+.ffiles{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 0 6px}
+.eatts .fchip{max-width:200px}
+.msg.editing>.ffiles{display:none}
+.aifiles{margin:0 0 9px;padding-left:18px;font-size:13px}
+.aifiles li{margin:2px 0;overflow-wrap:anywhere}
+.aifiles .no{opacity:.72}
+
+/* темы */
+html[data-theme="glass"] .alook,html[data-theme="glass"] .alopts button,html[data-theme="glass"] .fchip,html[data-theme="glass"] .fcard summary{border-color:rgba(255,255,255,.16);background:rgba(255,255,255,.06)}
+html[data-theme="glass"] .fcards .acard{border-color:var(--edge);background:var(--glass-deep);backdrop-filter:blur(16px) saturate(150%)}
+html[data-theme="glass"] .alopts [aria-checked=true],html[data-theme="glass"] .alook.ask{border-color:var(--accent)}
+html[data-theme="glass"] .atalk input{border-color:rgba(255,255,255,.18);background:rgba(10,6,24,.35)}
+html[data-theme^="soft"] .alook,html[data-theme^="soft"] .fcard summary{border:0;background:var(--surface);box-shadow:var(--out-s)}
+html[data-theme^="soft"] .alopts button{border:0;border-radius:14px;background:var(--surface);box-shadow:var(--out-xs)}
+html[data-theme^="soft"] .alopts [aria-checked=true]{box-shadow:var(--in-s),inset 0 0 0 1.5px var(--accent)}
+html[data-theme^="soft"] .alook.ask{box-shadow:var(--out-s),inset 0 0 0 1.5px var(--accent)}
+html[data-theme^="soft"] .atalk input{border:0;border-radius:14px;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .fchip{border:0;border-radius:14px;background:var(--surface);box-shadow:var(--out-s)}
+html[data-theme="clay"] .alook,html[data-theme="clay"] .fcard summary,html[data-theme="clay"] .fchip{border:0;background:var(--cream);box-shadow:0 3px 0 #e2d6c6;color:#4a3a22}
+html[data-theme="clay"] #fBack{--c:var(--teal)} html[data-theme="clay"] #fCards{--c:var(--mustard)}
+html[data-theme="clay"] .alook.ask{box-shadow:0 3px 0 #e2d6c6,inset 0 0 0 2px var(--accent)}
+html[data-theme="clay"] .alopts button{border:2px solid #e6d9c4;background:#fffaf2;color:#4a3a22}
+html[data-theme="clay"] .alopts [aria-checked=true]{border-color:var(--accent);box-shadow:none}
+html[data-theme="clay"] .atalk input{border:2px solid #e6d9c4;background:#fffaf2;color:#4a3a22}
+html[data-theme^="soft"] .apoints.save>b,html[data-theme="clay"] .apoints.save>b,html[data-theme^="soft"] .fchip.warn small,html[data-theme="clay"] .fchip.warn small{color:#94641a}
+html[data-theme^="soft"] .fchip.warn,html[data-theme="clay"] .fchip.warn{box-shadow:inset 0 0 0 1.5px #d39a34}
+html[data-theme="sis"] .alook,html[data-theme="sis"] .alopts button,html[data-theme="sis"] .fchip,html[data-theme="sis"] .fcard summary{border:var(--px) solid #4a0d16;border-radius:0;background:rgba(5,1,2,.45);box-shadow:none}
+html[data-theme="sis"] .alopts [aria-checked=true],html[data-theme="sis"] .alook.ask{border-color:var(--accent);box-shadow:none}
+html[data-theme="sis"] .fchip.warn{border-color:#a4711c}
+html[data-theme="sis"] .fchip img,html[data-theme="sis"] .apoints.save,html[data-theme="sis"] .atalk input,html[data-theme="sis"] .asheet{border-radius:0}
+html[data-theme="sis"] .att .fchip img{border:0;box-shadow:none}
+html[data-theme="sis"] #bClip{--ico:var(--i-clip)}

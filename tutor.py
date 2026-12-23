@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
@@ -51,6 +52,8 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "answer_check", "answer_check_detail", "show_reasoning", "chat_memory_enabled", "chat_memory_text",
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
+FILES_AT_ONCE, PICTURES_AT_ONCE = 10, 20  # столько файлов читаем за раз и столько картинок уходит с одним вопросом
+ADV_STOPPED = "Оценка остановлена: окно закрыли. Выбери ещё раз, и я начну заново."
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
     "classic": (True, "#222023", "#ece8ea", None),
@@ -93,6 +96,8 @@ try:
     import chime
     import connections
     import core
+    import contents
+    import filechat
     import dossier
     import eye
     import history
@@ -167,8 +172,9 @@ class Api:
         self._checking: set[int] = set()  # пути из меню правой кнопки, пока окно не готово
         # переселение на HDD: идёт ли разбор, его итог, собранный список (на случай поправки типа диска)
         self._mover = {"running": False, "stop": threading.Event(), "last": None, "data": None, "reuse": False}
-        self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы)
+        self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы, разговоры)
         self._adv_lock = threading.Lock()
+        self._shelf = filechat.Shelf()  # файлы, приложенные к вопросам в разговоре о файле
         self._swipers = {}          # Свайпалка: отдельно для фото (photo) и для файлов (file)
         self._swipe_mode = "photo"  # какая из них сейчас открыта
         self._config_lock = threading.RLock()
@@ -189,9 +195,10 @@ class Api:
         # У Photoshop отдельные работы и прогресс. Старые журналы Illustrator никуда не переносим.
         self._journals = self._journal_store(self._cfg)
         self._parked_chats = {}  # при смене раздела не теряем разговор даже с выключенной историей
-        # два разговора: обычные вопросы и открытый журнал; работаем с тем, что открыт (_conv)
+        # три разговора: обычные вопросы, открытый журнал и разговор о файле; работаем с тем, что открыт (_conv)
         self._spaces = {"chat": {"store": self._history, "conv": core.Conversation(), "id": None, "meta": {}},
-                        "journal": {"store": self._journals, "conv": core.Conversation(), "id": None, "meta": {}}}
+                        "journal": {"store": self._journals, "conv": core.Conversation(), "id": None, "meta": {}},
+                        "file": self._new_file_chat()}
         self._space = "chat"
         self._chat_lock = threading.Lock()
         self._resumed = False
@@ -274,21 +281,31 @@ class Api:
         """Файл, брошенный на зону «Что это за файл?»: полный путь виден только в обработчике из Python."""
         try:
             from webview.dom import DOMEventHandler
-            el = self._window.dom.get_element("#advDrop")
-            if el is None:
-                return
-            el.events.drop += DOMEventHandler(self._adv_drop, True, True)
+            for zone, handler in (("#advDrop", self._adv_drop), ("#dzFile", self._file_drop)):
+                el = self._window.dom.get_element(zone)
+                if el is not None:
+                    el.events.drop += DOMEventHandler(handler, True, True)
         except Exception:
             log.exception("hook drop")
 
     def _adv_drop(self, event) -> None:
+        paths = self._dropped(event)
+        if paths:
+            self._js("advOpen", paths[:100])   # сколько из них взять, решает окно и говорит об этом
+
+    def _file_drop(self, event) -> None:
+        """Файл, брошенный в разговор о файле: приложить к вопросу."""
+        paths = self._dropped(event)
+        if paths:
+            self._js("fileAttach", paths[:100])
+
+    def _dropped(self, event) -> list:
         files = ((event or {}).get("dataTransfer") or {}).get("files") or []
         paths = [f.get("pywebviewFullPath") for f in files if isinstance(f, dict) and f.get("pywebviewFullPath")]
         self._js("dropDone")
-        if paths:
-            self._js("advOpen", paths[:15])
-        elif files:
+        if files and not paths:
             self._js("toast", "Полный путь к файлу не пришёл. Перетащи его из Проводника или выбери кнопкой.", 5000)
+        return paths
 
     def _ipc(self, msg: dict) -> None:
         """Сообщение от второго запуска: показать окно и, если есть пути, открыть советчика."""
@@ -307,13 +324,15 @@ class Api:
         """Записать разговор (по умолчанию открытый): обычный в историю (если она включена),
         журнал оценок в папку journals. Ошибка записи уходит только в журнал программы."""
         space = space or self._space
-        sp = self._spaces[space]
-        if space == "chat" and not self._cfg.get("history", True):
+        self._save_space(self._spaces[space], needs_history=space != "journal")
+
+    def _save_space(self, sp: dict, needs_history: bool = True) -> None:
+        if needs_history and not self._cfg.get("history", True):
             return
         with self._chat_lock:
             try:
                 turns = sp["conv"].all_turns()
-                if not turns:
+                if all(t.kind in core.START_KINDS for t in turns):  # пусто или о файле ещё ничего не спросили
                     if sp["id"]:
                         sp["store"].delete(sp["id"])
                         sp["id"] = None
@@ -329,12 +348,16 @@ class Api:
         """Перейти к обычным вопросам или к журналу: открытый разговор сохраняется."""
         if self._space == name:
             return
+        self._leave_space()
+        self._space = name
+
+    def _leave_space(self) -> None:
+        """Разговор уходит с экрана: сохранить его, а пометки, голос и пошаговый показ убрать."""
         self._save_chat()
         self._next_step = self._next_turn = None
         self._hide_overlay()
         self.stop_speaking()
         self._reset_voice_plan()
-        self._space = name
 
     def _resume_chat(self) -> dict | None:
         """При запуске: недавний разговор (моложе history_resume_hours) продолжается."""
@@ -345,7 +368,7 @@ class Api:
             return None
         try:
             program = core.program_of(self._cfg)
-            last = next((i for i in self._history.list() if core.program_of(i) == program), None)
+            last = next((i for i in self._history.list() if i.get("kind") != "file" and core.program_of(i) == program), None)
             hours = float(self._cfg.get("history_resume_hours", 3) or 0)
             if not last or hours <= 0 or time.time() - last["updated"] > hours * 3600:
                 return None
@@ -361,16 +384,24 @@ class Api:
         sp["conv"].load(turns)
         sp["id"] = chat_id
         self._space = "chat"
+        self._remember(turns)
+        return self._chat_payload(brief)
+
+    def _remember(self, turns: list) -> None:
+        """Картинки и файлы из истории снова доступны по номерам: их можно отправить ещё раз при правке."""
         for t in turns:
             for r in t.images:
                 self._store.put(r)
-        return self._chat_payload(brief)
+            for f in t.files:
+                self._shelf.put(f)
 
     def _chat_payload(self, brief: dict | None = None) -> dict:
         """Разговор для окна: вопросы с картинками и уже готовые ответы."""
         msgs = []
         last_imgs, run_imgs, prev_role, review = [], [], None, None
-        for t in self._conv.all_turns():
+        turns = self._conv.all_turns()
+        start = filechat.start_of(turns)
+        for t in turns:
             if t.role == "user":
                 if prev_role != "user":
                     run_imgs = []
@@ -378,19 +409,30 @@ class Api:
                 if run_imgs:
                     last_imgs = list(run_imgs)
                 review = t.review
+                if t.kind == filechat.FILE:  # начало разговора о файле: это карточка вверху, а не сообщение
+                    prev_role = t.role
+                    continue
+                pics = {r.id: r.public() for r in t.images}
+                files = [filechat.public(f, pics) for f in t.files]
+                inner = {p["id"] for f in files for p in f["pics"]}
                 msgs.append({"role": "user", "turn": t.id, "text": t.text,
-                             "atts": [r.public() for r in t.images], "review": t.review})
+                             "atts": [p for i, p in pics.items() if i not in inner], "review": t.review})
+                if files:
+                    msgs[-1]["files"] = files
                 if t.kind:
                     msgs[-1]["kind"] = t.kind
-            else:
+            elif t.kind != filechat.ADVICE:
                 keys: list = []
-                html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(), next_out=[])
+                html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(self._space), next_out=[],
+                                         files=self._file_block(start))
                 msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": t.review or review,
                              "usage": t.usage, "check": t.check})
             prev_role = t.role
         b = brief or {}
-        return {"id": self._chat_id, "title": b.get("title", ""), "updated": b.get("updated", 0),
-                "messages": msgs}
+        out = {"id": self._chat_id, "title": b.get("title", ""), "updated": b.get("updated", 0), "messages": msgs}
+        if start:
+            out |= {"space": "file", "file": start.data | {"sent": {"text": start.text, "pics": [r.public() for r in start.images]}}}
+        return out
 
     def history_list(self) -> dict:
         try:
@@ -406,9 +448,12 @@ class Api:
     def history_open(self, chat_id) -> dict:
         if self._busy:
             return {"error": "Подожди, я ещё отвечаю. Разговор откроется, когда договорю."}
-        if self._space == "chat" and str(chat_id) == self._chat_id:
+        if self._space != "journal" and str(chat_id) == self._chat_id:
             return {"ok": True, "chat": self._chat_payload(), "same": True}
-        program = next((i["program"] for i in self._history.list() if i["id"] == str(chat_id)), None)
+        item = next((i for i in self._history.list() if i["id"] == str(chat_id)), {})
+        if item.get("kind") == "file":  # разговор о файле от выбранной программы не зависит
+            return self._open_file_chat(str(chat_id))
+        program = item.get("program")
         if program and core.program_of({"program": program}) != core.program_of(self._cfg):
             title = core.PROGRAMS[core.program_of({"program": program})]["title"]
             return {"error": f"Чтобы продолжить этот разговор, выбери «{title}» в настройках."}
@@ -426,10 +471,13 @@ class Api:
 
     def history_delete(self, chat_id) -> dict:
         chat = self._spaces["chat"]
-        if self._busy and str(chat_id) == chat["id"]:
+        if self._busy and str(chat_id) in (chat["id"], self._spaces["file"]["id"]):
             return {"error": "Подожди, пока я договорю: этот разговор сейчас открыт."}
         current = str(chat_id) == chat["id"]
         ok = self._history.delete(str(chat_id))
+        shown = self._forget_file_chats(str(chat_id))
+        if shown:
+            return {"ok": ok} | shown
         for program, parked in list(self._parked_chats.items()):
             if parked["id"] == str(chat_id):
                 del self._parked_chats[program]
@@ -445,7 +493,7 @@ class Api:
         had = bool(self._spaces["chat"]["id"])
         if had:
             self._forget_current()
-        return {"ok": True, "removed": n, "current": had and self._space == "chat"}
+        return {"ok": True, "removed": n, "current": had and self._space == "chat"} | self._forget_file_chats()
 
     def _forget_current(self) -> None:
         """Обычный разговор удалён из истории: он же пропадает и с экрана."""
@@ -457,6 +505,23 @@ class Api:
             self._next_step = self._next_turn = None
             self._hide_overlay()
             self.stop_speaking()
+
+    def _file_chats(self, chat_id: str | None = None) -> list:
+        """Разговоры о файлах, которые сейчас в памяти: на экране и у карточек советчика. chat_id: только с этим номером."""
+        chats = [self._spaces["file"], *(c for j in list(self._adv.values()) for c in j["chats"].values())]
+        return [c for c in chats if c["id"] and chat_id in (None, c["id"])]
+
+    def _forget_file_chats(self, chat_id: str | None = None) -> dict:
+        """Разговор о файле удалён из истории (None: все). Если он на экране, вместо него снова обычные вопросы."""
+        gone = self._file_chats(chat_id)
+        shown = self._space == "file" and any(c is self._spaces["file"] for c in gone)
+        for c in gone:
+            c["id"] = None
+            c["conv"].clear()
+        if not shown:
+            return {}
+        self._switch_space("chat")
+        return {"current": True, "chat": self._chat_payload()}
 
     # ------------------------------------------------------------ журналы оценок
     @staticmethod
@@ -493,14 +558,8 @@ class Api:
         return brief
 
     def _enter_journal(self) -> None:
-        if self._space == "journal":  # из журнала в другой журнал: прошлый сохраняем, его пометки и голос убираем
-            self._save_chat()
-            self._hide_overlay()
-            self.stop_speaking()
-            self._reset_voice_plan()
-        else:
-            self._switch_space("journal")
-        self._next_step = self._next_turn = None
+        self._leave_space()  # и из журнала в другой журнал тоже
+        self._space = "journal"
 
     def journal_list(self) -> dict:
         try:
@@ -747,19 +806,19 @@ class Api:
             blocks.append(jp["progress_all"].replace("{digest}", self._digest_all()))
         return blocks
 
-    def send(self, text: str, ids: list, review=None) -> dict:
-        """review: режим кнопки «Оценить работу» (strict, soft, loving, fan) или None."""
+    def send(self, text: str, ids: list, review=None, files: list | None = None) -> dict:
+        """review: режим кнопки «Оценить работу» (strict, soft, loving, fan) или None. files: приложенные файлы."""
         with self._ask_lock:
             problem = self._busy_text() or self._setup_text()
             if problem:
                 return {"error": problem}
-            return self._ask(text, ids, review)
+            return self._ask(text, ids, review, files)
 
     # ------------------------------------------------ правка, удаление, ответ заново, озвучка
     # Окно знает номер каждой реплики (Turn.id) и присылает его сюда. Окно меняет ленту
     # так же, как здесь меняется разговор, поэтому модель видит ровно то, что на экране.
 
-    def edit(self, from_id, text: str, ids: list, review=None) -> dict:
+    def edit(self, from_id, text: str, ids: list, review=None, files: list | None = None) -> dict:
         """Свой вопрос поправили: разговор продолжается с него, всё, что было ниже, забывается.
         from_id: номер этого вопроса или первой реплики после него (None, если ниже ничего нет)."""
         with self._ask_lock:
@@ -770,7 +829,7 @@ class Api:
             problem = self._setup_text()
             if problem:
                 return {"error": problem}
-            return self._ask(text, ids, review)
+            return self._ask(text, ids, review, files)
 
     def regenerate(self, turn_id) -> dict:
         """«Ответить заново»: забыть этот ответ и всё, что ниже, и ответить на тот же вопрос."""
@@ -813,7 +872,7 @@ class Api:
                 run_imgs = run_imgs + list(t.images)
                 if run_imgs:
                     last_imgs = list(run_imgs)
-                question = (question + "\n" + t.text).strip()
+                question = "\n".join([question, *(core.file_text(f) for f in t.files), t.text]).strip()
             elif t.id == tid:
                 answer = t
                 break
@@ -846,7 +905,8 @@ class Api:
             detail = advisor.answer_detail(self._cfg.get("answer_check_detail"))
             prompt = advisor.answer_guard_prompt((APP_DIR / "answer_guard_prompt.txt").read_text("utf-8"), detail)
             title = core.PROGRAMS[core.program_of(self._cfg)]["title"]
-            res = advisor.call_role(self._cfg, "guard", prompt, advisor.check_text(title, question, t.text), images,
+            start = filechat.start_of(conv.all_turns())  # разговор о файле: без досье проверять было бы не с чем
+            res = advisor.call_role(self._cfg, "guard", prompt, advisor.check_text(title, question, t.text, start.text if start else ""), images,
                                     advisor.clean_answer_check, usage["guard"], lambda: False,
                                     extra={"max_tokens": advisor.ANSWER_DETAIL_TOKENS[detail]}, notes=notes)
             if res is None:
@@ -925,12 +985,18 @@ class Api:
             return "Сначала заполни подключение к модели: кнопка с ползунками вверху."
         return ""
 
-    def _ask(self, text: str, ids: list, review=None) -> dict:
+    def _ask(self, text: str, ids: list, review=None, files: list | None = None) -> dict:
         images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
+        recs = [f for f in (self._shelf.get(i) for i in (files or [])) if f] if self._space == "file" else []
         text = (text or "").strip()
         if not text:
-            text = core.IMAGE_ONLY_CAPTION if images and self._space == "chat" else self._default_question()
-        turn = self._conv.add(core.Turn("user", text, images, review=core.review_mode(review)))
+            text = ((filechat.LOOK_ONE if len(recs) == 1 else filechat.LOOK_MANY) if recs
+                    else core.IMAGE_ONLY_CAPTION if images and self._space != "journal" else self._default_question())
+        images += [r for f in recs for r in (self._store.get(i) for i in f["images"]) if r]  # страницы и рисунки из файлов
+        if recs and len(images) > PICTURES_AT_ONCE:
+            return {"error": f"Картинок и страниц вместе с файлами: {len(images)}, а за один вопрос уходит не больше {PICTURES_AT_ONCE}. "
+                             "Нажми карандаш у вопроса и убери часть файлов."}
+        turn = self._conv.add(core.Turn("user", text, images, review=core.review_mode(review), files=recs))
         self._start_answer()
         return {"ok": True, "turn": turn}
 
@@ -1431,7 +1497,7 @@ class Api:
                 return {"error": str(e)}
             old_program, program = core.program_of(self._cfg), core.program_of(new)
             changed = old_program != program
-            leave_journal = changed and self._space == "journal"
+            leave = changed and self._space != "chat"
             if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked()):
                 return {"error": "Подожди, пока я договорю или закончу показ и запись, потом смени программу."}
             hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
@@ -1442,7 +1508,7 @@ class Api:
             except OSError:
                 log.exception("save config")
                 return {"error": "Не получилось сохранить настройки. Проверь, доступна ли папка для записи."}
-            if leave_journal:
+            if leave:
                 self._switch_space("chat")  # сохранить под старым названием и в старой папке
             if changed:
                 self._ps_confirmation = None
@@ -1824,6 +1890,7 @@ class Api:
             "history": bool(self._cfg.get("history", True)),
             "journals": self._journals_on(),
             "cleanup": self._cleanup_on(),
+            "advisor_content": self._cfg.get("advisor_content") if self._cfg.get("advisor_content") in ("names", "all") else "",
             "swipe_undo_seconds": _clamp(self._cfg.get("swipe_undo_seconds", 5), 1, 60, 5, int),
             "swipe_files_order": self._swipe_files_cfg("order"),
             "swipe_files_dirs": self._swipe_files_cfg("dirs"),
@@ -2067,8 +2134,9 @@ class Api:
     def clean_pick(self, kind: str = "file") -> dict:
         """Выбрать файлы или папку в окне Windows: полные пути приходят только так."""
         block = self._clean_block()
-        if block:
-            return {"error": block}
+        return {"error": block} if block else self._pick(kind)
+
+    def _pick(self, kind: str, folder: str = "") -> dict:
         if not self._window:
             return {"paths": []}
         try:
@@ -2076,7 +2144,7 @@ class Api:
             if kind == "folder":
                 r = self._window.create_file_dialog(fd.FOLDER if fd else webview.FOLDER_DIALOG)
             else:
-                r = self._window.create_file_dialog(fd.OPEN if fd else webview.OPEN_DIALOG, allow_multiple=True)
+                r = self._window.create_file_dialog(fd.OPEN if fd else webview.OPEN_DIALOG, directory=folder, allow_multiple=True)
         except Exception as e:
             log.exception("clean_pick")
             return {"error": f"Не открылось окно выбора: {e}"}
@@ -2150,6 +2218,18 @@ class Api:
             return {"error": f"Не открылась Корзина: {e}"}
         return {"ok": True}
 
+    def open_link(self, url: str) -> dict:
+        """Ссылка из ответа: открыть сайт в обычном браузере. Само окно Репетитора никуда переходить не должно."""
+        url = str(url or "").strip()
+        if not re.match(r"https?://[^\s/]", url, re.I):
+            return {"error": "Открыть можно только ссылку на сайт."}
+        try:
+            webbrowser.open(url)
+        except Exception as e:
+            log.exception("open link")
+            return {"error": f"Браузер не открылся: {e}"}
+        return {"ok": True}
+
     def clean_reveal(self, path: str) -> dict:
         try:
             self._clean().backend.reveal(str(path or ""))
@@ -2183,6 +2263,18 @@ class Api:
                     total["cost"] = round((total["cost"] or 0) + rec["cost"], 6)
         return total
 
+    def adv_content(self, mode: str) -> dict:
+        """Что видит нейросеть: names (список, размеры, даты) или all (ещё и содержимое). Спрашиваем один раз."""
+        self._cfg["advisor_content"] = "all" if mode == "all" else "names"
+        self._save_cfg()
+        return {"mode": self._cfg["advisor_content"]}
+
+    def _adv_avoid(self):
+        """Откуда содержимое не берём никогда: папка самого Репетитора (в ней ключи), карантин, 1С, Windows."""
+        z = self._clean().zones
+        closed = [*z.own, *(os.path.normcase(q) for q in z.quarantine_dirs()), *z.one_c, *z.windows]
+        return lambda path: any(safety.inside(safety.norm(path), c) for c in closed)
+
     def adv_start(self, paths: list) -> dict:
         """Начать разбор: сразу отдаёт проверку безопасности, а мнения моделей приходят потом в app.advItem."""
         block = self._clean_block()
@@ -2203,8 +2295,8 @@ class Api:
         with self._adv_lock:
             if len(self._adv) > 20:
                 self._adv.pop(next(iter(self._adv)))
-            self._adv[job] = {"token": plan["token"], "items": items, "dossiers": [None] * len(items),
-                              "results": [None] * len(items), "stop": threading.Event()}
+            self._adv[job] = {"token": plan["token"], "items": items, "dossiers": [None] * len(items), "looks": [None] * len(items),
+                              "results": [None] * len(items), "chats": {}, "stop": threading.Event()}
         threading.Thread(target=self._adv_worker, args=(job,), daemon=True).start()
         return {"job": job, "token": plan["token"], "items": [self._check_public(c) for c in items]}
 
@@ -2221,29 +2313,43 @@ class Api:
                 self._js("advItem", job, i, {"error": f"Досье не собралось: {e}"})
             return
         j["dossiers"] = ds
-        for i, d in enumerate(ds):
+        for i in range(len(ds)):
             if j["stop"].is_set():
-                break
-            self._js("advItem", job, i, {"state": "thinking", "dossier": dossier.for_model(d)} | self._adv_size(d))
-            self._adv_run(job, i)
+                self._js("advItem", job, i, {"error": ADV_STOPPED})
+            else:
+                self._adv_run(job, i, self._cfg.get("advisor_content") == "all")
 
-    def _adv_run(self, job: str, i: int, content=None, images=None, question: str = "") -> dict:
+    def _adv_run(self, job: str, i: int, content: bool) -> dict:
+        """Заглянуть внутрь (папка: обзор, файл: содержимое, если разрешено) и спросить советчика."""
         j = self._adv.get(job)
         if not j:
             return {}
-        d = j["dossiers"][i]
+        d, size = j["dossiers"][i], self._adv_size(j["dossiers"][i])
+        self._js("advItem", job, i, {"state": "looking"} | size)
         try:
-            r = advisor.advise(self._cfg, self._adv_prompts(), d, content, images, question, j["stop"].is_set)
+            k = filechat.look(d, content, self._adv_avoid())
+        except Exception:
+            log.exception("look inside")
+            k = {"text": "", "pictures": [], "overview": None}
+        images = [self._store.add(im, label) for im, label in k["pictures"]]
+        self._js("advItem", job, i, {"state": "thinking"} | size)
+        try:
+            r = advisor.advise(self._cfg, self._adv_prompts(), d, k["text"], images, j["stop"].is_set)
         except core.ApiError as e:
             r = {"error": str(e), "usage": {}}
         except Exception as e:
             log.exception("advise")
             r = {"error": f"Не получилось спросить: {e}", "usage": {}}
+        if not r.get("final") and j["stop"].is_set():
+            r["error"] = ADV_STOPPED
         r["spent"] = self._adv_spent(r.pop("usage", {}) or {})
-        r["sent"] = {"dossier": dossier.for_model(d), "content": (content or {}).get("kind", ""),
-                     "content_text": (content or {}).get("text", ""), "question": question}
-        r.update(self._adv_size(d))
-        j["results"][i] = r
+        r["sent"] = {"text": advisor.dossier_text(d, k["text"]), "pics": [im.public() for im in images]}
+        r["seen"] = (k["overview"] or {}).get("stats") or {"content": bool(k["text"] or images)}
+        r.update(size)
+        if k["overview"]:
+            k["overview"]["sheet"] = None  # картинка уже в хранилище, вторая в памяти не нужна
+        j["looks"][i], j["results"][i] = k | {"images": images, "pictures": []}, r
+        j["chats"] = {key: chat for key, chat in j["chats"].items() if i not in key}  # оценка новая: и разговор о ней новый
         self._js("advItem", job, i, r)
         return r
 
@@ -2252,8 +2358,8 @@ class Api:
         """Размер из досье для карточки: у запрещённого места его считает досье, а не проверка."""
         return {"size": d.get("size", 0), "files": d.get("files", 0), "size_partial": bool(d.get("size_partial"))}
 
-    def adv_more(self, job: str, idx: int, question: str = "", show_content: bool = False) -> dict:
-        """«Спросить ещё» и «Показать ИИ содержимое»: новый разбор того же файла в фоне."""
+    def adv_more(self, job: str, idx: int) -> dict:
+        """«Показать ИИ содержимое»: оценить тот же файл или папку ещё раз, теперь с содержимым."""
         j = self._adv.get(str(job))
         try:
             idx = int(idx)
@@ -2262,24 +2368,10 @@ class Api:
             return {"error": "Этот разбор уже закрыт, начни заново."}
         if d is None:
             return {"error": "Досье ещё собирается, подожди немного."}
-        content, images = None, None
-        if show_content:
-            if d.get("is_dir"):
-                return {"error": "Содержимое папки не показываю: только её досье."}
-            content = dossier.read_content(d["path"])
-            if content.get("error"):
-                return {"error": content["error"]}
-            if content["kind"] == "image":
-                try:
-                    from PIL import Image
-                    with Image.open(d["path"]) as im:
-                        images = [core.make_image_rec(im.convert("RGB"), d["name"])]
-                except Exception as e:
-                    return {"error": f"Картинка не открылась: {e}"}
+        if not d.get("is_dir") and contents.secret(d["name"]):
+            return {"error": "Похоже на пароли или личный документ: сам такой файл не отправляю. В разговоре его можно приложить скрепкой."}
         j["stop"].clear()
-        self._js("advItem", job, idx, {"state": "thinking"})
-        threading.Thread(target=self._adv_run, args=(str(job), idx, content, images, str(question or "")),
-                         daemon=True).start()
+        threading.Thread(target=self._adv_run, args=(str(job), idx, True), daemon=True).start()
         return {"ok": True}
 
     def adv_stop(self, job: str) -> dict:
@@ -2287,6 +2379,99 @@ class Api:
         if j:
             j["stop"].set()
         return {"ok": True}
+
+    # ------------------------------------------------------------ разговор о файле или папке после оценки (filechat.py)
+    # Это такой же разговор, как обычный: тот же ввод, голос, снимки, правка и история. Своё у него только начало
+    # (досье и оценка) и то, что к вопросу можно приложить файл.
+    def _new_file_chat(self) -> dict:
+        return {"store": self._history, "conv": core.Conversation(), "id": None, "meta": {"kind": "file"}}
+
+    def _enter_file_chat(self, chat: dict) -> dict:
+        self._leave_space()
+        self._spaces["file"], self._space = chat, "file"
+        return {"ok": True, "chat": self._chat_payload()}
+
+    def adv_chat(self, job: str, idx=None) -> dict:
+        """Поговорить об этом файле или папке (idx=None: обо всех сразу). Уже начатый разговор продолжается."""
+        if self._busy:
+            return {"error": "Подожди, я ещё отвечаю."}
+        j = self._adv.get(str(job))
+        try:
+            which = tuple(range(len(j["items"]))) if idx is None else (int(idx),)
+            if any(j["results"][i] is None for i in which):
+                return {"error": "Оценка ещё не готова, подожди немного."}
+        except Exception:
+            return {"error": "Этот разбор уже закрыт, начни заново."}
+        chat = j["chats"].get(which)
+        if chat is None or not chat["conv"].all_turns():
+            chat = j["chats"][which] = self._new_file_chat()
+            looks = [j["looks"][i] for i in which]
+            subjects = [{"name": d["name"], "path": d["path"], "is_dir": d["is_dir"], "item": self._check_public(j["items"][i]) | self._adv_size(d),
+                         "result": {k: r.get(k) for k in ("advice", "guard", "final", "notes", "error", "seen")}}
+                        for i, d, r in ((i, j["dossiers"][i], j["results"][i]) for i in which)]
+            images = [im for k in looks for im in k["images"]][:4]
+            for t in filechat.begin(subjects, [j["dossiers"][i] for i in which], looks, images):
+                chat["conv"].add(t)
+        return self._enter_file_chat(chat)
+
+    def _open_file_chat(self, chat_id: str) -> dict:
+        """Разговор о файле из истории. Если он ещё в памяти, продолжается тот же: иначе из карточки советчика открылся бы
+        другой, без новых вопросов, и записался бы поверх."""
+        chat = next(iter(self._file_chats(chat_id)), None)
+        if chat:
+            return self._enter_file_chat(chat)
+        try:
+            _, turns = self._history.load(chat_id, TMP_DIR)
+        except FileNotFoundError:
+            return {"error": "Этого разговора уже нет в истории."}
+        except Exception as e:
+            log.exception("file chat open")
+            return {"error": f"Не получилось открыть разговор: {e}"}
+        chat = self._new_file_chat() | {"id": chat_id}
+        chat["conv"].load(turns)
+        self._remember(turns)
+        return self._enter_file_chat(chat)
+
+    def _file_block(self, start):
+        """Как рисовать просьбу нейросети показать ей файл из папки. None: разговор не о файле."""
+        return (lambda body: filechat.ask_html(body, start.data, self._adv_avoid())) if start else None
+
+    def file_attach(self, paths: list) -> dict:
+        """Прочитать файлы (или папки) и приложить их к вопросу. Уйдут они, только когда вопрос отправят."""
+        if self._space != "file":
+            return {"error": "Файлы можно прикладывать в разговоре о файле."}
+        out, bad = [], []
+        paths = [str(x) for x in (paths or []) if str(x).strip()]
+        if len(paths) > FILES_AT_ONCE:
+            bad.append(f"За один раз читаю не больше {FILES_AT_ONCE} файлов, остальные приложи следующим вопросом.")
+            paths = paths[:FILES_AT_ONCE]
+        for path in paths:  # чем больше файлов сразу, тем меньше от каждого: иначе один вопрос не поместится в модель
+            try:
+                r = contents.read(path, min(contents.READ_CHARS, core.FILES_CHARS // len(paths)), self._adv_avoid(), 4 if len(paths) < 3 else 1)
+            except Exception as e:
+                log.exception("file attach")
+                r = {"error": f"«{os.path.basename(path)}» не прочитался: {e}"}
+            if r.get("error"):
+                bad.append(r["error"])
+                continue
+            images = [self._store.add(im, label) for im, label in r["pictures"]]
+            out.append(filechat.public(self._shelf.add(r, images), {im.id: im.public() for im in images}))
+        return {"files": out} | ({"error": " ".join(bad)} if bad else {})
+
+    def file_inside(self, names: list) -> dict:
+        """Файлы из этой папки, которые попросила нейросеть. Путь проверяется заново: наружу он не ведёт."""
+        start = filechat.start_of(self._spaces["file"]["conv"].all_turns())
+        found = [filechat.resolve(start.data if start else None, n) for n in (names or [])[:filechat.ASK_MAX]]
+        avoid = self._adv_avoid()
+        found = [x[0] for x in found if x and not contents.secret(x[1]) and not avoid(x[0])]
+        return self.file_attach(found) if found else {"error": "Этих файлов здесь уже нет."}
+
+    def file_pick(self) -> dict:
+        """Окно выбора файла, открытое сразу в папке, о которой разговор."""
+        start = filechat.start_of(self._spaces["file"]["conv"].all_turns())
+        first = start.data["subjects"][0] if start else {"path": "", "is_dir": True}
+        folder = first["path"] if first["is_dir"] else os.path.dirname(first["path"])
+        return self._pick("file", folder if os.path.isdir(folder) else "")
 
     # ------------------------------------------------------------ переселение на HDD (этап 4): только советы
     def mover_state(self) -> dict:
@@ -2945,9 +3130,14 @@ class Api:
         self._review_roles = {mode: read(name) for mode, name in core.REVIEW_ROLE_FILES.items()}
         self._chat_roles = core.split_sections(read(prog.get("roles", "")))[1]
         self._journal_prompts = core.split_sections(read("journal_prompt.txt"))[1]
+        # разговор о файле одинаков при любой программе: свободный режим и правила такого разговора
+        free = core.PROGRAMS["free"]
+        self._file_prompts = {"prompt": read(free["prompt"]).rstrip() + "\n\n" + read("file_chat_prompt.txt").strip(),
+                              "voice": read(free["voice_prompt"]), "friend": read(free["friend_prompt"]),
+                              "roles": core.split_sections(read(free["roles"]))[1]}
 
-    def _actions(self) -> tuple:
-        return core.PROGRAMS[core.program_of(self._cfg)]["actions"]
+    def _actions(self, space: str = "chat") -> tuple:
+        return () if space == "file" else core.PROGRAMS[core.program_of(self._cfg)]["actions"]
 
     def _rates(self) -> bool:
         """Оценивает ли кнопка со звёздочками работу. В свободном режиме она только выбирает роль."""
@@ -2960,8 +3150,10 @@ class Api:
             q = core.PROGRAMS[core.program_of(self._cfg)]["question"]
         return q
 
-    def _system_prompt(self, mode: str, review: str | None = None, extra: list | None = None) -> str:
-        prompt = self._prompt
+    def _system_prompt(self, mode: str, review: str | None = None, extra: list | None = None, about_file: bool = False) -> str:
+        own = self._file_prompts if about_file else {
+            "prompt": self._prompt, "voice": self._voice_prompt, "friend": self._friend_prompt, "roles": self._chat_roles}
+        prompt, rates = own["prompt"], self._rates() and not about_file
         try:  # в инструкции про пошаговый показ называем ту клавишу, что стоит в настройках
             key = core.parse_hotkey(self._cfg.get("hotkey", "F9"))[2]
             if key and key != "F9":
@@ -2974,17 +3166,16 @@ class Api:
         if about:  # один блок «О себе»: мужской, женский род или без рода
             parts.append(about)
         if mode in ("short", "detail"):
-            if self._voice_prompt.strip():  # одна строка о длине устной части, у роли и у «подробно» своя
+            if own["voice"].strip():  # одна строка о длине устной части, у роли и у «подробно» своя
                 # длина «при полной оценке» нужна только там, где роли оценивают работу
-                parts.append(core.voice_block(self._voice_prompt, review if self._rates() else None,
-                                              detail=mode == "detail"))
+                parts.append(core.voice_block(own["voice"], review if rates else None, detail=mode == "detail"))
         else:
             parts.append(core.NO_SPEAK)
-        if self._warm(review) and self._friend_prompt.strip():
-            parts.append(self._friend_prompt.strip())
+        if self._warm(review) and own["friend"].strip():
+            parts.append(own["friend"].strip())
         if review:  # роль в конце: тон и подача, остальные правила от неё не меняются
-            if not self._rates():  # свободный режим: роль это стиль общения, оценки работы нет
-                block = core.chat_role_block(self._chat_roles, review)
+            if not rates:  # свободный режим и разговор о файле: роль это стиль общения, оценки работы нет
+                block = core.chat_role_block(own["roles"], review)
             else:
                 block = core.review_block(self._review_common, self._review_subject, self._review_roles.get(review, ""))
             if block:
@@ -3076,19 +3267,37 @@ class Api:
                 if voice_epoch is not None:
                     mode = self._speech_mode()
                 feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
-            system = self._system_prompt(mode, review, self._space_blocks(last_user))
+            start = filechat.start_of(turns)  # разговор о файле: досье и лист с картинками модель видит всегда
+            system = self._system_prompt(mode, review, self._space_blocks(last_user), about_file=bool(start))
             # снимок последней оценки виден и после других снимков: «было и стало», «почему второе?»
             # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем;
             # к «Моему прогрессу» нужные снимки уже приложены)
-            pin = (core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop")
+            pin = ({r.id for r in start.images} if start
+                   else core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop")
                    and not getattr(last_user, "kind", "") else None)
-            if space == "chat":  # проверить исходный вопрос до добавления строки о времени
+            if space != "journal":  # проверить исходный вопрос до добавления строки о времени
                 turns = core.with_chat_memory(turns, cfg)
             if self._warm(review):  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
             usage: dict = {}
-            text, truncated = core.ask(cfg, system, turns, on_delta, self._cancel.is_set, on_retry, pin=pin,
-                                       usage=usage, on_reasoning=add_summary if cfg.get("show_reasoning", True) else None)
+
+            def ask(said):
+                return core.ask(cfg, system, said, on_delta, self._cancel.is_set, on_retry, pin=pin, usage=usage,
+                                on_reasoning=add_summary if cfg.get("show_reasoning", True) else None)
+            blind = f"{cfg.get('base_url')} {cfg.get('model')}"  # модель, которая уже отказалась от картинок
+            meta = self._spaces[space]["meta"]
+            if start and meta.get("blind") == blind:
+                turns = filechat.without_pictures(turns)
+            try:
+                text, truncated = ask(turns)
+            except core.ApiError as e:
+                fewer = filechat.without_pictures(turns)
+                if not start or not core.sees_no_pictures(e) or all(a is b for a, b in zip(turns, fewer)):
+                    raise
+                log.info("file chat without pictures: %s", e)
+                text, truncated = ask(fewer)
+                meta["blind"] = blind
+                self._js("notice", "Эта модель не принимает картинки, поэтому отвечаю только по списку и текстам.")
             push_summary(force=True)
             spent = spend.record(usage, cfg)
             self._ledger.add(spent)
@@ -3114,7 +3323,8 @@ class Api:
             turn = conv.add(core.Turn("assistant", text, review=review, usage=spent))
             keys: list[str] = []
             steps: list[str] = []
-            html = core.render_reply(text, conv.last_images(), keys, actions=self._actions(), next_out=steps)
+            html = core.render_reply(text, conv.last_images(), keys, actions=self._actions(space), next_out=steps,
+                                     files=self._file_block(start))
             self._next_step = steps[-1] if steps and not stopped else None
             self._next_turn = turn if self._next_step else None
             note = ""

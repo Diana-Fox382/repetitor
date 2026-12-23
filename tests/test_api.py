@@ -1269,8 +1269,8 @@ seen = []
 dossiers = []
 
 
-def fake_advise(cfg, prompts, d, content=None, images=None, question="", should_stop=lambda: False):
-    seen.append((d["name"], content, question, bool(prompts["advisor"]) and bool(prompts["guard"])))
+def fake_advise(cfg, prompts, d, inside="", images=None, should_stop=lambda: False):
+    seen.append((d["name"], inside, bool(prompts["advisor"]) and bool(prompts["guard"])))
     dossiers.append(d)
     v = "never" if not d["safety"]["allowed"] else "delete_ok"
     return {"advice": {"verdict": v, "confidence": .9}, "guard": None,
@@ -1293,17 +1293,16 @@ while sum("advItem" in c and '"final"' in c for c in win.calls) < 2 and time.tim
     time.sleep(0.05)
 done = [c for c in win.calls if "advItem" in c and '"final"' in c]
 check("advisor: both opinions reach the window, the forbidden one is «never»", len(done) == 2
-      and '"verdict": "never"' in done[1] and seen[0][3])
+      and '"verdict": "never"' in done[1] and seen[0][2])
 check("advisor: what was sent is shown", '"sent"' in done[0] and "note.txt" in done[0])
+check("advisor: without permission the content of a file stays at home", seen[0][:2] == ("note.txt", "") and "hello" not in done[0])
 check("advisor: spending by role with its own prices", '"cost": 0.6' in done[0], done[0][-300:])
 win.calls.clear()
-check("show content: a .dll is not shown", "нельзя" in api.adv_more(r["job"], 1, "", True).get("error", ""))
-api.adv_more(r["job"], 0, "а это что?", True)
+api.adv_more(r["job"], 0)
 t0 = time.time()
 while not any("advItem" in c and '"final"' in c for c in win.calls) and time.time() - t0 < 10:
     time.sleep(0.05)
-check("show content: the text and the question go to the advisor", seen[-1][1] == {"kind": "text", "text": "hello"}
-      and seen[-1][2] == "а это что?")
+check("show content: now the text goes to the advisor", seen[-1][0] == "note.txt" and "hello" in seen[-1][1])
 check("a closed job is explained", "закрыт" in api.adv_more("nope", 0).get("error", ""))
 real_ask = tutor.core.ask
 role_asks = []

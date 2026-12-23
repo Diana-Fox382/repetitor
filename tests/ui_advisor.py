@@ -1,8 +1,8 @@
-"""Интерфейс советчика (этап 3): пункт в меню метлы, карточки с плашкой вердикта и тремя абзацами,
-мнение подстраховщика, кнопки только там, где можно (и где разрешил модуль безопасности),
-действие через окно подтверждения со свежей проверкой, «Спросить ещё», «Показать ИИ содержимое»,
-«Что отправлено», сводка для нескольких файлов, открытие из меню правой кнопки, две зоны для
-перетаскивания, настройки моделей и пункта в меню."""
+"""Интерфейс советчика (этап 3): пункт в меню метлы, выбор «что увидит нейросеть» (спрашивает один раз), карточки с
+плашкой вердикта и абзацами, у папки «Что внутри» и «Сначала сохрани», мнение подстраховщика, кнопки только там, где
+можно (и где разрешил модуль безопасности), действие через окно подтверждения со свежей проверкой, «Показать ИИ
+содержимое», «Что отправлено», сводка для нескольких файлов, открытие из меню правой кнопки, две зоны для
+перетаскивания, настройки моделей и пункта в меню. Разговор после оценки проверяет ui_file_chat.py."""
 import json
 import shutil
 import sys
@@ -32,13 +32,13 @@ START = {"job": "J1", "token": "t", "items": [item(0, "python-3.12.10-amd64.exe"
                                                item(2, "app.dll", False)]}
 RES = [
     {"advice": {"verdict": "delete_ok", "what_is_it": "Установщик Python 3.12.", "why_here": "Ты скачала его с python.org.",
-                "if_deleted": "Ничего: Python уже стоит.", "action": "trash", "confidence": 0.93, "need_content": False},
+                "if_deleted": "Ничего: Python уже стоит.", "action": "trash", "confidence": 0.93, "need_content": False,
+                "inside": ["Lib: стандартная библиотека"], "save_first": ["мой_скрипт.py: написан тобой"]},
      "guard": {"agree": True, "verdict": "delete_ok", "confidence": 0.9, "issues": []},
      "final": {"verdict": "delete_ok", "title": "Смело удаляй", "can_trash": True, "can_quarantine": True,
                "low_confidence": False, "disagree": False},
      "spent": {"in": 1500, "out": 200, "cost": 0.042, "currency": "₽"},
-     "sent": {"dossier": {"name": "python-3.12.10-amd64.exe", "installed": {"name": "Python 3.12.10"}}, "content": "",
-              "content_text": "", "question": ""}},
+     "sent": {"text": "Досье: python-3.12.10-amd64.exe", "pics": []}, "seen": {"content": False}},
     {"advice": {"verdict": "quarantine", "what_is_it": "Файл Illustrator.", "why_here": "Похоже на черновик.",
                 "if_deleted": "Пропадёт работа, если другой копии нет.", "action": "quarantine", "confidence": 0.55,
                 "need_content": True},
@@ -46,11 +46,11 @@ RES = [
      "final": {"verdict": "keep", "title": "Лучше не трогать", "can_trash": False, "can_quarantine": False,
                "low_confidence": True, "disagree": True},
      "spent": {"in": 900, "out": 150, "cost": None, "currency": ""},
-     "sent": {"dossier": {"name": "эскиз_финал_2.ai"}, "content": "", "content_text": "", "question": ""}},
+     "sent": {"text": "Досье: эскиз_финал_2.ai <b>не разметка</b>", "pics": []}, "seen": {"content": False}},
     {"advice": {"verdict": "never", "what_is_it": "Библиотека программы.", "why_here": "", "if_deleted": "Программа сломается.",
                 "action": "none", "confidence": 1, "need_content": False}, "guard": None,
      "final": {"verdict": "never", "title": "Ни в коем случае", "can_trash": False, "can_quarantine": False,
-               "low_confidence": False, "disagree": False}, "spent": {}, "sent": {"dossier": {}},
+               "low_confidence": False, "disagree": False}, "spent": {}, "sent": {"text": "Досье", "pics": []},
      "size": 5_242_880, "files": 1, "size_partial": False},
 ]
 PLAN = {"token": "fresh", "items": [item(0, "python-3.12.10-amd64.exe")]}
@@ -69,7 +69,8 @@ window.pywebview = {api: {
   clean_reveal: async p => { CALLS.push(['reveal', p]); return {ok: true}; },
   adv_start: async paths => { CALLS.push(['start', paths]); return window.__start; },
   adv_stop: async job => { CALLS.push(['stop', job]); return {ok: true}; },
-  adv_more: async (job, i, q, c) => { CALLS.push(['more', job, i, q, c]); return {ok: true}; },
+  adv_more: async (job, i) => { CALLS.push(['more', job, i]); return {ok: true}; },
+  adv_content: async mode => { CALLS.push(['content', mode]); return {mode}; },
   adv_speak: async t => { CALLS.push(['speak', t]); return {ok: true}; },
   shell_menu: async on => { CALLS.push(['shell', on]); return {on: on === null ? false : !!on, windows: true}; },
   check_roles: async d => { CALLS.push(['roles', d.guard_model, d.guard_api_key]);
@@ -101,9 +102,14 @@ with sync_playwright() as p:
     pg.wait_for_timeout(100)
     r["the menu opens the advisor, no «soon»"] = pg.is_visible("#adv") and "скоро" not in pg.inner_text(
         "#cleanMenu [data-clean=advisor]")
+    r["the first time it asks what the model may see"] = "Сначала реши" in pg.inner_text("#advLook") and not pg.locator("#advLook [aria-checked=true]").count()
     pg.click("#advFile")
     pg.wait_for_timeout(200)
-    r["chosen files go to the advisor"] = ["start", ["C:\\a.exe"]] in calls()
+    r["…and waits for the answer, the choice of files is not lost"] = "«a.exe»" in pg.inner_text("#advLook") and not any(c[0] == "start" for c in calls())
+    pg.click("#advLook [data-look=names]")
+    pg.wait_for_timeout(200)
+    r["answered: remembered, and the chosen files go to the advisor"] = (["content", "names"] in calls() and ["start", ["C:\\a.exe"]] in calls()
+        and pg.get_attribute("#advLook [data-look=names]", "aria-checked") == "true" and "Сначала" not in pg.inner_text("#advLook"))
     r["at once: the forbidden one is «never» with the reason, the others wait"] = (
         "Ни в коем случае" in pg.inner_text(".acard[data-i='2']") and "установленной программы" in pg.inner_text(".acard[data-i='2']")
         and "Собираю досье" in pg.inner_text(".acard[data-i='0']"))
@@ -122,6 +128,11 @@ with sync_playwright() as p:
     r["card: plate, three paragraphs, guard, spending"] = (
         "Смело удаляй" in c0 and "Установщик Python" in c0 and "python.org" in c0 and "Python уже стоит" in c0
         and "Подстраховщик: согласен" in c0 and "93%" in c0 and "1700" in c0 and "0,042" in c0)
+    r["card: what is inside and what to save first"] = ("Что внутри" in c0 and "стандартная библиотека" in c0 and "Сначала сохрани" in c0
+                                                        and "написан тобой" in c0 and "Сначала сохрани" not in c1)
+    r["card: what the model has seen"] = "видела только сведения о файле" in c0
+    r["a question field on every finished card, a talk about all at once"] = (pg.locator(".acard .atalk").count() == 3
+                                                                             and pg.is_visible("#advSum >> text=Обсудить всё вместе"))
     btn = lambda i: pg.evaluate(f"[...document.querySelectorAll(\".acard[data-i='{i}'] .aacts .btn\")].map(b => b.textContent)")
     r["sure delete: both buttons"] = btn(0)[:2] == ["В Корзину", "В карантин"]
     r["disagreement and low confidence: no delete buttons, explained"] = (
@@ -140,16 +151,12 @@ with sync_playwright() as p:
     pg.evaluate("app.advItem('J1', 1, Object.assign({}, window.__res[1], {notes: ['Подстраховщик: свои настройки не подошли (Ошибка 401), поэтому ответила основная модель m.']}))")
     r["a note when the main model answered for a role"] = "поэтому ответила основная модель" in pg.inner_text(".acard[data-i='1']")
     pg.click(".acard[data-i='1'] details summary")
-    r["«what was sent» shows the dossier"] = "эскиз_финал_2.ai" in pg.inner_text(".acard[data-i='1'] details pre")
-    pg.click(".acard[data-i='1'] .aacts .btn:has-text('Спросить ещё')")
-    pg.fill(".acard[data-i='1'] .amore input", "это последняя версия?")
-    pg.keyboard.press("Enter")
+    r["«what was sent» shows the text as it was, not as markup"] = "<b>не разметка</b>" in pg.inner_text(".acard[data-i='1'] details pre")
     pg.click(".acard[data-i='1'] .aacts .btn:has-text('Показать ИИ содержимое')")
     pg.click(".acard[data-i='0'] .aacts .btn:has-text('🔊')")
     pg.wait_for_timeout(100)
     cl = calls()
-    r["ask again and show content go to Python"] = (["more", "J1", 1, "это последняя версия?", False] in cl
-                                                     and ["more", "J1", 1, "", True] in cl)
+    r["show content goes to Python"] = ["more", "J1", 1] in cl
     r["voice reads the verdict and the paragraphs"] = any(c[0] == "speak" and c[1].startswith("Смело удаляй") for c in cl)
 
     pg.click(".acard[data-i='0'] .aacts .btn:has-text('В карантин')")

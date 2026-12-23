@@ -314,7 +314,7 @@ with sync_playwright() as p:
     r["Esc closes the journal list"] = not pg.evaluate("document.querySelector('#jour').classList.contains('open')")
     pg.evaluate("enterJournal(window.__all)")
     r["an empty «all works» journal explains itself"] = "Мой прогресс по всем работам" in pg.inner_text("#empty")
-    pg.evaluate("leaveJournal(); enterJournal({space: 'journal', journal: %s, messages: []})" % json.dumps(J_NEW, ensure_ascii=False))
+    pg.evaluate("leaveSpace(); enterJournal({space: 'journal', journal: %s, messages: []})" % json.dumps(J_NEW, ensure_ascii=False))
     r["an empty work journal explains itself"] = "Журнал работы «Кот-принц»" in pg.inner_text("#empty")
 
     # ---------------------------------------------------------------- темы: полоска и список

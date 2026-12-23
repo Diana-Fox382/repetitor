@@ -118,9 +118,38 @@ r = advisor.advise(cfg, prompts, D)
 check("the guard failed: counted as «keep», no deletion", r["final"]["verdict"] == "keep" and not r["final"]["can_trash"])
 calls.clear()
 replies[:] = [json.dumps(A)]
-r = advisor.advise(cfg | {"guard_mode": "off"}, prompts, D, content={"kind": "text", "text": "hello"}, question="а это что?")
-check("guard off; content and question are sent", len(calls) == 1 and r["guard"] is None and "hello" in calls[0][2][0]
-      and "а это что?" in calls[0][2][0])
+r = advisor.advise(cfg | {"guard_mode": "off"}, prompts, D, "Содержимое файла.\n<<<\nhello\n>>>")
+check("guard off; what is inside goes after the dossier", len(calls) == 1 and r["guard"] is None
+      and calls[0][2][0].index("Python 3.12.10") < calls[0][2][0].index("hello"))
+F = advisor.clean_advice(A | {"inside": ["Рендер: кадры", "", 5], "save_first": "не список"})
+check("a folder: what is inside and what to save are lists of short lines", F["inside"] == ["Рендер: кадры", "5"] and F["save_first"] == [])
+
+# модель без зрения: лист с картинками не прошёл, спрашиваем ещё раз без него и говорим об этом
+pic = core.make_image_rec(core.Image.new("RGB", (40, 30), "red"), "лист")
+blind = []
+
+
+def blind_ask(cfg_, system, turns, on_delta=None, should_stop=None, on_retry=None, pin=None, usage=None):
+    blind.append((system, len(turns[0].images), cfg_["max_tokens"]))
+    if turns[0].images:
+        raise core.ApiError("Ошибка 404. Не найдено: проверь адрес API и название модели. No endpoints found that support image input")
+    return replies.pop(0), False
+
+
+core.ask = blind_ask
+replies[:] = [json.dumps(A), json.dumps({"agree": True, "verdict": "delete_ok", "confidence": 0.9, "issues": []})]
+r = advisor.advise(cfg, prompts, D | {"is_dir": True}, "обзор", [pic])
+check("a model without eyes: asked again without the pictures, both roles", [b[:2] for b in blind] == [("ADV", 1), ("ADV", 0), ("GRD", 1), ("GRD", 0)]
+      and r["final"]["verdict"] == "delete_ok" and len(r["notes"]) == 2 and "не принимает картинки" in r["notes"][0], str((blind, r)))
+check("with a look inside there is more room for the answer: thinking counts too", {b[2] for b in blind} == {4096}, blind)
+blind.clear()
+try:
+    core.ask = lambda *a, **k: (_ for _ in ()).throw(core.ApiError("Ошибка 500. упало"))
+    advisor.advise(cfg, prompts, D, "", [pic])
+    check("another error is not blamed on the pictures", False)
+except core.ApiError as e:
+    check("another error is not blamed on the pictures", "Ошибка 500" in str(e))
+core.ask = fake_ask
 
 # ---------------------------------------------------------------- чей ключ не подошёл
 AUTH = "Ошибка 401. Ключ не подошёл. Проверь его в настройках. 无效的令牌"
@@ -258,9 +287,6 @@ check("forbidden place, no time: marked as partial for the model", ds[0].get("si
       and dossier.for_model(ds[0])["size_partial"] is True)
 allowed = lambda x: {"ok": True, "kind": "ok", "size": 42, "files": 1, "is_dir": False, "exists": True}
 check("allowed place: the size of the check is kept", dossier.build([str(big / "x.bin")], allowed, sigs={}, programs=[])[0]["size"] == 42)
-check("content: text in cp1251", dossier.read_content(str(T / "Downloads" / "notes.txt"))["text"].startswith("Привет"))
-check("content: an exe is not shown", "error" in dossier.read_content(p))
-check("content: a picture", dossier.read_content(str(T / "a.PNG"))["kind"] == "image")
 
 # ---------------------------------------------------------------- единственный экземпляр
 got = []

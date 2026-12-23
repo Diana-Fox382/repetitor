@@ -266,9 +266,6 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .acard .aacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .acard .aacts .btn{padding:5px 10px;font-size:12.5px}
 .acard .aacts .btn.hl{border-color:var(--accent)}
-.acard .amore{display:flex;gap:6px;margin-top:8px}
-.acard .amore[hidden]{display:none}
-.acard .amore input{flex:1;min-width:0}
 .acard .aspent{margin-top:8px;font-size:11.5px;color:var(--muted)}
 .acard details{margin-top:6px;font-size:12px;color:var(--muted)}
 .acard details pre{white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;font-size:11.5px;background:var(--panel3);padding:8px;border-radius:8px}
@@ -331,7 +328,7 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 #dropZones{position:fixed;inset:0;z-index:60;display:none;gap:10px;padding:14px;pointer-events:none}
 .dropping.advdrop #dropZones{display:flex}
 .dropping.advdrop #log{outline:none}
-.dz{flex:1;display:grid;place-items:center;text-align:center;border-radius:16px;border:2px dashed var(--accent);background:rgba(12,11,12,.72);color:#fff;font-size:15px;font-weight:600;padding:16px;pointer-events:auto}
+.dz{flex:1;display:grid;place-items:center;align-content:center;text-align:center;border-radius:16px;border:2px dashed var(--accent);background:rgba(12,11,12,.86);color:#fff;font-size:15px;font-weight:600;padding:16px;pointer-events:auto}
 .dz small{display:block;font-weight:400;font-size:12px;opacity:.8;margin-top:6px}
 .dz.hot{background:rgba(40,36,60,.9)}
 /* Свайпалка */
@@ -568,7 +565,9 @@ body.voice .act[data-act=speak]{display:grid}
 </style>
 <link rel="stylesheet" href="themes.css">
 <link rel="stylesheet" href="swipe_files.css">
+<link rel="stylesheet" href="advisor.css">
 <script src="swipe_files.js" defer></script>
+<script src="advisor.js" defer></script>
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="pomodoro.css">
 <link rel="stylesheet" href="eye.css">
@@ -603,6 +602,11 @@ body.voice .act[data-act=speak]{display:grid}
   <button class="jtitle" id="jTitle" type="button" title="Все журналы оценок"><b id="jName"></b><span id="jMeta"></span></button>
   <button class="btn primary" id="jProgress" type="button">📈 Мой прогресс</button>
 </div>
+<div class="jbar" id="fbar" hidden>
+  <button class="btn" id="fBack" type="button" title="Вернуться к обычным вопросам">← Вопросы</button>
+  <button class="jtitle" id="fTitle" type="button" title="К оценке в начале разговора"><b id="fName"></b><span id="fMeta"></span></button>
+  <button class="btn" id="fCards" type="button" title="Окно «Что это за файл?»: оценки и другие файлы" aria-label="Окно «Что это за файл?»">🔎</button>
+</div>
 
 <main id="log">
   <div class="empty" id="empty">
@@ -625,6 +629,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="mchip upd" id="uchip"><span id="uText"></span><button id="uNotes" type="button">Что нового</button><button id="uGo" type="button">Обновить</button><button id="uLater" type="button" title="Скрыть до следующего запуска">✕</button></div>
   <div class="mchip pmask" id="pmAsk" role="status"><span id="pmAskText"></span><button id="pmAskStop" type="button" title="Закончить" aria-label="Закончить">✕</button><div><button class="btn primary" id="pmAskGo" type="button"></button><button id="pmAskMore" type="button">Ещё 5 минут</button></div></div>
   <div class="row">
+    <button class="ib" id="bClip" title="Приложить файл: нейросеть прочитает его подробно"><svg class="i" viewBox="0 0 24 24"><path d="M19.6 11.4l-7.9 7.9a4.9 4.9 0 0 1-7-7l8.4-8.3a3.3 3.3 0 0 1 4.7 4.7l-8.3 8.2a1.7 1.7 0 0 1-2.4-2.4l7.5-7.4"/></svg></button>
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     <button class="ib mic" id="bMic" title="Спросить голосом"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
     <textarea id="in" rows="1" placeholder="Спроси что-нибудь…"></textarea>
@@ -734,7 +739,15 @@ body.voice .act[data-act=speak]{display:grid}
 <div id="adv">
   <div class="card">
     <h3>Что это за файл?</h3>
-    <p class="sub">Советчик смотрит на досье, которое собрала программа: имя, место, соседей, размер, даты, подпись, откуда скачан, стоит ли уже программа. Содержимое файла уходит модели, только если нажать «Показать ИИ содержимое». ИИ только советует: удалить или убрать в карантин можно кнопкой, и только после подтверждения.</p>
+    <p class="sub">Советчик скажет, что это, почему оно здесь и что будет, если удалить. Папку он смотрит вместе со всем, что внутри. А потом об этом можно поговорить, как в обычном чате.</p>
+    <div class="alook" id="advLook" role="radiogroup" aria-labelledby="advLookTitle">
+      <b id="advLookTitle"></b>
+      <div class="alopts">
+        <button type="button" role="radio" data-look="names"><b>Только список</b><span>Имена, размеры, даты, версии программ</span></button>
+        <button type="button" role="radio" data-look="all"><b>И содержимое</b><span>Ещё тексты и документы (у длинных начало) и маленькие копии картинок</span></button>
+      </div>
+      <small>Похожее на пароли, ключи и паспорта само не уходит никогда. Удаляет только программа, по кнопке и после подтверждения.</small>
+    </div>
     <div class="crow" id="advPick">
       <button class="btn" id="advFile" type="button">Выбрать файлы…</button>
       <button class="btn" id="advDir" type="button">Выбрать папку…</button>
@@ -776,7 +789,7 @@ body.voice .act[data-act=speak]{display:grid}
   </div>
 </div>
 
-<div id="dropZones"><div class="dz" id="dzAttach">Приложить к вопросу<small>картинка уйдёт репетитору</small></div><div class="dz" id="advDrop">Что это за файл?<small>советчик по уборке, до 15 штук</small></div></div>
+<div id="dropZones"><div class="dz" id="dzAttach">Приложить к вопросу<small>картинка уйдёт репетитору</small></div><div class="dz" id="dzFile">Приложить к вопросу<small>нейросеть прочитает файл подробно</small></div><div class="dz" id="advDrop">Что это за файл?<small>советчик по уборке, до 15 штук</small></div></div>
 
 <div id="swStart">
   <div class="card">
@@ -1071,9 +1084,15 @@ function syncGender(){
   } else hint.textContent = 'Так репетитор пишет и говорит о себе, даже если голос выключен.';
 }
 const drafts = new Map();  // черновики и снимки остаются в своём разделе
-const S = {atts: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
+function keepDraft(key){ drafts.set(key, {text: input.value, atts: S.atts, files: S.files}); }
+function takeDraft(key){
+  const d = drafts.get(key) || {text: '', atts: []}; drafts.delete(key);
+  input.value = d.text; S.atts = d.atts; S.files = d.files || [];
+  renderAtts(); autosize(); updateSend();
+}
+const S = {atts: [], files: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
            editing: null, afterStop: null, maxed: false, review: null,
-           space: 'chat', journal: null,  // открыт обычный разговор или журнал оценок одной работы
+           space: 'chat', journal: null, file: null,  // открыт обычный разговор, журнал оценок или разговор о файле (advisor.js)
            info: {hotkey_display: 'F9', hotkey_error: '', on_top: true, default_question: '',
                   voice_hotkey_display: 'F10', voice_hotkey_error: '', voice_enabled: true, voice_muted: false,
                   voice: {state: 'off'}}};
@@ -1446,13 +1465,19 @@ function renderAtts(){
     d.querySelector('button').onclick = () => { S.atts.splice(i, 1); renderAtts(); };
     box.appendChild(d);
   });
+  S.files.forEach((f, i) => box.appendChild(removable(fileChip(f), () => { S.files.splice(i, 1); renderAtts(); })));
+  if (S.reading) box.appendChild(el('div', 'fchip wait', 'Читаю файл…'));
   updateSend();
+}
+function removable(chip, drop){  // приложенный файл с крестиком
+  const d = el('div', 'att fatt'), b = el('button', '', '✕'); b.type = 'button'; b.title = 'Убрать'; b.onclick = drop;
+  d.append(chip, b); return d;
 }
 function updateSend(){
   syncConnectionButtons();
   if (S.busy){ sendBtn.className = 'send stop'; sendBtn.innerHTML = ICON_STOP; sendBtn.title = 'Остановить'; sendBtn.disabled = false; }
   else { sendBtn.className = 'send'; sendBtn.innerHTML = ICON_SEND; sendBtn.title = 'Отправить (Enter)';
-    sendBtn.disabled = !input.value.trim() && !S.atts.length; }
+    sendBtn.disabled = S.reading || (!input.value.trim() && !S.atts.length && !S.files.length); }
 }
 function autosize(){ input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight + 2, 180) + 'px'; }
 const readFile = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
@@ -1491,10 +1516,11 @@ function actsEl(kinds, user){
   });
   return d;
 }
-function fillUser(m, text, atts){
-  m._text = text; m._atts = atts.slice();
-  m.querySelectorAll(':scope > .thumbs, :scope > .bubble').forEach(x => x.remove());
+function fillUser(m, text, atts, files){
+  m._text = text; m._atts = atts.slice(); m._files = (files || []).slice();
+  m.querySelectorAll(':scope > .thumbs, :scope > .ffiles, :scope > .bubble').forEach(x => x.remove());
   const acts = m.querySelector(':scope > .acts');
+  if (m._files.length){ const box = el('div', 'ffiles'); m._files.forEach(f => box.append(fileChip(f))); m.insertBefore(box, acts); }
   if (atts.length){
     const t = document.createElement('div'); t.className = 'thumbs';
     atts.forEach(a => { const im = document.createElement('img'); im.src = a.url; im.title = a.label; im.onclick = () => openImg(a.url); t.appendChild(im); });
@@ -1502,11 +1528,11 @@ function fillUser(m, text, atts){
   }
   if (text){ const b = document.createElement('div'); b.className = 'bubble'; b.textContent = text; m.insertBefore(b, acts); }
 }
-function addUser(text, atts){
+function addUser(text, atts, files){
   hideEmpty();
   const m = document.createElement('div'); m.className = 'msg user';
   m.appendChild(actsEl(['edit', 'del'], true));
-  fillUser(m, text, atts || []);
+  fillUser(m, text, atts || [], files);
   log.appendChild(m); markLast(); toBottom(true);
   return m;
 }
@@ -1535,7 +1561,7 @@ function confirmTap(b, label){  // опасное действие: первое
 }
 function afterRemove(){
   if (S.editing && !document.contains(S.editing)) S.editing = null;
-  if (!log.querySelector('.msg')){ log.innerHTML = ''; log.appendChild(emptyEl()); applyHint(); }
+  if (!log.querySelector('.msg')) blankLog();
   markLast();
 }
 
@@ -1550,7 +1576,7 @@ function startEdit(m){
   }
   S.editing = m; m.classList.add('editing');
   const box = document.createElement('div'); box.className = 'editbox';
-  box._atts = (m._atts || []).slice();
+  box._atts = (m._atts || []).slice(); box._files = (m._files || []).slice();
   const below = laterMsgs(m).some(x => x.classList.contains('user'));
   box.innerHTML = '<div class="eatts"></div><textarea rows="1" spellcheck="true" aria-label="Вопрос"></textarea>' +
     (below ? '<div class="enote">Разговор продолжится отсюда: сообщения ниже удалятся.</div>' : '') +
@@ -1580,6 +1606,7 @@ function renderEditAtts(box){
     d.querySelector('button').onclick = () => { box._atts.splice(i, 1); renderEditAtts(box); };
     wrap.appendChild(d);
   });
+  box._files.forEach((f, i) => wrap.appendChild(removable(fileChip(f), () => { box._files.splice(i, 1); renderEditAtts(box); })));
 }
 function cancelEdit(m){
   const box = m.querySelector(':scope > .editbox'); if (box) box.remove();
@@ -1590,19 +1617,19 @@ function imageOnlyText(){
 }
 async function submitEdit(m){
   const box = m.querySelector(':scope > .editbox'); if (!box) return;
-  let text = box.querySelector('textarea').value.trim(); const atts = box._atts.slice();
-  if (!text && !atts.length){ toast('Напиши вопрос или оставь картинку'); return; }
+  let text = box.querySelector('textarea').value.trim(); const atts = box._atts.slice(), files = box._files.slice();
+  if (!text && !atts.length && !files.length){ toast('Напиши вопрос или оставь картинку'); return; }
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
-  if (!text) text = imageOnlyText();
+  if (!text) text = files.length ? lookText(files) : imageOnlyText();
   const from = truncPoint(m);
   laterMsgs(m).forEach(x => x.remove());
-  cancelEdit(m); fillUser(m, text, atts); delete m.dataset.turn;
+  cancelEdit(m); fillUser(m, text, atts, files); delete m.dataset.turn;
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
-  const last = S.last = {text, ids: atts.map(a => a.id), el: m, review: m._review || null};
+  const last = S.last = {text, ids: atts.map(a => a.id), el: m, review: m._review || null, files: files.map(f => f.id)};
   markLast(); startAi(null);
   try {
-    const r = await api().edit(from, text, last.ids, last.review);
+    const r = await api().edit(from, text, last.ids, last.review, ...(files.length ? [last.files] : []));
     if (r && r.error) app.onError(r.error, false);
     else if (r && r.turn) m.dataset.turn = r.turn;
   } catch (e) { app.onError('Ошибка связи с программой: ' + e, true); }
@@ -1629,7 +1656,7 @@ async function regenMsg(m, b){
   const below = laterMsgs(m);
   if (below.length && !confirmTap(b, 'Ответить заново? Всё ниже удалится')) return;
   const um = prevUser(m);  // если ответ не получится, «Повторить» спросит этот же вопрос
-  S.last = um ? {text: um._text || '', ids: (um._atts || []).map(a => a.id), el: um, review: um._review || null,
+  S.last = um ? {text: um._text || '', ids: (um._atts || []).map(a => a.id), el: um, review: um._review || null, files: (um._files || []).map(f => f.id),
                  progress: um.classList.contains('progress')} : null;
   below.forEach(x => x.remove());
   if (S.editing && !document.contains(S.editing)) S.editing = null;
@@ -1679,6 +1706,13 @@ log.addEventListener('click', e => {
   else if (k === 'copy') copyMsg(m, b);
   else if (k === 'check') recheckMsg(m);
 });
+async function openLink(e){  // ссылка в ответе открывается в браузере: иначе сайт занял бы место самого Репетитора
+  const a = e.target.closest && e.target.closest('a[href]'); if (!a) return;
+  e.preventDefault();
+  const r = api() && await api().open_link(a.href);
+  if (r && r.error) toast(r.error, 4000);
+}
+log.addEventListener('click', openLink); log.addEventListener('auxclick', openLink);
 async function recheckMsg(m){  // подстраховщик проверяет ответ; сам ответ не меняется
   const id = Number(m.dataset.turn); if (!id || !api()) return;
   const r = await api().recheck(id);
@@ -1738,6 +1772,7 @@ function preview(raw){
     .replace(/```[ \t]*(illustrator|jsx|extendscript)[^\n]*\n[\s\S]*$/i, '\n✎ готовлю действие для Illustrator…\n')
     .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*?```/gi, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ схема готова\n' : '\n✎ пометки готовы\n')
     .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*$/i, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ рисую схему…\n' : '\n✎ рисую пометки…\n')
+    .replace(/```[ \t]*file[^\n]*\n[\s\S]*?(```|$)/gi, m => S.space === 'file' ? '\n✎ хочу заглянуть в файл\n' : m)
     .replace(/`{1,3}[A-Za-z]*$/, '')
     .replace(/^\s+/, '');
 }
@@ -1957,6 +1992,8 @@ function wire(root){
     };
     run.onclick = () => execute('');
   });
+  root.querySelectorAll('a[href]').forEach(a => { a.title = a.href; });  // видно, куда она ведёт
+  root.querySelectorAll('.aifile .airun').forEach(b => { b.onclick = () => showInside(b.closest('.aifile')); });
 }
 
 async function send(spoken, review){
@@ -1964,25 +2001,29 @@ async function send(spoken, review){
   if (S.busy && !byVoice){ if (api()) api().stop(); return; }
   if (C.job || C.moving){ toast('Переключаю подключение, попробуй ещё раз через секунду.'); return; }
   let text = byVoice ? spoken.trim() : input.value.trim();
-  const atts = S.atts.slice();
-  if (!text && !atts.length) return;
+  const atts = S.atts.slice(), files = S.files.slice();
+  if (!text && !atts.length && !files.length) return;
+  if (S.reading){
+    if (byVoice){ input.value = (input.value + ' ' + text).trim(); autosize(); }
+    toast('Дочитываю файл, секунду…'); return;
+  }
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
-  if (!text) text = imageOnlyText();
+  if (!text) text = files.length ? lookText(files) : imageOnlyText();
   if (S.editing) cancelEdit(S.editing);
   if (review === undefined) review = S.review;  // кто «стоит», тот и отвечает
-  const m = addUser(text, atts);
+  const m = addUser(text, atts, files);
   setReviewBadge(m, review);
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
   if (!byVoice){ input.value = ''; autosize(); }
-  S.atts = []; renderAtts();
-  S.last = {text, ids: atts.map(a => a.id), el: m, review: m._review};
+  S.atts = []; S.files = []; renderAtts();
+  S.last = {text, ids: atts.map(a => a.id), el: m, review: m._review, files: files.map(f => f.id)};
   await ask(null);
 }
 async function ask(body){
   startAi(body);
   const last = S.last;
   try {  // «Мой прогресс» программа собирает сама: снимки первой и последней оценки и все оценки
-    const r = last.progress ? await api().progress() : await api().send(last.text, last.ids, last.review || null);
+    const r = last.progress ? await api().progress() : await api().send(last.text, last.ids, last.review || null, ...(last.files && last.files.length ? [last.files] : []));
     if (r && r.error) app.onError(r.error, false);
     else if (r && r.turn && last.el){
       last.el.dataset.turn = r.turn;
@@ -2399,17 +2440,10 @@ $('#sSave').onclick = async () => {
   }
   const r = await api().save_settings(d);
   if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
-  if (r.program && r.program !== S.info.program){
-    drafts.set(S.info.program, {text: input.value, atts: S.atts});
-    const draft = drafts.get(r.program);
-    drafts.delete(r.program);
-    input.value = draft ? draft.text : '';
-    S.atts = draft ? draft.atts : [];
-    S.pending = null;
-    renderAtts(); autosize(); updateSend();
-  }
+  if (r.chat) leaveSpace();  // вернулись к вопросам своего раздела
+  if (r.program && r.program !== S.info.program){ keepDraft(S.info.program); takeDraft(r.program); S.pending = null; }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
-  if (r.chat){ leaveJournal(); renderChat(r.chat); }  // вернулись к вопросам своего раздела
+  if (r.chat) renderChat(r.chat);
 };
 $('#sChatMemoryClear').onclick = () => {
   $('#sChatMemoryText').value = '';
@@ -2580,13 +2614,18 @@ input.addEventListener('input', () => { autosize(); updateSend(); });
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();
-  leaveJournal(); clearChat(); toast('Начали новый разговор');
+  leaveSpace(); clearChat(); toast('Начали новый разговор');
 };
 function clearChat(){
   S.editing = null; S.afterStop = null; S.last = null;
-  log.innerHTML = ''; log.appendChild(emptyEl()); applyHint();
+  blankLog();
 }
-function emptyEl(){  // пустая лента: подсказка для обычного разговора или для журнала
+function blankLog(){  // лента без сообщений; вверху разговора о файле карточка с оценкой
+  log.innerHTML = ''; if (S.space === 'file') log.appendChild(fileTop());
+  log.appendChild(emptyEl()); applyHint();
+}
+function emptyEl(){  // пустая лента: подсказка для обычного разговора, для журнала или для разговора о файле
+  if (S.space === 'file') return fileEmpty();
   if (S.space !== 'journal') return emptyTpl.cloneNode(true);
   const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty';
   const all = S.journal && S.journal.kind === 'progress_all';
@@ -2606,7 +2645,7 @@ function renderChat(chat){  // разговор из истории: вопро�
   let review = null;
   msgs.forEach(x => {
     if (x.role === 'user'){
-      const m = addUser(x.text, x.atts || []);
+      const m = addUser(x.text, x.atts || [], x.files);
       m.dataset.turn = x.turn; setReviewBadge(m, x.review); review = x.review || null;
       if (x.kind){ m.classList.add('progress'); dropEdit(m); }
     } else {
@@ -2678,9 +2717,9 @@ async function openHistory(){
     const row = document.createElement('div'); row.className = 'hitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
     row.innerHTML = '<div class="hx"><div class="ht"></div><div class="hm"></div></div>';
     row.querySelector('.ht').textContent = it.title || 'Разговор';
-    const prog = {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
+    const prog = it.kind === 'file' ? 'о файлах' : {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
     row.querySelector('.hm').textContent = whenText(it.updated) + ' · ' + plural(it.count, 'сообщение', 'сообщения', 'сообщений')
-      + (it.images ? ' · ' + plural(it.images, 'снимок', 'снимка', 'снимков') : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
+      + (it.images ? ' · ' + (it.kind === 'file' ? plural(it.images, 'картинка', 'картинки', 'картинок') : plural(it.images, 'снимок', 'снимка', 'снимков')) : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
     const del = actsEl(['del'], false).firstChild; del.title = 'Удалить этот разговор'; row.appendChild(del);
     del.onclick = async e => {
       e.stopPropagation();
@@ -2688,15 +2727,15 @@ async function openHistory(){
       const d = await api().history_delete(it.id);
       if (d && d.error){ toast(d.error, 4000); return; }
       row.remove();
-      if (d && d.current){ clearChat(); toast('Разговор удалён, начали новый'); } else toast('Разговор удалён');
+      if (d && d.chat){ leaveSpace(); renderChat(d.chat); toast('Разговор удалён, вернулись к вопросам'); }
+      else if (d && d.current){ clearChat(); toast('Разговор удалён, начали новый'); } else toast('Разговор удалён');
       if (!list.querySelector('.hitem')) openHistory();
     };
     row.onclick = async () => {
       const o = await api().history_open(it.id);
       if (o && o.error){ toast(o.error, 4500); return; }
-      const fromJournal = S.space === 'journal';
-      leaveJournal();
-      if (!o.same || fromJournal) renderChat(o.chat);
+      if (o.chat.space === 'file'){ if (!o.same) enterFile(o.chat); }
+      else { const elsewhere = S.space !== 'chat'; leaveSpace(); if (!o.same || elsewhere) renderChat(o.chat); }
       closeHistory();
     };
     list.appendChild(row);
@@ -2716,7 +2755,7 @@ $('#hClear').onclick = async () => {
   b.dataset.armed = ''; b.textContent = 'Удалить все';
   const r = await api().history_clear();
   if (r && r.error){ toast(r.error, 4000); return; }
-  if (r && r.current) clearChat();
+  if (r && r.chat){ leaveSpace(); renderChat(r.chat); } else if (r && r.current) clearChat();
   toast('История очищена'); openHistory();
 };
 /* ---------- журналы оценок ---------- */
@@ -2736,17 +2775,27 @@ function setJournal(j){  // полоска над лентой: какая ра�
     : 'Как работа менялась с первой оценки: что стало лучше и что осталось';
 }
 function enterJournal(chat){
-  S.space = 'journal'; S.journal = null;
+  leaveSpace();
+  S.space = 'journal';
   setJournal(chat && chat.journal);
   $('#jbar').hidden = false;
   input.placeholder = S.journal.kind === 'progress_all' ? 'Спроси про свой прогресс…' : 'Спроси про эту работу…';
   renderChat(chat);
 }
-function leaveJournal(){
-  if (S.space !== 'journal') return;
-  S.space = 'chat'; S.journal = null;
-  $('#jbar').hidden = true;
+function leaveSpace(){  // из журнала или разговора о файле: дальше обычные вопросы
+  if (S.space === 'chat') return;
+  if (S.space === 'file'){ keepDraft(fileKey()); takeDraft('chat'); }  // у разговора о файле свой недописанный вопрос
+  S.space = 'chat'; S.journal = S.file = null; delete document.body.dataset.space;
+  $('#jbar').hidden = $('#fbar').hidden = true;
   input.placeholder = PLACEHOLDER;
+  renderStanding();
+}
+async function backToChat(){  // «← Вопросы»
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  if (!api()) return;
+  const r = await api().space_chat();
+  if (r && r.error){ toast(r.error, 4000); return; }
+  leaveSpace(); renderChat(r.chat);
 }
 function actButton(kind, title){
   const b = document.createElement('button'); b.type = 'button'; b.className = 'act'; b.dataset.act = kind;
@@ -2795,7 +2844,7 @@ function journalRow(it, items, all){
     if (!confirmTap(del, 'Удалить?')) return;
     const d = await api().journal_delete(it.id);
     if (d && d.error){ toast(d.error, 4000); return; }
-    if (d && d.current){ leaveJournal(); renderChat(d.chat); toast('Журнал удалён, вернулись к вопросам'); } else toast('Журнал удалён');
+    if (d && d.current){ leaveSpace(); renderChat(d.chat); toast('Журнал удалён, вернулись к вопросам'); } else toast('Журнал удалён');
     openJournals();
   };
   acts.appendChild(del);
@@ -2880,13 +2929,7 @@ $('#jTitle').onclick = openJournals;
 $('#jClose').onclick = closeJournals;
 $('#jour').addEventListener('click', e => { if (e.target.id === 'jour') closeJournals(); });
 $('#jProgress').onclick = myProgress;
-$('#jBack').onclick = async () => {
-  if (S.busy){ toast('Подожди, пока я договорю'); return; }
-  if (!api()) return;
-  const r = await api().space_chat();
-  if (r && r.error){ toast(r.error, 4000); return; }
-  leaveJournal(); renderChat(r.chat);
-};
+$('#jBack').onclick = backToChat;
 $('#jAll').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   const o = await api().journal_open_all();
@@ -3114,144 +3157,13 @@ $('#qBin').onclick = async () => {
   if (S.cleanDue) { await purgeItems(S.cleanDue.ids); toast('Отправлено в Корзину. Место освободится, когда её очистят.', 4000); }
 };
 
-/* ---------- Советчик по файлам ---------- */
-// Сразу видно, что скажет модуль безопасности; мнения моделей приходят по одному в app.advItem.
-const ADV = {job: null, items: [], res: [], token: null};
-const VTITLE = {delete_ok: 'Смело удаляй', quarantine: 'Можно, но через карантин', keep: 'Лучше не трогать', never: 'Ни в коем случае'};
-function openAdv(){ $('#adv').classList.add('open'); closeCleanMenu(); if (!ADV.items.length) $('#advSum').hidden = true; }
-async function closeAdv(){ $('#adv').classList.remove('open'); if ($('#adv').classList.contains('over')) SWF.back(); if (ADV.job && api()) await api().adv_stop(ADV.job); }
-$('#advClose').onclick = closeAdv;
-$('#adv').addEventListener('click', e => { if (e.target.id === 'adv') closeAdv(); });
-async function advPick(kind){
-  const r = await api().clean_pick(kind);
-  if (r.error){ toast(r.error, 5000); return; }
-  if (r.paths && r.paths.length) advStart(r.paths);
-}
-$('#advFile').onclick = () => advPick('file');
-$('#advDir').onclick = () => advPick('folder');
-app.advOpen = paths => { openAdv(); advStart(paths); };
 app.toast = (text, ms) => toast(text, ms || 4000);
 app.onRecheck = (turn, r) => {  // итог перепроверки ответа подстраховщиком
   const m = document.querySelector('.msg.ai[data-turn="' + turn + '"]');
   if (m) renderCheck(m, r);
 };
 app.dropDone = () => { dragDepth = 0; document.body.classList.remove('dropping', 'advdrop'); };
-async function advStart(paths){
-  if (!api()) return;
-  if (paths.length > 15) toast('Разберу первые 15: так быстрее и дешевле.', 4000);
-  if (ADV.job) await api().adv_stop(ADV.job);
-  const r = await api().adv_start(paths.slice(0, 15));
-  if (r.error){ toast(r.error, 5000); return; }
-  Object.assign(ADV, {job: r.job, items: r.items, res: r.items.map(() => null), token: r.token});
-  advRender();
-}
-app.advItem = (job, i, r) => {
-  if (job !== ADV.job || !ADV.items[i]) return;
-  if (r.size != null){  // настоящий размер из досье (у запрещённого места проверка его не считала)
-    Object.assign(ADV.items[i], {size: r.size, files: r.files, size_partial: !!r.size_partial, measured: true});
-  }
-  if (r.state === 'thinking') ADV.res[i] = Object.assign({}, ADV.res[i] || {}, {thinking: true});
-  else ADV.res[i] = r;
-  advRenderOne(i); advSummary();
-};
-function advSummary(){
-  const box = $('#advSum'); box.innerHTML = '';
-  box.hidden = ADV.items.length < 2;
-  ADV.items.forEach((it, i) => {
-    const r = ADV.res[i], v = !it.ok ? 'never' : r && r.final ? r.final.verdict : '';
-    const row = document.createElement('button'); row.type = 'button'; row.className = 'asrow';
-    row.innerHTML = '<b></b><span class="vtag"></span>';
-    row.querySelector('b').textContent = (it.is_dir ? '📁 ' : '📄 ') + it.name;
-    const tag = row.querySelector('.vtag'); tag.textContent = v ? VTITLE[v] : (r && r.error ? 'ошибка' : 'думаю…'); if (v) tag.classList.add(v);
-    row.onclick = () => { const c = document.querySelector('.acard[data-i="' + i + '"]'); c && c.scrollIntoView({behavior: 'smooth', block: 'start'}); };
-    box.appendChild(row);
-  });
-}
-function advRender(){
-  const list = $('#advList'); list.innerHTML = '';
-  ADV.items.forEach((it, i) => { const c = document.createElement('div'); c.className = 'acard'; c.dataset.i = i; list.appendChild(c); advRenderOne(i); });
-  advSummary();
-}
 function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-function advRenderOne(i){
-  const c = document.querySelector('.acard[data-i="' + i + '"]'); if (!c) return;
-  const it = ADV.items[i], r = ADV.res[i] || {}; c.innerHTML = '';
-  c.appendChild(el('div', 'an', (it.is_dir ? '📁 ' : '📄 ') + it.name));
-  const szText = (!it.ok && !it.measured) ? 'размер считается…'  // запрещённое место: размер считает досье
-    : (it.size_partial ? 'не меньше ' : '') + bytesText(it.size) + (it.is_dir ? ', ' + (it.size_partial ? 'больше ' : '')
-      + plural(it.files || 0, 'файл', 'файла', 'файлов') : '');
-  c.appendChild(el('div', 'am', [it.folder, szText].filter(Boolean).join(' · ')));
-  if (!it.ok){
-    c.appendChild(el('span', 'vplate never', VTITLE.never));
-    c.appendChild(el('div', 'abad', 'Модуль безопасности: ' + it.reason));
-    if (it.advice) c.appendChild(el('div', 'awarn', it.advice));
-  }
-  if (r.thinking || (!r.final && !r.error)){
-    const p = el('span', 'vplate wait'); p.innerHTML = '<span class="athink"></span>'; p.appendChild(document.createTextNode(r.thinking ? 'Советчик думает…' : 'Собираю досье…'));
-    c.appendChild(p);
-  }
-  if (r.error && !r.thinking) c.appendChild(el('div', 'abad', r.error));
-  if (!r.thinking) (r.notes || []).forEach(n => c.appendChild(el('div', 'awarn', n)));  // например, ответила основная модель
-  const a = r.advice, g = r.guard, f = r.final;
-  if (a && f && !r.thinking){
-    if (it.ok) c.appendChild(el('span', 'vplate ' + f.verdict, f.title));
-    [['Что это', a.what_is_it], ['Почему оно здесь', a.why_here], ['Если удалить', a.if_deleted]].forEach(([h, t]) => {
-      if (!t) return; const p = el('p'); p.appendChild(el('b', '', h)); p.appendChild(document.createTextNode(t)); c.appendChild(p);
-    });
-    c.appendChild(el('div', 'am', 'Советчик: ' + VTITLE[a.verdict] + ', уверенность ' + Math.round(a.confidence * 100) + '%'));
-    if (g){
-      const box = el('div', 'ag');
-      box.appendChild(el('div', '', 'Подстраховщик: ' + (g.agree && g.verdict === a.verdict ? 'согласен' : 'думает иначе, «' + VTITLE[g.verdict] + '»')
-        + ', уверенность ' + Math.round(g.confidence * 100) + '%'));
-      if (g.issues.length){ const ul = el('ul'); g.issues.forEach(x => ul.appendChild(el('li', '', x))); box.appendChild(ul); }
-      c.appendChild(box);
-    }
-    if (f.disagree) c.appendChild(el('div', 'awarn', 'Мнения разошлись, поэтому итог по более осторожному.'));
-    if (f.low_confidence) c.appendChild(el('div', 'awarn', 'Обе модели не уверены, поэтому удалить не предлагаю. Можно показать содержимое или спросить ещё.'));
-    if (it.locked && it.locked.length) c.appendChild(el('div', 'abad', 'Сейчас открыт: ' + it.locked.join(', ') + '.'));
-  }
-  const acts = el('div', 'aacts');
-  const btn = (text, fn, cls) => { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), text); b.type = 'button'; b.onclick = fn; acts.appendChild(b); return b; };
-  if (f && !r.thinking && it.ok && !c.classList.contains('done')){
-    if (f.can_trash && it.can_trash) btn('В Корзину', () => advAct(i, 'trash'));
-    if (f.can_quarantine && it.can_quarantine) btn('В карантин', () => advAct(i, 'quarantine'), f.verdict === 'quarantine' ? 'hl' : '');
-  }
-  btn('Открыть папку', () => api().clean_reveal(it.real || it.path));
-  if ((f || r.error) && !r.thinking){
-    btn('Спросить ещё', () => { const m = c.querySelector('.amore'); m.hidden = !m.hidden; if (!m.hidden) m.querySelector('input').focus(); });
-    if (!it.is_dir && it.ok) btn('Показать ИИ содержимое', () => advMore(i, '', true), a && a.need_content ? 'hl' : '');
-    if (a) btn('🔊', () => api().adv_speak([f.title, a.what_is_it, a.why_here, a.if_deleted].filter(Boolean).join('. ')).then(x => x && x.error && toast(x.error, 4000)));
-  }
-  c.appendChild(acts);
-  const more = el('div', 'amore'); more.hidden = true;
-  const inp = el('input'); inp.placeholder = 'Например: а это не от игры?'; more.appendChild(inp);
-  const go = el('button', 'btn', 'Спросить'); go.type = 'button'; more.appendChild(go);
-  const ask = () => { const q = inp.value.trim(); if (q) advMore(i, q, false); };
-  go.onclick = ask; inp.onkeydown = e => { if (e.key === 'Enter') ask(); };
-  c.appendChild(more);
-  if (r.spent && (r.spent.in || r.spent.out)) c.appendChild(el('div', 'aspent', 'Ушло токенов: ' + (r.spent.in + r.spent.out)
-    + (r.spent.cost != null ? ', примерно ' + String(r.spent.cost.toFixed(r.spent.cost < 1 ? 3 : 2)).replace('.', ',') + ' ' + r.spent.currency : '')));
-  if (r.sent){
-    const d = el('details'); d.appendChild(el('summary', '', 'Что отправлено'));
-    d.appendChild(el('pre', '', JSON.stringify(r.sent.dossier, null, 1)
-      + (r.sent.content === 'text' ? '\n\nСодержимое:\n' + r.sent.content_text : r.sent.content === 'image' ? '\n\nСодержимое: картинка' : '')
-      + (r.sent.question ? '\n\nВопрос: ' + r.sent.question : '')));
-    c.appendChild(d);
-  }
-}
-async function advMore(i, q, content){
-  const r = await api().adv_more(ADV.job, i, q, content);
-  if (r.error) toast(r.error, 5000);
-}
-async function advAct(i, action){
-  const it = ADV.items[i];
-  const plan = await api().clean_check([it.real || it.path]);  // свежая проверка: с разбора могло пройти время
-  if (plan.error){ toast(plan.error, 5000); return; }
-  CLEAN.after = res => { if (res && res.done){ const c = document.querySelector('.acard[data-i="' + i + '"]'); c && c.classList.add('done'); advRenderOne(i); }
-                         $('#adv').classList.add('open'); };
-  showAsk(plan);
-  if (action === 'quarantine'){ CLEAN.only = 'quarantine'; askButtons(); }
-}
 async function shellSync(on){
   if (!api() || !api().shell_menu) return;
   const r = await api().shell_menu(on === undefined ? null : on);
@@ -4080,7 +3992,9 @@ document.addEventListener('keydown', e => {
   }
 });
 document.addEventListener('paste', async e => {
-  const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile());
+  const all = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file');
+  const files = all.filter(i => i.type.startsWith('image/')).map(i => i.getAsFile());
+  if (all.length && !files.length && S.space === 'file') toast('Такой файл приложи скрепкой внизу или перетащи сюда', 4500);
   if (!files.length) return;
   e.preventDefault();
   const box = e.target.closest && e.target.closest('.editbox');
@@ -4092,17 +4006,20 @@ document.addEventListener('paste', async e => {
   }
 });
 let dragDepth = 0;
-document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dropping'); });
+// файл сюда копируется: без этой пометки Windows обещала бы «Переместить»
+const asCopy = e => { e.preventDefault(); const d = e.dataTransfer; if (d && !/^(link|move|linkMove)$/.test(d.effectAllowed)) d.dropEffect = 'copy'; };
+document.addEventListener('dragenter', e => { asCopy(e); dragDepth++; document.body.classList.add('dropping'); });
 document.addEventListener('dragleave', () => { if (--dragDepth <= 0){ dragDepth = 0; document.body.classList.remove('dropping'); } });
-document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('dragover', asCopy);
 document.addEventListener('dragover', e => {  // файлы из Проводника: показать две зоны
   const files = e.dataTransfer && [...(e.dataTransfer.types || [])].indexOf('Files') >= 0;
-  document.body.classList.toggle('advdrop', !!(files && S.info.cleanup));
-  $('#advDrop').classList.toggle('hot', !!(e.target.closest && e.target.closest('#advDrop')));
+  document.body.classList.toggle('advdrop', !!(files && (S.info.cleanup || S.space === 'file')));
+  $('#advDrop').hidden = !S.info.cleanup;
+  document.querySelectorAll('.dz').forEach(z => z.classList.toggle('hot', z.contains(e.target)));
 });
 document.addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping', 'advdrop');
-  if (e.target.closest && e.target.closest('#advDrop')) return;  // эту зону ловит Python: там полные пути
+  if (e.target.closest && e.target.closest('#advDrop, #dzFile')) return;  // эти зоны ловит Python: там полные пути
   addFiles([...(e.dataTransfer?.files || [])], 'картинка из файла');
 });
 
@@ -4132,7 +4049,7 @@ RATE.strict.free = 'Прямо и по делу: сначала ответ, бе
 RATE.soft.free = 'Спокойно и бережно: отметит хорошее и мягко подскажет, что улучшить.';
 RATE.loving.free = 'Ласково и с заботой, с тёплыми словами и верой в тебя.';
 RATE.fan.free = 'С восторгом от твоих идей, но сначала полезный ответ.';
-const rateWorks = () => S.info.rate_work !== false;  // false: кнопка только выбирает, кто отвечает
+const rateWorks = () => S.info.rate_work !== false && S.space !== 'file';  // false: кнопка только выбирает, кто отвечает
 // названия ролей в роде, в котором репетитор говорит о себе
 const roleTitle = mode => { const r = RATE[mode]; return r ? (S.info.gender === 'female' && r.title_f) || r.title : ''; };
 function openRate(){
