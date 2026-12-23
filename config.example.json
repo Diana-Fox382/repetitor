@@ -20,6 +20,8 @@
   "cleanup_tools": null,
   "quarantine_days": 7,
   "swipe_undo_seconds": 5,
+  "swipe_files_order": "junk",
+  "swipe_files_dirs": "whole",
   "swipe_subfolders": false,
   "swipe_sound": false,
   "swipe_order": "name",

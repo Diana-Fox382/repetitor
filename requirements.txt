@@ -4,3 +4,4 @@ Pillow>=10.0
 requests>=2.31
 Markdown>=3.5
 pillow-heif>=0.16
+pypdfium2>=4.30

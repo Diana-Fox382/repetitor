@@ -1,0 +1,71 @@
+/* Свайпалка для файлов: стартовое окно с быстрыми папками и карточка. Кнопки, полосы и пометки общие с фото
+   (index.html и themes.css), здесь только своё: «лист бумаги» для текста и таблиц, список файлов, строки под карточкой. */
+#swfStart{position:fixed;inset:0;z-index:30;display:none;align-items:flex-start;justify-content:center;padding:28px 12px;overflow:auto;background:rgba(12,11,12,.78)}
+#swfStart.open{display:flex}
+#swfPlaces{display:grid;gap:8px;margin:12px 0 14px}
+#swfPlaces:empty{display:none}
+.btn.swplace{display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;text-align:left;white-space:normal}
+.swplace i{flex:none;font-style:normal;font-size:24px;line-height:1}
+.swplace span{min-width:0}
+.swplace b{display:block;font-size:14px;font-weight:600}
+.swplace small{display:block;font-size:12px;font-weight:400;opacity:.82}
+.btn.swplace:disabled{opacity:.5;cursor:default}
+#adv.over{z-index:37}  /* советчик, открытый с карточки, ложится поверх Свайпалки */
+
+/* размер карточки считается от сцены, а не от окна: строк под ней бывает и две, и четыре */
+#swipe[data-mode=file] .swstage{container-type:size}
+#swipe[data-mode=file] .swcard img:not(.swfico),#swipe[data-mode=file] .swcard video{max-width:calc(100cqw - 24px);max-height:calc(100cqh - 24px)}
+#swipe[data-mode=file] .swcard[data-ext=svg] img{width:min(460px,72cqw);padding:18px;background:#fff}
+#swipe[data-mode=file] .swname{min-height:84px;padding:2px 14px 4px;line-height:1.45;word-break:normal;overflow-wrap:anywhere}
+#swipe[data-mode=file] #swAnal{flex:1 1 100%}  /* «Нашлось: …» своей строкой, а не столбиком сбоку */
+#swipe[data-mode=file] #swAnal:empty{display:none}
+#swipe[data-mode=file] .swbar{row-gap:3px}
+#swipe[data-mode=file] .swname:empty{min-height:0;padding:0}
+#swipe[data-mode=file] .swname>*{max-width:640px;margin:0 auto}
+.swfname b{color:var(--text);font-weight:600;font-size:13px}
+.swfnote{color:var(--text)}
+.swfacts{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 16px;padding-top:3px}
+.swfacts .qlink{text-decoration:underline;text-underline-offset:3px}
+
+/* лист бумаги: светлый во всех темах, как и страница PDF */
+.swpaper{box-sizing:border-box;width:min(560px,calc(100cqw - 24px));max-height:calc(100cqh - 24px);margin:0;padding:20px 22px;overflow:hidden;border-radius:12px;background:#fbfaf7;color:#1d1a22;
+  box-shadow:0 14px 40px rgba(0,0,0,.35);font:13px/1.55 inherit;font-family:inherit;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;user-select:none}
+.swpaper.long{-webkit-mask:linear-gradient(#000 calc(100% - 46px),transparent);mask:linear-gradient(#000 calc(100% - 46px),transparent)}
+.swpaper.sheet{padding:0;width:auto;max-width:calc(100cqw - 24px);white-space:normal}
+.sheet table{border-collapse:collapse;font-size:12.5px}
+.sheet td{max-width:190px;padding:5px 10px;border:1px solid #ddd8cd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet td.num{text-align:right;font-variant-numeric:tabular-nums}
+.sheet tr:first-child td{background:#efebe1;font-weight:600}
+
+/* что внутри архива или папки */
+.swflist{box-sizing:border-box;width:min(460px,calc(100cqw - 24px));max-height:calc(100cqh - 24px);padding:12px 14px;overflow:hidden;border-radius:14px;border:1px solid var(--line);background:var(--panel);
+  color:var(--text);font-size:13px;user-select:none}
+.swfroot{padding:0 0 7px;margin-bottom:5px;border-bottom:1px solid var(--line);font-weight:600;overflow-wrap:anywhere}
+.swfrow{display:flex;align-items:baseline;gap:9px;padding:2.5px 0}
+.swfrow i{flex:none;font-style:normal}
+.swfrow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swfrow small,.swfmore{flex:none;color:var(--muted);font-size:12px}
+.swfmore{padding-top:5px}
+
+/* значок: программа, ярлык, звук и всё, что внутри не показать */
+#swipe[data-mode=file] .swicon{width:min(360px,calc(100cqw - 24px));box-sizing:border-box;padding:30px 20px;background:var(--panel)}
+#swipe[data-mode=file] .swicon b{display:block;color:var(--text);font-size:14px;font-weight:600}
+.swcard .swfico{width:96px;height:96px;margin:0 auto 12px;object-fit:contain;border-radius:0;box-shadow:none;background:none;image-rendering:auto}
+.swfline{margin-top:5px;overflow-wrap:anywhere}
+.swicon audio{width:100%;margin-top:16px}
+html[data-theme="classic"] .swicon audio{color-scheme:dark}
+@container (max-height:270px){  /* самое низкое окно: значок поменьше, иначе не видно, что это за программа */
+  #swipe[data-mode=file] .swicon{padding:12px 16px}
+  #swipe[data-mode=file] .swicon i{font-size:34px;margin-bottom:4px}
+  .swcard .swfico{width:52px;height:52px;margin-bottom:6px}
+  .swfline{margin-top:1px}
+  .swicon audio{margin-top:8px}
+}
+#swipe[data-mode=file] .swbtns .btn{white-space:nowrap}
+
+/* темы: у светлых --panel это цвет шапки или фона, поэтому карточке нужна своя поверхность */
+html[data-theme^="soft"] .swflist,html[data-theme^="soft"] #swipe[data-mode=file] .swicon{border:0;border-radius:22px;background:var(--surface);box-shadow:var(--out)}
+html[data-theme^="soft"] .swfroot,html[data-theme="clay"] .swfroot{border-color:color-mix(in srgb,var(--muted) 26%,transparent)}
+html[data-theme="clay"] .swflist,html[data-theme="clay"] #swipe[data-mode=file] .swicon{border:0;border-radius:22px;background:var(--cream);box-shadow:var(--slab)}
+html[data-theme="sis"] #swipe[data-mode=file]{background:rgba(5,1,2,.95)}  /* строк под карточкой много: чат сквозь них мешал бы читать */
+html[data-theme="sis"] .swpaper,html[data-theme="sis"] .swflist,html[data-theme="sis"] #swipe[data-mode=file] .swicon{border-radius:0}

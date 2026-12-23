@@ -309,6 +309,8 @@ DEFAULTS: dict = {
     "cleanup_tools": None,           # уборка диска (кнопка с метлой): None = в 1С нет, в остальных режимах да
     "quarantine_days": 7,            # через сколько дней спросить про карантин: ничего не сломалось?
     "swipe_undo_seconds": 5,         # Свайпалка: сколько секунд висит плашка «Удалено · Отменить»
+    "swipe_files_order": "junk",     # Свайпалка для файлов: порядок (junk «сначала мусор», kinds, old, size, name)
+    "swipe_files_dirs": "whole",     # Свайпалка для файлов: папки внутри (whole одной карточкой, inside разбирать, no не показывать)
     "swipe_subfolders": False,       # Свайпалка: брать ли фото из подпапок
     "swipe_sound": False,            # Свайпалка: видео со звуком (кнопка «Звук» и клавиша M)
     "swipe_order": "name",           # Свайпалка: порядок (name, junk «сначала мусор», months, size)

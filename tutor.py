@@ -105,6 +105,7 @@ try:
     import shellmenu
     import spend
     import swipe
+    import swipe_files
     import speech_text
     import updates
     import viewwatch
@@ -152,7 +153,7 @@ class Api:
         self._ps_confirmation = None
         self._mouse_running = False
         self._answer_gen = 0        # номер последнего начатого ответа
-        self._cleaner = None
+        self._cleaner = None        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
         self._drop_hooked = False
         self._pending_ask: list[str] = []
         self._relocator = None  # перенос со ссылкой: журнал relocations.json
@@ -163,7 +164,8 @@ class Api:
         self._mover = {"running": False, "stop": threading.Event(), "last": None, "data": None, "reuse": False}
         self._adv: dict = {}        # советчик по файлам: открытые разборы (номер -> пути, досье, ответы)
         self._adv_lock = threading.Lock()
-        self._swiper = None         # Свайпалка: открытая папка с фото        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
+        self._swipers = {}          # Свайпалка: отдельно для фото (photo) и для файлов (file)
+        self._swipe_mode = "photo"  # какая из них сейчас открыта
         self._config_lock = threading.RLock()
         self._cfg = core.load_config(CONFIG_PATH)
         self._prompt = ""
@@ -1816,6 +1818,8 @@ class Api:
             "journals": self._journals_on(),
             "cleanup": self._cleanup_on(),
             "swipe_undo_seconds": _clamp(self._cfg.get("swipe_undo_seconds", 5), 1, 60, 5, int),
+            "swipe_files_order": self._swipe_files_cfg("order"),
+            "swipe_files_dirs": self._swipe_files_cfg("dirs"),
             "swipe_subfolders": bool(self._cfg.get("swipe_subfolders", False)),
             "swipe_order": self._cfg.get("swipe_order") if self._cfg.get("swipe_order") in swipe.ORDERS else "name",
             "swipe_sound": bool(self._cfg.get("swipe_sound", False)),
@@ -2694,13 +2698,32 @@ class Api:
             return {"ok": True}
 
     # ------------------------------------------------------------ Свайпалка (этап 2 уборки; порядок показа: её этап 2)
-    def _swipe(self) -> "swipe.Swiper":
-        if self._swiper is None:
-            self._swiper = swipe.Swiper(swipe.Progress(SWIPE_DIR), TMP_DIR / "swipe", media_port=safe_port,
-                                        notify=self._js)  # ход разбора «мусора» и готовый порядок
-        return self._swiper
+    def _swipe(self, mode: str = "") -> "swipe.Swiper":
+        """Открытая Свайпалка. mode: перейти к фото (photo) или к файлам (file)."""
+        if mode and mode != self._swipe_mode:
+            old = self._swipers.get(self._swipe_mode)
+            if old:
+                old.pause()  # разбор прошлой папки больше не нужен
+            self._swipe_mode = mode
+        mode = self._swipe_mode
+        if mode not in self._swipers:
+            opts = {"media_port": safe_port, "notify": self._js}  # ход разбора «мусора» и готовый порядок
+            self._swipers[mode] = (swipe_files.FileSwiper(SWIPE_DIR, TMP_DIR / "swipe", self._clean(), **opts) if mode == "file"
+                                   else swipe.Swiper(swipe.Progress(SWIPE_DIR), TMP_DIR / "swipe", **opts))
+        return self._swipers[mode]
+
+    def _swipe_files_cfg(self, what: str, value: str = "") -> str:
+        """Порядок (order) и что делать с папками внутри (dirs) у Свайпалки для файлов. value: запомнить новое."""
+        allowed, key = {"order": swipe_files.ORDERS, "dirs": swipe_files.DIRS}[what], "swipe_files_" + what
+        now = self._cfg.get(key) if self._cfg.get(key) in allowed else allowed[0]
+        if value in allowed and value != now:
+            self._cfg[key] = now = value
+            self._save_cfg()
+        return now
 
     def _swipe_order_cfg(self, order: str) -> str:
+        if self._swipe_mode == "file":
+            return self._swipe_files_cfg("order", order)
         order = order if order in swipe.ORDERS else "name"
         if self._cfg.get("swipe_order") != order:
             self._cfg["swipe_order"] = order
@@ -2716,13 +2739,29 @@ class Api:
             return r
         return {"folder": (r.get("paths") or [""])[0]}
 
-    def swipe_open(self, folder: str, subfolders: bool = False, order: str = "") -> dict:
+    def swipe_places(self, dirs: str = "") -> dict:
+        """Кнопки быстрого выбора у Свайпалки для файлов: «Загрузки», «Рабочий стол», «Документы»."""
         block = self._clean_block()
         if block:
             return {"error": block}
-        order = self._swipe_order_cfg(str(order or self._cfg.get("swipe_order") or "name"))
         try:
-            r = self._swipe().open(str(folder or ""), bool(subfolders), order)
+            return {"places": swipe_files.places(SWIPE_DIR, self._clean(), self._swipe_files_cfg("dirs", str(dirs or "")))}
+        except Exception:
+            log.exception("swipe_places")
+            return {"places": []}  # останется «Другая папка…»
+
+    def swipe_open(self, folder: str, subfolders=False, order: str = "", mode: str = "photo") -> dict:
+        """Открыть папку. У фото subfolders: брать ли из подпапок; у файлов: whole, inside или no (swipe_files.DIRS)."""
+        block = self._clean_block()
+        if block:
+            return {"error": block}
+        try:
+            files = mode == "file"
+            sw = self._swipe("file" if files else "photo")
+            if files:
+                r = sw.open(str(folder or ""), self._swipe_files_cfg("dirs", str(subfolders)), self._swipe_order_cfg(str(order or "")))
+                return r if r.get("error") else r | {"counts": sw.counts(), "emoji": {k: v[0] for k, v in swipe_files.KINDS.items()}}
+            r = sw.open(str(folder or ""), bool(subfolders), self._swipe_order_cfg(str(order or self._cfg.get("swipe_order") or "name")))
         except Exception as e:
             log.exception("swipe_open")
             return {"error": f"Папка не открылась: {e}"}
@@ -2751,6 +2790,27 @@ class Api:
             self._cfg["swipe_sound"] = on
             self._save_cfg()
         return {"ok": True, "sound": on}
+
+    def swipe_reveal(self, iid: str) -> dict:
+        """«Показать в папке»: файл в Проводнике."""
+        path = self._swipe("file").path(iid)
+        return self.clean_reveal(path) if path else {"error": "Нет такого файла."}
+
+    def swipe_launch(self, iid: str) -> dict:
+        """«Открыть»: как двойной щелчок. Программы, установщики и скрипты отсюда не запускаются."""
+        sw = self._swipe("file")
+        path = sw.path(iid)
+        if not path or not swipe_files.can_open(os.path.basename(path), sw.items[int(iid)]["kind"]):
+            return {"error": "Такое Репетитор сам не открывает: можно показать в папке."}
+        if not os.path.exists(path):
+            return {"error": "Файла уже нет на этом месте."}
+        if sys.platform != "win32":
+            return {"error": "Это бывает только в Windows."}
+        try:
+            os.startfile(path)  # type: ignore[attr-defined]
+        except OSError as e:
+            return {"error": f"Не открылось: {e.strerror or e}"}
+        return {"ok": True}
 
     def swipe_mark(self, iid: str, mark: str) -> dict:
         return self._swipe().mark(iid, mark)
@@ -3496,8 +3556,8 @@ class Api:
             log.exception("save window state")
 
     def _on_closed(self) -> None:
-        if self._swiper:
-            self._swiper.close()
+        for sw in self._swipers.values():
+            sw.close()
         for t in (self._hotkey, self._voice_hotkey):
             if t:
                 t.stop()
