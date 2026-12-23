@@ -328,7 +328,7 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 #dropZones{position:fixed;inset:0;z-index:60;display:none;gap:10px;padding:14px;pointer-events:none}
 .dropping.advdrop #dropZones{display:flex}
 .dropping.advdrop #log{outline:none}
-.dz{flex:1;display:grid;place-items:center;text-align:center;border-radius:16px;border:2px dashed var(--accent);background:rgba(12,11,12,.72);color:#fff;font-size:15px;font-weight:600;padding:16px;pointer-events:auto}
+.dz{flex:1;display:grid;place-items:center;align-content:center;text-align:center;border-radius:16px;border:2px dashed var(--accent);background:rgba(12,11,12,.86);color:#fff;font-size:15px;font-weight:600;padding:16px;pointer-events:auto}
 .dz small{display:block;font-weight:400;font-size:12px;opacity:.8;margin-top:6px}
 .dz.hot{background:rgba(40,36,60,.9)}
 /* Свайпалка */
@@ -3970,14 +3970,16 @@ document.addEventListener('paste', async e => {
   }
 });
 let dragDepth = 0;
-document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dropping'); });
+// файл сюда копируется: без этой пометки Windows обещала бы «Переместить»
+const asCopy = e => { e.preventDefault(); const d = e.dataTransfer; if (d && !/^(link|move|linkMove)$/.test(d.effectAllowed)) d.dropEffect = 'copy'; };
+document.addEventListener('dragenter', e => { asCopy(e); dragDepth++; document.body.classList.add('dropping'); });
 document.addEventListener('dragleave', () => { if (--dragDepth <= 0){ dragDepth = 0; document.body.classList.remove('dropping'); } });
-document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('dragover', asCopy);
 document.addEventListener('dragover', e => {  // файлы из Проводника: показать две зоны
   const files = e.dataTransfer && [...(e.dataTransfer.types || [])].indexOf('Files') >= 0;
   document.body.classList.toggle('advdrop', !!(files && (S.info.cleanup || S.space === 'file')));
   $('#advDrop').hidden = !S.info.cleanup;
-  $('#advDrop').classList.toggle('hot', !!(e.target.closest && e.target.closest('#advDrop')));
+  document.querySelectorAll('.dz').forEach(z => z.classList.toggle('hot', z.contains(e.target)));
 });
 document.addEventListener('drop', e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping', 'advdrop');

@@ -278,13 +278,13 @@ class Api:
     def _adv_drop(self, event) -> None:
         paths = self._dropped(event)
         if paths:
-            self._js("advOpen", paths[:15])
+            self._js("advOpen", paths[:100])   # сколько из них взять, решает окно и говорит об этом
 
     def _file_drop(self, event) -> None:
         """Файл, брошенный в разговор о файле: приложить к вопросу."""
         paths = self._dropped(event)
         if paths:
-            self._js("fileAttach", paths[:FILES_AT_ONCE])
+            self._js("fileAttach", paths[:100])
 
     def _dropped(self, event) -> list:
         files = ((event or {}).get("dataTransfer") or {}).get("files") or []

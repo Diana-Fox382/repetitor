@@ -264,6 +264,15 @@ with sync_playwright() as p:
     api._file_drop({"dataTransfer": {"files": [{"name": "заметка.txt", "pywebviewFullPath": NOTE}]}})
     until(lambda: pg.evaluate("S.files.length") == 1, "dropped")
     check("dropped: it is at the question, the zones are gone", not pg.is_visible("#dzFile") and "заметка.txt" in pg.inner_text("#atts"))
+    effect = pg.evaluate("""() => { const e = new Event('dragover', {bubbles: true, cancelable: true}); e.dataTransfer = {types: ['Files'], effectAllowed: 'copyMove', dropEffect: 'move'};
+        document.querySelector('#dzFile').dispatchEvent(e);
+        const r = [e.dataTransfer.dropEffect, document.querySelector('#dzFile').classList.contains('hot'), document.querySelector('#advDrop').classList.contains('hot')]; app.dropDone(); return r; }""")
+    check("the file is copied, not moved, and the zone under the mouse is lit", effect == ["copy", True, False], effect)
+    many = [put(DL / "много" / f"{i}.txt", "а") for i in range(12)]
+    api._file_drop({"dataTransfer": {"files": [{"name": os.path.basename(x), "pywebviewFullPath": x} for x in many]}})
+    until(lambda: pg.evaluate("S.files.length") == 11, "ten more")
+    check("a dozen dropped at once: ten are taken, and it is said about the rest", "не больше 10" in pg.inner_text("#toast"), pg.inner_text("#toast"))
+    pg.evaluate("S.files = S.files.slice(0, 1); renderAtts()")
     pg.evaluate("""() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'a.docx')); document.dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true})); }""")
     check("Ctrl+V with a file that is not a picture: where to put it is said", "скрепкой" in pg.inner_text("#toast"), pg.inner_text("#toast"))
     check("the button with the stars only chooses who answers here", pg.evaluate("rateWorks()") is False)
