@@ -305,7 +305,7 @@ with sync_playwright() as p:
     start("name")
     pg.click("[data-place=downloads]")
     ready()
-    bad = []
+    bad, see_through = [], []
     for theme in ("classic", "glass", "soft", "soft-mint", "clay", "sis"):
         pg.evaluate("t => { app.setInfo({theme: t}); return document.fonts.ready; }", theme)
         for name in ("krita-setup.exe", "ткани.zip", "заметки.txt", "расходы.csv", "кот (1).jpg", "птицы.wav"):
@@ -314,8 +314,13 @@ with sync_playwright() as p:
                 h = q('#swHint'); return {stage: [s.left, s.top, s.right, s.bottom], card: [c.left, c.top, c.right, c.bottom], hint: h.bottom, page: document.documentElement.scrollWidth}; }""")
             if r["hint"] > 521 or r["page"] > 380 or r["card"][0] < 0 or r["card"][2] > 380 or r["card"][3] - r["card"][1] < 60:
                 bad.append((theme, name, r))
+        alpha = pg.evaluate("""() => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(document.querySelector('#swUndo')).backgroundColor;
+            c.fillRect(0, 0, 1, 1); return c.getImageData(0, 0, 1, 1).data[3]; }""")
+        if alpha < 255:
+            see_through.append((theme, alpha))
         pg.screenshot(path=str(OUT / f"ui_swipe_files_{theme}.png"))
     check("fits the smallest window in every theme", not bad, str(bad[:2]))
+    check("the undo bar lies on the picture and is not see-through in any theme", not see_through, see_through)
     b.close()
 
 check("no page errors", not errs, errs)
