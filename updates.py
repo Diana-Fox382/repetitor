@@ -109,23 +109,49 @@ def repo_of(cfg: dict | None, channel: str = "stable") -> str:
     return repo if valid else DEFAULT_REPO
 
 
+def _notes(raw) -> list[str]:
+    raw = [raw] if isinstance(raw, str) else raw
+    if not isinstance(raw, list):
+        return []
+    return [n.strip()[:300] for n in raw[:100] if isinstance(n, str) and n.strip()][:20]
+
+
+def _releases(raw, latest: str, channel: str) -> list[dict]:
+    """Данные заранее входят в манифест выбранного канала; дерево Git не нужно."""
+    if not isinstance(raw, list):
+        return []
+    ceiling = parse_version(latest)
+    seen = {}
+    for entry in raw[:500]:
+        if not isinstance(entry, dict) or entry.get("channel", channel) != channel:
+            continue
+        version = entry.get("version")
+        if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
+            continue
+        number = parse_version(version)
+        if not any(number) or number > ceiling or number in seen:
+            continue
+        seen[number] = {"version": version, "date": str(entry.get("date") or "")[:20],
+                        "notes": _notes(entry.get("notes"))}
+    # Если манифест неполный, не притворяемся, будто перечислили последний выпуск.
+    if ceiling not in seen:
+        return []
+    return [seen[number] for number in sorted(seen, reverse=True)]
+
+
 def clean_manifest(data, channel: str = "stable") -> dict:
     """Проверяет version.json и не принимает манифест соседнего канала."""
     if not isinstance(data, dict) or not _VERSION_RE.fullmatch(str(data.get("version", ""))):
         raise UpdateError("На GitHub лежит непонятный файл версии.")
     if data.get("channel", "stable") != channel:
         raise UpdateError("Этот файл версии относится к другому каналу обновлений.")
-    notes = data.get("notes") or []
-    if isinstance(notes, str):
-        notes = [notes]
-    if not isinstance(notes, list):
-        notes = []
-    notes = [str(n).strip()[:300] for n in notes if str(n).strip()][:20]
+    notes = _notes(data.get("notes"))
+    releases = _releases(data.get("releases"), str(data["version"]), channel)
     commit = str(data.get("commit") or "").strip().lower()
     if channel == "preview" and not _FULL_SHA_RE.fullmatch(commit):
         raise UpdateError("Тестовый выпуск ещё не готов: в файле версии нет полного SHA коммита.")
     return {"version": str(data["version"]), "date": str(data.get("date") or "")[:20], "notes": notes,
-            "commit": commit if _COMMIT_RE.fullmatch(commit) else "", "channel": channel}
+            "commit": commit if _COMMIT_RE.fullmatch(commit) else "", "channel": channel, "releases": releases}
 
 
 def fetch_manifest(repo: str, timeout: float = 10, get=requests.get, *, channel: str = "stable") -> dict:
@@ -161,7 +187,20 @@ def check(cfg: dict | None, app_dir: Path = APP_DIR, get=requests.get, *, channe
     current = local_info(app_dir)["version"]
     repo = repo_of(cfg, channel)
     remote = fetch_manifest(repo, get=get, channel=channel)
-    return {"available": is_newer(remote["version"], current), "current": current, "repo": repo, **remote}
+    return {"available": is_newer(remote["version"], current), "current": current, "repo": repo, **remote,
+            "releases": [r for r in remote.get("releases", []) if is_newer(r["version"], current)]}
+
+
+def installed_release_notes(result: dict, app_dir: Path = APP_DIR) -> list[dict]:
+    """После установки, включая переход со старой копии, не показываем её выпуски."""
+    before, after = result.get("from"), result.get("to")
+    if not result.get("ok") or not all(isinstance(v, str) and _VERSION_RE.fullmatch(v) for v in (before, after)):
+        return []
+    local = local_info(app_dir)
+    if parse_version(local["version"]) != parse_version(after) or not is_newer(after, before):
+        return []
+    releases = _releases(local.get("releases"), after, local.get("channel", "stable"))
+    return [r for r in releases if is_newer(r["version"], before)]
 
 
 def archive_urls(repo: str, commit: str | None = None, *, channel: str = "stable") -> list[str]:

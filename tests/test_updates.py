@@ -315,7 +315,37 @@ final = json.loads((repo / "version.json").read_text("utf-8"))
 snapshot = json.loads(release.git("show", final["commit"] + ":version.json"))
 check("two commits: snapshot and pointer", log_lines[0].startswith("Выпуск 1.0.1") and log_lines[1] == "Версия 1.0.1", str(log_lines))
 check("pointer names the snapshot with the same version", snapshot["version"] == "1.0.1" and "commit" not in snapshot
-      and final["notes"] == ["Новое"] and release.git("rev-parse", "HEAD~1") == final["commit"])
+      and final["releases"][0]["notes"] == ["Новое"] and release.git("rev-parse", "HEAD~1") == final["commit"])
+
+# The new reader must exclude installed, older, future and foreign-channel entries.
+history = [{"version": "1.5.11", "notes": ["История"]}, {"version": "1.5.10", "notes": ["DeepSeek"]},
+           {"version": "1.5.9", "notes": ["DDTokens"]}, {"version": "1.5.8", "notes": ["Уже установлена"]},
+           {"version": "1.5.9.1", "channel": "preview", "notes": ["Не этот канал"]},
+           {"version": "1.5.10.0", "notes": ["Дубль"]}, {"version": "1.5.12", "notes": ["Будущая"]}]
+folder = WORK / "history_check"
+folder.mkdir()
+(folder / "version.json").write_text('{"version":"1.5.8"}')
+class ManifestResponse:
+    status_code = 200
+    content = json.dumps({"version":"1.5.11","notes":["Совместимость"],"releases":history}).encode()
+offer = updates.check({}, folder, get=lambda *a, **k: ManifestResponse(), channel="stable")
+check("only missed releases, version order and no duplicate", [r["version"] for r in offer["releases"]] == ["1.5.11","1.5.10","1.5.9"])
+(folder / "version.json").write_text('{"version":"1.5.11"}')
+offer = updates.check({}, folder, get=lambda *a, **k: ManifestResponse(), channel="stable")
+check("nothing newer means no release notes", not offer["available"] and not offer["releases"])
+check("legacy manifest without history remains readable", updates.clean_manifest({"version":"1.5.11","notes":["Текст"]})["notes"] == ["Текст"])
+
+(folder / "version.json").write_text(json.dumps({"version":"1.5.11","releases":history}))
+check("after one version only that release is displayed",
+      [r["version"] for r in updates.installed_release_notes({"ok":True,"from":"1.5.10","to":"1.5.11"},folder)] == ["1.5.11"])
+check("after bigger jump exact missed releases",
+      [r["version"] for r in updates.installed_release_notes({"ok":True,"from":"1.5.8","to":"1.5.11"},folder)] ==
+      ["1.5.11","1.5.10","1.5.9"])
+check("stale installer result cannot show notes",
+      not updates.installed_release_notes({"ok":True,"from":"1.5.8","to":"1.5.10"},folder))
+legacy = release.build_manifest({"releases":history[:4]}, "1.5.12", "2026-12-18", ["Лишь 1.5.12"])
+check("legacy input stays restricted to the latest notes", legacy["notes"] == ["Лишь 1.5.12"]
+      and len(legacy["releases"]) == 5)
 
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"\nfails: {fails}")

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Репетитор</title>
+<link id="appFavicon" rel="icon" type="image/png" href="img/repetitor-logo.png">
 <style>
 :root{
   --bg:#1a191b; --panel:#222023; --panel2:#2a272b; --panel3:#332f34; --line:#3c383d;
@@ -18,8 +19,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
 .top{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 14px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none}
-.brand{flex:1;display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
-.brand b{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(213,140,162,.18)}
+.brand{flex:1;min-width:0;display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
+html body .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-logo{display:block;flex:none;object-fit:contain;image-rendering:auto}
+.brand .app-logo{width:48px;height:48px}
 .ib{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--muted);flex:none}
 .ib:hover{background:var(--panel2);color:var(--text)}
 .ib.on{color:var(--accent);background:var(--panel2);border-color:var(--line)}
@@ -39,7 +42,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .thumbs{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 0 6px}
 .thumbs img{display:block;height:74px;max-width:190px;object-fit:cover;border-radius:9px;border:1px solid var(--line);cursor:zoom-in}
 .who{font-size:12px;color:var(--muted);margin:0 0 4px;display:flex;align-items:center;gap:6px}
-.who b{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.who .app-logo{width:16px;height:16px}
 
 .md{overflow-wrap:anywhere}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
@@ -403,8 +406,8 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 .card .sub{margin:0 0 14px;color:var(--muted);font-size:12.5px}
 .f{margin:0 0 11px}
 .f label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
-.f input,.f select{width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;outline:none}
-.f input:focus,.f select:focus{border-color:#5d4c54}
+.f input,.f select,.f textarea{width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;outline:none}
+.f input:focus,.f select:focus,.f textarea:focus{border-color:#5d4c54}
 .f small{display:block;color:var(--muted);font-size:11.5px;margin-top:4px}
 .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .btn{padding:7px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel2)}
@@ -465,6 +468,12 @@ body.frameless:not(.maxed) .rz{display:block}
 body.frameless #log{margin-right:4px}
 html body.frameless .top{position:relative;z-index:35}  /* шапка окна доступна и поверх настроек и картинок */
 @media (max-width:440px){ body.frameless .brand span{display:none} }
+@media (max-width:520px){
+  html body.frameless .top{gap:3px;padding-inline:8px}
+  html body.frameless .top .wctl{gap:3px;margin-left:0;padding-left:4px}
+  html body.frameless .top .ib{width:29px}
+  html body.frameless .top .wb{width:26px}
+}
 
 /* действия с сообщениями: изменить, удалить, ответить заново, озвучить, скопировать */
 .acts{display:flex;gap:2px;margin:4px 0 0;visibility:hidden;opacity:0;transition:opacity .15s,visibility .15s}
@@ -545,6 +554,11 @@ body.voice .act[data-act=speak]{display:grid}
 .qchoices select{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:4px;color:var(--text);background:var(--panel2);font:inherit}
 .conn-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
 .conn-grid .f{min-width:0}
+#sOpenRouter[hidden],#sManualModel[hidden],#sDdtModels[hidden]{display:none!important}
+#sOpenRouter label:not(:first-child),#sDdtModels label:not(:first-child){margin-top:8px}
+#sOrReload{margin-top:7px}
+#sOpenRouter #sOrAll{width:auto;margin:0 5px 0 0;vertical-align:middle}
+#vPresetPanel[hidden]{display:none!important}
 .conn-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .conn-buttons .btn{padding:5px 8px}
 #sConnStatus{min-height:1.4em}
@@ -554,10 +568,11 @@ body.voice .act[data-act=speak]{display:grid}
 </style>
 <link rel="stylesheet" href="themes.css">
 <link rel="stylesheet" href="pixels.css">
+<link rel="stylesheet" href="pomodoro.css">
 </head>
 <body>
 <div class="top">
-  <div class="brand"><b></b><span>Репетитор</span></div>
+  <div class="brand"><img class="app-logo" src="img/repetitor-logo.png" alt=""><span>Репетитор</span></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
   <button class="ib" id="bJour" title="Журналы оценок: у каждой работы свой" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.2"/><path d="M8.6 3.5v17"/><path d="M11.2 15.2l2.2-2.6 1.8 1.6 2.3-3.4"/></svg></button>
   <button class="ib" id="bClean" title="Уборка диска" hidden><svg class="i" viewBox="0 0 24 24"><path d="M16.2 3.2l-4.3 7.6"/><path d="M8.2 11h7.4l1.6 9.4H6.6z"/><path d="M10.4 14.6v5.6M13.4 14.6v5.6"/></svg></button>
@@ -604,6 +619,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="mchip" id="mchip"><span>Пометки сейчас на экране, поверх окна</span><button id="mHide" type="button">Убрать</button></div>
   <div class="mchip cdue" id="qchip"><span id="qText"></span><button id="qBin" type="button">В Корзину</button><button id="qLook" type="button">Посмотреть</button><button id="qLater" type="button" title="Напомнить позже">Позже</button></div>
   <div class="mchip upd" id="uchip"><span id="uText"></span><button id="uNotes" type="button">Что нового</button><button id="uGo" type="button">Обновить</button><button id="uLater" type="button" title="Скрыть до следующего запуска">✕</button></div>
+  <div class="mchip pmask" id="pmAsk" role="status"><span id="pmAskText"></span><button id="pmAskStop" type="button" title="Закончить" aria-label="Закончить">✕</button><div><button class="btn primary" id="pmAskGo" type="button"></button><button id="pmAskMore" type="button">Ещё 5 минут</button></div></div>
   <div class="row">
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     <button class="ib mic" id="bMic" title="Спросить голосом"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
@@ -611,6 +627,7 @@ body.voice .act[data-act=speak]{display:grid}
     <button class="ib" id="bRate" title="Оценить работу" aria-haspopup="true" aria-expanded="false"><svg class="i rico" viewBox="0 0 24 24"><path d="M11 3.8l1.8 4.9 4.9 1.8-4.9 1.8L11 17.2l-1.8-4.9-4.9-1.8 4.9-1.8z"/><path d="M18.2 14.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span class="remo"></span><span class="roff" title="Убрать: дальше отвечает обычный репетитор">✕</span></button>
     <button class="send" id="bSend" title="Отправить (Enter)"></button>
   </div>
+  <div class="under">
   <div class="qconnection" id="qConnection" hidden>
     <button class="qlink" id="qConnectionToggle" type="button" aria-expanded="false" aria-controls="qConnectionChoices">Выбрать модель</button>
     <div class="qchoices" id="qConnectionChoices" hidden>
@@ -618,6 +635,8 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="qModel" aria-label="Модель"></select>
       <button class="qlink" id="qSettings" type="button">Настроить…</button>
     </div>
+  </div>
+  <button class="pmchip" id="bPomo" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 7.6c4.6-2 8.7.9 8.7 5.6 0 4.3-3.6 7.3-8.7 7.3s-8.7-3-8.7-7.3c0-4.7 4.1-7.6 8.7-5.6z"/><path d="M12 7.6V3.8M12 7.6C10.7 5.7 9 5.1 7.1 5.5M12 7.6c1.3-1.9 3-2.5 4.9-2.1"/></svg><span id="pmChip">Помодоро</span></button>
   </div>
   <div class="hint" id="hint"></div>
 </div>
@@ -633,6 +652,31 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="rfoot" id="rateFoot">Можно сначала написать в поле внизу, на что посмотреть, например «брови». Кто выбран, тот и отвечает дальше, можно спросить «как лучше?».</div>
   <div class="rjour" id="rateJour" hidden>Оценка ляжет в журнал этой работы: в следующий раз начну с того, что изменилось.</div>
   <button class="rstop" id="rateOff" type="button" hidden>Убрать, пусть дальше отвечает обычный репетитор</button>
+</div>
+<div class="ratepop pmpop" id="pmPop" role="dialog" aria-label="Помодоро" hidden>
+  <div class="rhead"><b>Помодоро</b><span id="pmToday"></span><button class="qlink" id="pmCog" type="button" aria-expanded="false" aria-controls="pmOpts">Настроить</button></div>
+  <div class="pmface">
+    <div class="pmtime" id="pmTime" role="timer" aria-live="off"></div>
+    <div class="pminfo"><b id="pmPhase"></b><span id="pmSub"></span><div class="pmdots" id="pmDots" role="img"></div></div>
+  </div>
+  <div class="pmbar"><i id="pmBar"></i></div>
+  <div class="pmbtns">
+    <button class="btn primary" id="pmGo" type="button"></button>
+    <button class="btn" id="pmNext" type="button"></button>
+    <button class="btn" id="pmStop" type="button">Закончить</button>
+  </div>
+  <div class="pmopts" id="pmOpts" hidden>
+    <div class="grid2">
+      <div class="f"><label for="pmFocus">Работа, минут</label><input id="pmFocus" type="number" min="1" max="180" data-pm="focus"></div>
+      <div class="f"><label for="pmShort">Перерыв, минут</label><input id="pmShort" type="number" min="1" max="60" data-pm="short"></div>
+      <div class="f"><label for="pmLong">Длинный перерыв, минут</label><input id="pmLong" type="number" min="1" max="120" data-pm="long"></div>
+      <div class="f"><label for="pmEvery">Помидоров до длинного</label><input id="pmEvery" type="number" min="2" max="8" data-pm="every"></div>
+    </div>
+    <div class="f chk"><label><input type="checkbox" data-pm="sound"> Звонок, когда время вышло</label></div>
+    <div class="f chk vonly"><label><input type="checkbox" data-pm="voice"> Сказать вслух</label></div>
+    <div class="f chk"><label><input type="checkbox" data-pm="auto"> Переходить самому, без нажатия</label></div>
+    <div class="rfoot" id="pmNote"></div>
+  </div>
 </div>
 <div id="toast"></div>
 <div id="lb"></div>
@@ -806,13 +850,27 @@ body.voice .act[data-act=speak]{display:grid}
       <p class="sub">Адрес, ключ и модель сохраняются автоматически. Чтобы сохранить ещё один вариант, сначала нажми «+ Подключение» или «+ Модель».</p>
       <p class="sub" id="sConnStatus" role="status" aria-live="polite"></p>
     </div>
-    <div class="f"><label for="sFmt">Формат API</label>
-      <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option></select>
-      <small>Если не знаешь, начни с OpenAI-совместимого: его понимают почти все провайдеры.</small></div>
+    <div class="f"><label for="sFmt">Формат модели</label>
+      <select id="sFmt"><option value="openai">OpenAI-совместимый (/chat/completions)</option><option value="anthropic">Anthropic (/messages)</option><option value="openrouter">OpenRouter</option></select>
+      <small>OpenRouter и DDTokens загружают список моделей по ключу. Для DDTokens оставь формат, указанный в настройках своего канала.</small></div>
     <div class="f"><label for="sUrl">Адрес API</label><input id="sUrl" placeholder="https://…/v1" spellcheck="false"></div>
     <div class="f"><label for="sKey">Ключ</label><input id="sKey" type="password" placeholder="sk-…" spellcheck="false"></div>
-    <div class="f"><label for="sModel">ID модели у провайдера</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
+    <div class="f" id="sDdtModels" hidden>
+      <label for="sDdtSearch">Найти модель DDTokens</label><input type="search" id="sDdtSearch" placeholder="Название или ID" spellcheck="false" autocomplete="off">
+      <label for="sDdtPick">Модель DDTokens</label><select id="sDdtPick" aria-describedby="sDdtStatus"></select>
+      <button class="btn" id="sDdtReload" type="button">Обновить список</button>
+      <small id="sDdtStatus" role="status" aria-live="polite"></small>
+      <small>Список относится к выбранному ключу. Поддержку скриншотов смотри в карточке модели в DDTokens. Если нужной модели нет, введи её ID вручную.</small>
+    </div>
+    <div class="f" id="sManualModel"><label for="sModel">ID модели у провайдера</label><input id="sModel" placeholder="например, claude-sonnet-5-5" spellcheck="false">
       <small>Название точно как в кабинете провайдера. Модель должна понимать картинки.</small></div>
+    <div class="f" id="sOpenRouter" hidden>
+      <label for="sOrSearch">Найти модель OpenRouter</label><input type="search" id="sOrSearch" placeholder="Название или ID" spellcheck="false" autocomplete="off">
+      <label for="sOrPick">Модель OpenRouter</label><select id="sOrPick" aria-describedby="sOrStatus"></select>
+      <label><input type="checkbox" id="sOrAll"> Также модели без поддержки скриншотов</label>
+      <button class="btn" id="sOrReload" type="button">Обновить список</button>
+      <small id="sOrStatus" role="status" aria-live="polite"></small>
+    </div>
     <div class="f"><label for="sPriceIn">Цена за миллион токенов: на входе, на выходе, валюта</label>
       <div class="trio"><input id="sPriceIn" inputmode="decimal" placeholder="вход" spellcheck="false"><input id="sPriceOut" inputmode="decimal" placeholder="выход" spellcheck="false"><input id="sCur" placeholder="₽" maxlength="4" spellcheck="false"></div>
       <small id="sSpend">Цены есть в кабинете провайдера, у выбранной модели. Без них репетитор считает только токены.</small></div>
@@ -830,6 +888,13 @@ body.voice .act[data-act=speak]{display:grid}
       <small>Живые пометки идут по номерам: линии прорисовываются, номера выскакивают. На экране пункты ждут голоса: он говорит «первое», и появляется пункт 1. В пошаговом показе вокруг цели расходятся волны.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sHist"> Сохранять разговоры в историю</label>
       <small>Разговоры со снимками лежат у тебя на компьютере, в папке history. Если открыть репетитор в течение трёх часов, разговор продолжится; старые открываются кнопкой с часами вверху.</small></div>
+
+    <div class="f chk"><label><input type="checkbox" id="sChatMemory" aria-describedby="sChatMemoryHelp"> Память между чатами</label>
+      <small id="sChatMemoryHelp">Если включить, этот текст будет отправляться выбранному провайдеру с каждым обычным запросом, даже в новом чате. История, снимки и журналы сами в память не попадают. Не вписывай пароли и ключи.</small></div>
+    <div class="f"><label for="sChatMemoryText">Что запомнить</label>
+      <textarea id="sChatMemoryText" rows="3" maxlength="2000" aria-describedby="sChatMemoryHelp" placeholder="Например: мне удобнее короткие пошаговые подсказки"></textarea>
+      <button type="button" id="sChatMemoryClear" class="btn">Очистить заметки</button>
+      <small>Заметки лежат в настройках приложения на твоём компьютере. Очистка, изменения и выключение вступят в силу после нажатия «Сохранить».</small></div>
     <div class="f"><label for="sTheme">Оформление</label>
       <select id="sTheme"><option value="classic">Классика: тёмная</option><option value="glass">Лавандовое стекло</option><option value="soft">Нежный софт: коралл</option><option value="soft-mint">Нежный софт: мята</option><option value="clay">Тактильная: войлок и глина</option><option value="sis">Special for sis</option></select>
       <small>Меняется сразу, чтобы можно было посмотреть. Сохранится по кнопке «Сохранить».</small></div>
@@ -859,6 +924,28 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="vSilence">Сколько молчать, чтобы вопрос закончился</label>
       <select id="vSilence"><option value="1200">1,2 секунды</option><option value="2000">2 секунды</option><option value="3000">3 секунды</option><option value="4000">4 секунды</option></select>
       <small>Если вопрос уходит, пока ты ещё говоришь или думаешь, поставь побольше. Закончить сразу можно кнопкой «Готово» или той же клавишей.</small></div>
+    <div id="vPresetPanel" hidden>
+      <div class="f"><label for="vPreset">Сохранённые голоса</label><select id="vPreset"></select></div>
+      <div class="f"><label for="vPresetName">Название голоса</label><input id="vPresetName" maxlength="100" placeholder="Например, для уроков"></div>
+      <div class="conn-buttons">
+        <button type="button" class="btn" id="vPresetAdd">+ Голос</button>
+        <button type="button" class="btn" id="vPresetSave">Сохранить голос</button>
+        <button type="button" class="qlink" id="vPresetUndo">Вернуть сохранённый голос</button>
+      </div>
+      <p class="sub" id="vPresetStatus" role="status" aria-live="polite"></p>
+      <p class="sub">Голос хранится вместе с диктором и тембром. Ключ Fish Audio общий, настройки микрофона не меняются.</p>
+      <section id="teacherVoices" hidden>
+        <h3 class="sec">Голоса учителей</h3>
+        <div class="grid2">
+          <div class="f"><label for="vTeacherStrict">Строгий учитель</label><select id="vTeacherStrict" data-teacher="strict"></select></div>
+          <div class="f"><label for="vTeacherSoft">Мягкий учитель</label><select id="vTeacherSoft" data-teacher="soft"></select></div>
+          <div class="f"><label for="vTeacherLoving">Любящий учитель</label><select id="vTeacherLoving" data-teacher="loving"></select></div>
+          <div class="f"><label for="vTeacherFan">Фанат</label><select id="vTeacherFan" data-teacher="fan"></select></div>
+        </div>
+        <small>Сохраняется сразу. «Общий голос» означает выбранный выше голос, в том числе для ответов без роли.</small>
+        <p class="sub" id="teacherVoiceStatus" role="status" aria-live="polite"></p>
+      </section>
+    </div>
     <div class="f"><label for="vEngine">Чем озвучивать</label>
       <select id="vEngine"><option value="silero">Silero: на компьютере, без интернета</option><option value="fish">Fish Audio: голос из библиотеки, онлайн</option></select></div>
     <div class="fishonly">
@@ -972,8 +1059,8 @@ const api = () => window.pywebview && window.pywebview.api;
 
 // Редактор хранит черновик отдельно от активного подключения. Списки в чате не получают ключи.
 const C = {supported: false, profile: '', model: '', hasKey: false, timer: 0,
-           dirty: false, rev: 0, job: null, moving: false};
-const connectionInputs = ['#sProfileName', '#sModelName', '#sFmt', '#sUrl', '#sKey', '#sModel',
+           dirty: false, rev: 0, job: null, moving: false, savedFormat: 'openai', catalogPick: false};
+const connectionInputs = ['#sProfileName', '#sModelName', '#sUrl', '#sKey', '#sModel',
                           '#sPriceIn', '#sPriceOut', '#sCur'];
 
 function connOptions(sel, values, current, empty) {
@@ -990,7 +1077,9 @@ function syncConnectionButtons(){
   });
   $('#sProfileAdd').disabled = locked;
   $('#sModelAdd').disabled = locked || !C.profile;
-  if (C.supported) connectionInputs.forEach(k => $(k).disabled = S.busy || C.moving);
+  if (C.supported) ['#sFmt', ...connectionInputs].forEach(k => $(k).disabled = locked);
+  syncOpenRouterButtons();
+  syncDdtButtons();
 }
 function renderConnectionOptions(){
   const data = S.info.connection;
@@ -1014,7 +1103,9 @@ function fillConnEditor(f){
   clearTimeout(C.timer);
   C.dirty = false; C.rev++;
   C.profile = f.profile_id || ''; C.model = f.model_id || ''; C.hasKey = !!f.has_key;
-  $('#sFmt').value = f.api_format === 'anthropic' ? 'anthropic' : 'openai';
+  C.savedFormat = ['openai', 'anthropic', 'openrouter'].includes(f.api_format) ? f.api_format : 'openai';
+  C.catalogPick = false;
+  $('#sFmt').value = C.savedFormat;
   $('#sUrl').value = f.base_url || ''; $('#sKey').value = '';
   $('#sKey').placeholder = C.hasKey ? 'Ключ сохранён (пустое поле не меняет его)' : 'Вставь ключ провайдера';
   $('#sProfileName').value = f.profile_name || '';
@@ -1024,11 +1115,12 @@ function fillConnEditor(f){
   $('#chk').textContent = '';
   $('#sConnStatus').textContent = C.profile ? '' : 'Введи адрес и ключ. Сохраню их автоматически.';
   renderConnectionOptions();
+  configureOpenRouter();
 }
 function connForm(){
   return {profile_id: C.profile, model_id: C.model, api_format: $('#sFmt').value,
           base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
-          model: $('#sModel').value.trim(), profile_name: $('#sProfileName').value.trim(),
+          model: $('#sModel').value.trim(), catalog_pick: C.catalogPick, profile_name: $('#sProfileName').value.trim(),
           model_name: $('#sModelName').value.trim(), price_in: $('#sPriceIn').value.trim(),
           price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽'};
 }
@@ -1056,7 +1148,7 @@ async function saveConnection(){
     status.textContent = 'Для сохранения подключения нужны адрес и ключ.'; return false;
   }
   if (!d.model && (d.model_id || d.model_name)){
-    status.textContent = 'Для сохранения модели нужен её ID.'; return false;
+    status.textContent = isOpenRouter() ? 'Выбери модель из списка.' : 'Для сохранения модели нужен её ID.'; return false;
   }
   if (S.busy){ status.textContent = 'Сохраню подключение после ответа.'; return false; }
   const job = Promise.resolve().then(async () => {
@@ -1067,9 +1159,21 @@ async function saveConnection(){
       C.profile = f.profile_id;
       if (d.model) C.model = f.model_id;
       C.hasKey = f.has_key;
+      C.savedFormat = f.api_format || d.api_format;
       if (C.rev === rev) {
         C.dirty = false;
-        status.textContent = f.model_id ? 'Подключение и модель сохранены.' : 'Ключ сохранён. Теперь введи ID модели.';
+        if (d.catalog_pick){
+          C.catalogPick = false;
+          $('#sModelName').value = f.model_name || '';
+          $('#sPriceIn').value = priceField(f.price_in); $('#sPriceOut').value = priceField(f.price_out);
+          $('#sCur').value = f.price_currency || '₽';
+        }
+        if (d.api_key && (d.api_format === 'openrouter' || ddtOrigin(d.base_url))){
+          $('#sKey').value = '';
+          $('#sKey').placeholder = 'Ключ сохранён (пустое поле не меняет его)';
+        }
+        status.textContent = f.model_id ? 'Подключение и модель сохранены.'
+          : (isOpenRouter() ? 'Ключ сохранён. Выбери модель OpenRouter.' : isDdt() ? 'Ключ сохранён. Выбери модель DDTokens.' : 'Ключ сохранён. Теперь введи ID модели.');
       }
       applyConnection(r);
       return true;
@@ -1115,10 +1219,13 @@ $('#sProfileAdd').onclick = async () => {
 };
 $('#sModelAdd').onclick = async () => {
   if (S.busy || !(await saveConnection()) || C.dirty || !C.profile) return;
-  C.model = ''; $('#sModel').value = ''; $('#sModelName').value = '';
+  C.model = ''; C.catalogPick = false; $('#sModel').value = ''; $('#sModelName').value = '';
   $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
-  $('#sConnStatus').textContent = 'Введи ID новой модели. Ключ уже сохранён.';
-  renderConnectionOptions(); $('#sModel').focus();
+  $('#sConnStatus').textContent = isOpenRouter() ? 'Выбери ещё одну модель из каталога OpenRouter.' : 'Введи ID новой модели. Ключ уже сохранён.';
+  renderConnectionOptions();
+  if (isOpenRouter()){ renderOpenRouter(); $('#sOrSearch').focus(); }
+  else if (isDdt()){ renderDdt(); $('#sDdtSearch').focus(); }
+  else $('#sModel').focus();
 };
 $('#sConnUndo').onclick = async () => {
   if (C.job) await C.job;
@@ -1131,6 +1238,170 @@ connectionInputs.forEach(k => {
   $(k).addEventListener('input', connectionChanged);
   if ($(k).tagName === 'SELECT') $(k).addEventListener('change', connectionChanged);
 });
+
+const OR_URL = 'https://openrouter.ai/api/v1';
+const OR = {token: 0, timer: 0, items: [], status: '', loading: false};
+function isOpenRouter(){ return $('#sFmt').value === 'openrouter'; }
+function syncOpenRouterButtons(){
+  const locked = S.busy || !!C.job || C.moving;
+  const key = !!($('#sKey').value.trim() || C.hasKey && C.profile);
+  $('#sOrPick').disabled = locked || !Array.from($('#sOrPick').options).some(o => !o.disabled);
+  $('#sOrReload').disabled = locked || OR.loading || !key;
+}
+function renderOpenRouter(){
+  const q = $('#sOrSearch').value.trim().toLowerCase();
+  const current = $('#sModel').value.trim();
+  const items = OR.items.filter(m => (m.images || $('#sOrAll').checked || m.id === current)
+    && (!q || (m.name + ' ' + m.id).toLowerCase().includes(q)));
+  const sel = $('#sOrPick');
+  sel.replaceChildren();
+  const placeholder = new Option(OR.loading ? 'Загрузка…' : items.length ? 'Выбери модель' : 'Нет моделей в списке', '', false, true);
+  placeholder.disabled = true; sel.appendChild(placeholder);
+  if (current && !items.some(m => m.id === current)){
+    const existing = OR.items.find(m => m.id === current);
+    const note = existing ? existing.name + ' (' + current + ')' : current + ' · сохранена';
+    const option = new Option(note, current, false, true);
+    option.disabled = true; sel.appendChild(option);
+  }
+  for (const m of items){
+    const text = m.name + ' (' + m.id + ')' + (m.images ? '' : ' · без скриншотов');
+    sel.appendChild(new Option(text, m.id, false, m.id === current));
+  }
+  let status = OR.status;
+  if (!status && OR.items.length){
+    status = items.length ? 'В списке моделей: ' + items.length + '.' : 'Ничего не найдено. Измени поиск или включи модели без скриншотов.';
+  }
+  $('#sOrStatus').textContent = status;
+  syncOpenRouterButtons();
+}
+function cancelOpenRouter(){
+  clearTimeout(OR.timer); ++OR.token; OR.items = []; OR.status = ''; OR.loading = false;
+}
+function queueOpenRouter(delay = 380){
+  cancelOpenRouter();
+  if (!isOpenRouter()) return;
+  const key = $('#sKey').value.trim();
+  if (!key && !(C.hasKey && C.profile)){
+    OR.status = 'Вставь ключ OpenRouter: список загрузится автоматически.';
+    renderOpenRouter(); return;
+  }
+  const token = OR.token;
+  OR.loading = true; OR.status = 'Загружаю список OpenRouter…'; renderOpenRouter();
+  OR.timer = setTimeout(async () => {
+    try {
+      const a = api();
+      const r = a && a.openrouter_models ? await a.openrouter_models(C.profile, key) : null;
+      if (token !== OR.token || !isOpenRouter()) return;
+      OR.items = Array.isArray(r && r.models) ? r.models : [];
+      OR.status = r && r.error || (!OR.items.length ? 'Нет доступных моделей OpenRouter.' : '');
+    } catch (err) {
+      if (token === OR.token) OR.status = 'Не удалось загрузить список. Нажми «Обновить список».';
+    } finally {
+      if (token === OR.token){ OR.loading = false; renderOpenRouter(); }
+    }
+  }, delay);
+}
+function configureOpenRouter(){
+  const on = isOpenRouter();
+  $('#sManualModel').hidden = on; $('#sOpenRouter').hidden = !on;
+  $('#sUrl').readOnly = on;
+  if (on) $('#sUrl').value = OR_URL;
+  $('#sOrSearch').value = ''; $('#sOrAll').checked = false;
+  queueOpenRouter();
+  configureDdt();
+}
+$('#sFmt').onchange = () => {
+  const desired = $('#sFmt').value;
+  const knownOR = /^https:\/\/openrouter\.ai\/api\/v1\/*$/.test($('#sUrl').value.trim());
+  if ((desired === 'openrouter' && !knownOR) || (desired !== 'openrouter' && $('#sUrl').readOnly)){
+    fillConnEditor({});
+    $('#sFmt').value = desired;
+    if (desired === 'openrouter') $('#sProfileName').value = 'OpenRouter';
+  }
+  configureOpenRouter();
+  if (desired === 'openrouter' && !$('#sKey').value && !C.hasKey){
+    $('#sConnStatus').textContent = 'Вставь отдельный ключ OpenRouter. Сохранённые подключения не изменятся.';
+    return;
+  }
+  connectionChanged();
+};
+$('#sKey').addEventListener('input', () => { if (isOpenRouter()) queueOpenRouter(); });
+$('#sOrSearch').addEventListener('input', renderOpenRouter);
+$('#sOrAll').onchange = renderOpenRouter;
+$('#sOrReload').onclick = () => queueOpenRouter(0);
+$('#sOrPick').onchange = () => {
+  const id = $('#sOrPick').value;
+  if (!isOpenRouter() || !OR.items.some(m => m.id === id) || id === $('#sModel').value) return;
+  C.model = ''; C.catalogPick = true;
+  $('#sModel').value = id; $('#sModelName').value = '';
+  $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
+  connectionChanged();
+};
+
+// DDTokens оставляет протокол канала неизменным: каталог всегда читает /v1/models.
+const DD = {token: 0, timer: 0, items: [], status: '', loading: false};
+const ddtOrigin = addr => /^https:\/\/(apiddt\.com|ddtnew\.com)(?:\/v1)?\/*$/i.test(addr.trim());
+function isDdt(){ return !isOpenRouter() && ddtOrigin($('#sUrl').value); }
+function syncDdtButtons(){
+  const locked = S.busy || !!C.job || C.moving;
+  $('#sDdtPick').disabled = locked || ![...$('#sDdtPick').options].some(o => !o.disabled);
+  $('#sDdtReload').disabled = locked || DD.loading || !($('#sKey').value.trim() || C.hasKey && C.profile);
+}
+function renderDdt(){
+  const q = $('#sDdtSearch').value.trim().toLowerCase();
+  const current = $('#sModel').value.trim();
+  const items = DD.items.filter(m => !q || (m.name + ' ' + m.id).toLowerCase().includes(q));
+  const sel = $('#sDdtPick');
+  connOptions(sel, items.map(m => ({id:m.id, name:m.name === m.id ? m.id : m.name + ' (' + m.id + ')'})),
+              current, DD.loading ? 'Загрузка…' : items.length ? 'Выбери модель' : 'Нет моделей в списке');
+  $('#sDdtStatus').textContent = DD.status || (items.length ? 'В списке моделей: ' + items.length + '.'
+                                          : DD.items.length ? 'По этому запросу ничего не найдено.' : '');
+  syncDdtButtons();
+}
+function cancelDdt(){
+  clearTimeout(DD.timer); ++DD.token; DD.items = []; DD.status = ''; DD.loading = false;
+}
+function queueDdt(delay = 380){
+  cancelDdt();
+  if (!isDdt()) return;
+  const key = $('#sKey').value.trim(), addr = $('#sUrl').value.trim(), profile = C.profile;
+  if (!key && !(C.hasKey && profile)){
+    DD.status = 'Вставь ключ DDTokens: список загрузится автоматически.'; renderDdt(); return;
+  }
+  const token = DD.token;
+  DD.loading = true; DD.status = 'Загружаю список DDTokens…'; renderDdt();
+  DD.timer = setTimeout(async () => {
+    try {
+      const a = api();
+      const r = a && a.ddtokens_models ? await a.ddtokens_models(profile, addr, key) : null;
+      if (token !== DD.token || !isDdt()) return;
+      DD.items = Array.isArray(r && r.models) ? r.models : [];
+      DD.status = r && r.error || (!DD.items.length ? 'У этого ключа нет доступных моделей в каталоге.' : '');
+    } catch {
+      if (token === DD.token) DD.status = 'Не удалось загрузить список. Нажми «Обновить список».';
+    } finally {
+      if (token === DD.token){ DD.loading = false; renderDdt(); }
+    }
+  }, delay);
+}
+function configureDdt(){
+  $('#sDdtModels').hidden = !isDdt();
+  $('#sDdtSearch').value = '';
+  queueDdt();
+}
+$('#sUrl').addEventListener('input', configureDdt);
+$('#sKey').addEventListener('input', () => { if (isDdt()) queueDdt(); });
+$('#sModel').addEventListener('input', () => { if (isDdt()){ C.catalogPick = false; renderDdt(); } });
+$('#sDdtSearch').addEventListener('input', renderDdt);
+$('#sDdtReload').onclick = () => queueDdt(0);
+$('#sDdtPick').onchange = () => {
+  const id = $('#sDdtPick').value;
+  if (!isDdt() || !DD.items.some(m => m.id === id) || id === $('#sModel').value) return;
+  C.model = ''; C.catalogPick = true;
+  $('#sModel').value = id; $('#sModelName').value = '';
+  $('#sPriceIn').value = ''; $('#sPriceOut').value = ''; $('#sCur').value = '₽';
+  connectionChanged();
+};
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 140;
@@ -1291,13 +1562,16 @@ function cancelEdit(m){
   const box = m.querySelector(':scope > .editbox'); if (box) box.remove();
   m.classList.remove('editing'); if (S.editing === m) S.editing = null;
 }
+function imageOnlyText(){
+  return S.space === 'journal' ? (S.info.default_question || 'Посмотри на мой экран и подскажи.') : 'Вот';
+}
 async function submitEdit(m){
   const box = m.querySelector(':scope > .editbox'); if (!box) return;
   let text = box.querySelector('textarea').value.trim(); const atts = box._atts.slice();
   if (!text && !atts.length){ toast('Напиши вопрос или оставь картинку'); return; }
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
-  if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
+  if (!text) text = imageOnlyText();
   const from = truncPoint(m);
   laterMsgs(m).forEach(x => x.remove());
   cancelEdit(m); fillUser(m, text, atts); delete m.dataset.turn;
@@ -1411,7 +1685,7 @@ function renderCheck(m, r){
 
 function whoHtml(review){  // в шапке ответа видно, кто отвечает: учитель или фанат
   const r = review && RATE[review];
-  return '<div class="who"><b></b>Репетитор' + (r ? ' <span class="persona">· ' + r.emoji + ' ' + roleTitle(review) + '</span>' : '') + '</div>';
+  return '<div class="who"><img class="app-logo" src="img/repetitor-logo.png" alt="">Репетитор' + (r ? ' <span class="persona">· ' + r.emoji + ' ' + roleTitle(review) + '</span>' : '') + '</div>';
 }
 function startAi(body){
   if (!body){
@@ -1670,7 +1944,7 @@ async function send(spoken, review){
   const atts = S.atts.slice();
   if (!text && !atts.length) return;
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
-  if (!text) text = S.info.default_question || 'Посмотри на мой экран и подскажи.';
+  if (!text) text = imageOnlyText();
   if (S.editing) cancelEdit(S.editing);
   if (review === undefined) review = S.review;  // кто «стоит», тот и отвечает
   const m = addUser(text, atts);
@@ -1785,6 +2059,7 @@ const app = {
   },
   setInfo(info){ Object.assign(S.info, info || {});
     if (info && 'connection' in info) renderConnectionOptions();
+    if (info && info.pomodoro) app.pomodoro(info.pomodoro);  // таймер живёт в pomodoro.js
     if (S.info.show_reasoning === false) document.querySelectorAll('.reasoning').forEach(e => e.remove());
     applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
     document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
@@ -1915,7 +2190,7 @@ async function openSettings(connectionsFirst = false){
     fillConnEditor(s.connection_editor);
   } else {
     $('#sFmt').value = s.api_format || 'openai'; $('#sUrl').value = s.base_url || ''; $('#sKey').value = s.api_key || '';
-    $('#sModel').value = s.model || '';
+    $('#sModel').value = s.model || ''; configureOpenRouter();
   }
   $('#sHot').value = s.hotkey || 'F9'; $('#chk').innerHTML = '';
   $('#sMarks').checked = s.screen_marks !== false;
@@ -1938,9 +2213,13 @@ async function openSettings(connectionsFirst = false){
   $('#vEngine').value = s.tts_engine === 'fish' ? 'fish' : 'silero';
   $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || '';
   $('#vGender').value = ['male', 'female', 'none'].indexOf(s.voice_gender) >= 0 ? s.voice_gender : 'auto';
+  setVoicePresets(s.voice_presets);
+  $('#vPresetStatus').textContent = '';
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
   $('#sHist').checked = s.history !== false;
+  $('#sChatMemory').checked = s.chat_memory_enabled === true;
+  $('#sChatMemoryText').value = s.chat_memory_text || '';
   const price = priceField;
   $('#sPriceIn').value = price(s.price_in); $('#sPriceOut').value = price(s.price_out); $('#sCur').value = s.price_currency || '₽';
   $('#sShowCost').checked = s.show_cost !== false;
@@ -1966,7 +2245,7 @@ async function openSettings(connectionsFirst = false){
   // Сверху открываются обычные настройки; из чата можно сразу перейти к подключениям.
   if (connectionsFirst || s.needs_setup || S.info.needs_setup){
     $('#sConnectionHeading').scrollIntoView({block: 'start'});
-    (s.base_url ? $('#sModel') : $('#sUrl')).focus({preventScroll: true});
+    (isOpenRouter() ? (C.hasKey ? $('#sOrSearch') : $('#sKey')) : (s.base_url ? $('#sModel') : $('#sUrl'))).focus({preventScroll: true});
   }
 }
 const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay', 'sis'];
@@ -2000,6 +2279,8 @@ function syncLook(){  // поля темы видны только у неё; в
 function applyTheme(t){
   if (THEMES.indexOf(t) < 1) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
+  const favicon = $('#appFavicon'), src = t === 'sis' ? 'img/sis-logo.png' : 'img/repetitor-logo.png';
+  if (favicon.getAttribute('href') !== src) favicon.setAttribute('href', src);
   // системный заголовок окна тоже перекрашиваем под тему
   const name = THEMES.indexOf(t) < 0 ? 'classic' : t, a = api();
   if (name !== applyTheme.last && a && a.theme_chrome){ applyTheme.last = name; a.theme_chrome(name).catch(() => {}); }
@@ -2013,14 +2294,14 @@ function setSilence(ms){  // своё значение из config.json тоже
   sel.value = v;
 }
 async function closeSettings(){
-  if (!$('#set').classList.contains('open')) return;
+  if (!$('#set').classList.contains('open') || VP.pending) return;
   if (C.dirty && !(await saveConnection())){
     // Не закрываем форму, если видимые правки не записались.
     toast('Подключение ещё не сохранено. Заполни поля или нажми «Вернуть сохранённое».', 4500);
     return;
   }
   if (C.dirty) return;
-  $('#sKey').value = '';
+  $('#sKey').value = ''; cancelOpenRouter(); cancelDdt();
   $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info);
 }
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
@@ -2081,8 +2362,11 @@ $('#sCheck').onclick = async () => {
 };
 $('#sSave').onclick = async () => {
   if (!api()) return;
+  if (VP.pending || VP.newVoice || VP.nameDirty){ voicePresetNotice('Сначала нажми «Сохранить голос» или «Вернуть сохранённый голос».'); return; }
   if (C.supported && (!(await saveConnection()) || C.dirty)) return;
   const d = formData();
+  d.chat_memory_enabled = $('#sChatMemory').checked;
+  d.chat_memory_text = $('#sChatMemoryText').value;
   if (C.supported){
     // Подключение уже сохранено отдельно. Не перезаписываем его устаревшими полями формы.
     ['api_format', 'base_url', 'api_key', 'model', 'price_in', 'price_out', 'price_currency', 'use_saved_key'].forEach(k => delete d[k]);
@@ -2102,6 +2386,10 @@ $('#sSave').onclick = async () => {
   }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
   if (r.chat){ leaveJournal(); renderChat(r.chat); }  // вернулись к вопросам своего раздела
+};
+$('#sChatMemoryClear').onclick = () => {
+  $('#sChatMemoryText').value = '';
+  $('#sChatMemoryText').focus();
 };
 $('#sClose').onclick = closeSettings;
 $('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSettings(); else openSettings(); };
@@ -2131,16 +2419,133 @@ async function addVoiceFile(kind){
   if (r.error){ toast(r.error, 4500); return; }
   const model = kind === 'model' ? r.name : $('#vModel').value, index = kind === 'index' ? r.name : $('#vIndex').value;
   fillVoiceFiles(r.files, model, index);
+  voicePresetChanged();
   toast('Файл добавлен в папку voices');
 }
 $('#vModelAdd').onclick = () => addVoiceFile('model');
 $('#vIndexAdd').onclick = () => addVoiceFile('index');
 $('#vTest').onclick = async () => {
   if (!api()) return;
+  if (VP.pending || VP.newVoice || VP.dirty){ voicePresetNotice('Сначала сохрани голос, затем его можно прослушать.'); return; }
   const r = await api().voice_test(voiceForm());
   if (r && r.error){ toast(r.error, 5000); return; }
+  VP.dirty = false;
   toast('Сейчас скажу пробную фразу. Если голос ещё загружается, это займёт немного времени.', 4500);
 };
+
+// Голоса влияют только на озвучку; черновик нового голоса не меняет сохранённый.
+const VP = {data: null, newVoice: false, nameDirty: false, dirty: false, pending: false};
+function voicePresetNotice(text){ $('#vPresetStatus').textContent = text; }
+function renderVoicePresetPick(){
+  const d = VP.data;
+  if (!d) return;
+  connOptions($('#vPreset'), d.items, VP.newVoice ? '' : d.active, 'Новый голос');
+  updateVoicePresetButtons();
+}
+function setVoicePresets(data){
+  VP.data = data || null; VP.newVoice = VP.dirty = VP.nameDirty = false;
+  $('#vPresetPanel').hidden = !data;
+  $('#teacherVoiceStatus').textContent = '';
+  renderTeacherVoices();
+  if (!data) return;
+  $('#vPresetName').value = data.items.find(p => p.id === data.active)?.name || '';
+  renderVoicePresetPick();
+}
+function renderTeacherVoices(){
+  const d = VP.data;
+  $('#teacherVoices').hidden = !d || !d.teachers;
+  if (!d?.teachers) return;
+  $('#teacherVoices').querySelectorAll('select[data-teacher]').forEach(el => {
+    const picked = d.teachers[el.dataset.teacher] || '';
+    el.replaceChildren(new Option('Общий голос', '', false, !picked));
+    d.items.forEach(v => el.appendChild(new Option(v.name, v.id, false, v.id === picked)));
+  });
+}
+$('#teacherVoices').onchange = async event => {
+  const el = event.target.closest('select[data-teacher]');
+  if (!el || VP.pending || !api()?.teacher_voice_set) return;
+  VP.pending = true; updateVoicePresetButtons();
+  try {
+    const r = await api().teacher_voice_set(el.dataset.teacher, el.value);
+    if (!r?.voice_presets || r.error) {
+      $('#teacherVoiceStatus').textContent = r?.error || 'Не удалось сохранить голос учителя.';
+    } else {
+      VP.data = r.voice_presets;
+      $('#teacherVoiceStatus').textContent = 'Голос учителя сохранён.';
+    }
+  } catch {
+    $('#teacherVoiceStatus').textContent = 'Не удалось сохранить голос учителя.';
+  } finally {
+    renderTeacherVoices();
+    VP.pending = false; updateVoicePresetButtons();
+  }
+};
+function updateVoicePresetButtons(){
+  const fields = ['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender',
+                  'vPreset','vPresetName','vPresetAdd','vPresetSave','vPresetUndo','vModelAdd','vIndexAdd',
+                  'vTeacherStrict','vTeacherSoft','vTeacherLoving','vTeacherFan'];
+  fields.forEach(id => { const e = $('#'+id); if (VP.pending) e.disabled = true; else if (e.dataset.vpLock) e.disabled = false;
+                        if (VP.pending) e.dataset.vpLock = '1'; else delete e.dataset.vpLock; });
+}
+function voicePresetChanged(){
+  if (!VP.data) return;
+  VP.dirty = true;
+  voicePresetNotice(VP.newVoice ? 'Новый голос не сохранён.' : 'Есть несохранённые правки голоса.');
+}
+function applyVoicePresetFields(fields, files, state){
+  fillVoiceFiles(files, fields.rvc_model || '', fields.rvc_index || '');
+  $('#vPitch').value = fields.rvc_pitch ?? 0; $('#vRate').value = fields.rvc_index_rate ?? 0.66;
+  const speakers = (state && state.speakers) || Object.keys(SPEAKER_NAMES);
+  fillSelect($('#vSpk'), speakers, fields.tts_speaker || 'aidar', null, k => SPEAKER_NAMES[k] || k);
+  $('#vEngine').value = fields.tts_engine === 'fish' ? 'fish' : 'silero';
+  $('#vFishVoice').value = fields.fish_voice || '';
+  $('#vGender').value = ['male','female','none'].includes(fields.voice_gender) ? fields.voice_gender : 'auto';
+  showRate(); syncEngine(); syncGender();
+}
+async function voicePresetOperation(run, mode){
+  if (!VP.data || VP.pending || !api()) return;
+  VP.pending = true; updateVoicePresetButtons();
+  try {
+    const r = await run();
+    if (!r || r.error){ voicePresetNotice(r?.error || 'Не удалось выбрать голос.'); renderVoicePresetPick(); return; }
+    applyVoicePresetFields(r.fields || r, r.files, r.voice);
+    if (mode === 'undo') $('#vFishKey').value = r.fish_api_key || '';
+    setVoicePresets(r.voice_presets);
+    if (r.voice){ S.info.voice = r.voice; renderVoice(); renderVoiceStatus(); }
+    voicePresetNotice(mode === 'undo' ? 'Возвращён сохранённый голос.' : mode === 'save' ? 'Голос сохранён и выбран.' : 'Голос выбран.');
+  } catch (e) { voicePresetNotice('Не удалось изменить голос. Попробуй ещё раз.'); renderVoicePresetPick(); }
+  finally { VP.pending = false; updateVoicePresetButtons(); }
+}
+$('#vPreset').onchange = () => {
+  const ident = $('#vPreset').value;
+  if (VP.dirty || VP.newVoice){
+    voicePresetNotice('Сначала сохрани правки или нажми «Вернуть сохранённый голос».'); renderVoicePresetPick(); return;
+  }
+  void voicePresetOperation(() => api().voice_preset_select(ident), 'select');
+};
+$('#vPresetAdd').onclick = () => {
+  if (VP.dirty || VP.newVoice){
+    voicePresetNotice('Сначала сохрани правки или верни сохранённый голос.'); return;
+  }
+  VP.newVoice = true;
+  $('#vPresetName').value = ''; renderVoicePresetPick(); $('#vPresetName').focus();
+  voicePresetNotice('Измени параметры копии, дай ей имя и нажми «Сохранить голос». Прежний голос останется в списке.');
+};
+$('#vPresetSave').onclick = () => {
+  const label = $('#vPresetName').value.trim();
+  if (!label){ voicePresetNotice('Введи название голоса.'); $('#vPresetName').focus(); return; }
+  const edit = voiceForm();
+  const data = Object.fromEntries(['tts_engine','fish_voice','tts_speaker','rvc_model','rvc_index','rvc_pitch','rvc_index_rate','voice_gender'].map(k => [k, edit[k]]));
+  if (edit.tts_engine === 'fish') data.fish_api_key = edit.fish_api_key;
+  const ident = VP.newVoice ? '' : VP.data.active;
+  void voicePresetOperation(() => api().voice_preset_save(ident, label, data), 'save');
+};
+$('#vPresetUndo').onclick = () => voicePresetOperation(() => api().get_settings(), 'undo');
+$('#vPresetName').oninput = () => { VP.nameDirty = true; voicePresetChanged(); };
+['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender'].forEach(id => {
+  const e = $('#'+id);
+  e.addEventListener('input', voicePresetChanged); e.addEventListener('change', voicePresetChanged);
+});
 
 /* ---------- кнопки и клавиши ---------- */
 sendBtn.onclick = () => send();
@@ -3859,20 +4264,30 @@ function showUpdate(info){
   U.info = info; U.confirm = false;
   $('#uText').textContent = (info.channel === 'preview' ? 'Доступна тестовая версия\u00a0' : 'Вышла новая версия\u00a0') + info.version;
   $('#uGo').textContent = 'Обновить'; $('#uGo').disabled = false;
-  chipButtons(!!(info.notes && info.notes.length), true, true);
+  chipButtons(Boolean(info.releases?.length || info.notes?.length), true, true);
   $('#uchip').classList.add('show');
 }
-function noteMessage(title, items){
+function noteMessage(title, items, releases){
   hideEmpty();
   const m = document.createElement('div'); m.className = 'msg ai';
-  m.innerHTML = '<div class="who"><b></b>Репетитор</div><div class="body"><div class="md"></div></div>';
+  m.innerHTML = '<div class="who"><img class="app-logo" src="img/repetitor-logo.png" alt="">Репетитор</div><div class="body"><div class="md"></div></div>';
   const md = m.querySelector('.md'), h = document.createElement('p'), b = document.createElement('strong');
   b.textContent = title; h.appendChild(b); md.appendChild(h);
-  if (items && items.length){
+  function addNotes(notes){
+    if (!notes?.length) return;
     const ul = document.createElement('ul');
-    items.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+    notes.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
     md.appendChild(ul);
   }
+  if (releases?.length){
+    releases.forEach(r => {
+      const sub = document.createElement('h3');
+      sub.textContent = 'Версия ' + r.version;
+      md.appendChild(sub);
+      if (r.notes?.length) addNotes(r.notes);
+      else { const empty = document.createElement('p'); empty.textContent = 'Нет описания изменений.'; md.appendChild(empty); }
+    });
+  } else addNotes(items);
   log.appendChild(m); toBottom(true);
 }
 function updateProgress(p){
@@ -3894,9 +4309,19 @@ function updated(r){
   if (!r || !r.ok) return;
   toast('Репетитор обновлён до версии ' + r.to + '.', 5000);
   if (r.note) noteMessage(r.note, []);
+  if (r.releases?.length){
+    const title = r.releases.length === 1 ? 'Что нового в версии ' + r.releases[0].version
+                                          : 'Что нового: ' + r.from + ' → ' + r.to;
+    noteMessage(title, [], r.releases);
+  }
 }
 $('#uNotes').onclick = () => {
-  if (U.info) noteMessage('Что нового в ' + (U.info.channel === 'preview' ? 'тестовой ' : '') + 'версии ' + U.info.version, U.info.notes);
+  if (!U.info) return;
+  const channel = U.info.channel === 'preview' ? 'тестовой ' : '';
+  const grouped = U.info.releases;
+  const title = grouped?.length > 1 ? 'Что нового: ' + U.info.current + ' → ' + U.info.version
+                                    : 'Что нового в ' + channel + 'версии ' + U.info.version;
+  noteMessage(title, U.info.notes, grouped);
 };
 $('#uLater').onclick = () => $('#uchip').classList.remove('show');
 $('#uGo').onclick = async () => {
@@ -3972,5 +4397,6 @@ window.addEventListener('pywebviewready', async () => {
 });
 applyHint(); renderVoice(); updateSend(); autosize();
 </script>
+<script src="pomodoro.js"></script>
 </body>
 </html>

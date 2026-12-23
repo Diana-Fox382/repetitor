@@ -251,6 +251,7 @@ check("before show: errors do not stop the start", api._own_hwnd == 4242)
 wc.window_normal_rect = lambda hwnd: (300, 200, 800, 1000) if hwnd == 4242 else None
 api._own = lambda: tutor.Api._own(api)
 api._save_chat = lambda: None  # история разговоров здесь не проверяется
+api._pomo = types.SimpleNamespace(close=lambda: None)  # и таймер тоже
 tutor.Api._on_closing(api)
 check("closing: saved in screen pixels", json.loads(state.read_text("utf-8")) == {"v": 2, "rect": [300, 200, 800, 1000]})
 wc.window_normal_rect = lambda hwnd: None  # свёрнуто или развёрнуто
@@ -390,6 +391,7 @@ class FrameUser32:
         self.log, self.down, self.swap, self.style = [], True, 0, 0x06000000
         self.inmove = True      # Windows сама ведёт перемещение (так и должно быть)
         self.moves = None       # для запасного пути: куда мышь едет, пока кнопка зажата
+        self.front = 5          # какое окно сейчас впереди
 
     def GetSystemMetrics(self, i):
         return self.swap if i == wf.SM_SWAPBUTTON else 0
@@ -449,6 +451,14 @@ class FrameUser32:
     def IsIconic(self, hwnd):
         return 0
 
+    def GetForegroundWindow(self):
+        return self.front
+
+    def FlashWindowEx(self, ref):
+        i = ref._obj
+        self.log.append(("flash", i.cbSize, i.hwnd, i.dwFlags, i.uCount, i.dwTimeout))
+        return 0
+
 
 from ctypes import wintypes  # noqa: E402
 
@@ -463,10 +473,16 @@ class _GTI(ctypes.Structure):
                 ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
 
 
+class _FI(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD), ("uCount", wintypes.UINT),
+                ("dwTimeout", wintypes.DWORD)]
+
+
+check("not Windows: the taskbar button is left alone", wf.IS_WINDOWS or not wf.flash(77))
 saved_wf = (wf.IS_WINDOWS, getattr(wf, "user32", None), getattr(wf, "wintypes", None), getattr(wf, "MONITORINFO", None),
-            getattr(wf, "dwmapi", None), getattr(wf, "GUITHREADINFO", None))
+            getattr(wf, "dwmapi", None), getattr(wf, "GUITHREADINFO", None), getattr(wf, "FLASHWINFO", None))
 fu = FrameUser32()
-wf.IS_WINDOWS, wf.user32, wf.wintypes, wf.MONITORINFO, wf.dwmapi, wf.GUITHREADINFO = True, fu, wintypes, _MI, None, _GTI
+wf.IS_WINDOWS, wf.user32, wf.wintypes, wf.MONITORINFO, wf.dwmapi, wf.GUITHREADINFO, wf.FLASHWINFO = True, fu, wintypes, _MI, None, _GTI, _FI
 try:
     check("begin drag posts a title bar press", wf.begin(77) and fu.log == ["release", ("post", 77, 0xA1, 2, wf.lparam_point(-50, 12))],
           str(fu.log))
@@ -494,6 +510,12 @@ try:
     check("style already right: not touched", not [x for x in fu.log if x[0] == "style"])
     check("work area of the window's monitor", wf.work_area(77) == (-1920, 0, 0, 1040))
     check("window rect", wf.window_rect(77) == (10, 20, 490, 820))
+    fu.log.clear()
+    check("flash: only the taskbar button, a few times, the window itself stays where it is", wf.flash(77)
+          and fu.log == [("flash", ctypes.sizeof(_FI), 77, 2, 4, 0)], str(fu.log))
+    fu.log.clear()
+    fu.front = 77
+    check("flash: she is already looking at the window, or there is no window", not wf.flash(77) and not wf.flash(None) and fu.log == [], str(fu.log))
     fu.log.clear()
     wf.set_rect(77, (5, 6, 405, 606))
     check("set rect", fu.log == [("pos", 77, 5, 6, 400, 600, wf.SWP_NOZORDER | wf.SWP_NOACTIVATE)], str(fu.log))
@@ -545,7 +567,7 @@ try:
     check("fallback resize keeps the minimum size at 150 %", how == "by hand" and pos == [(-400, 100, 1100, 800)], f"{how} {pos}")
     fu.inmove, fu.moves = True, None
 finally:
-    wf.IS_WINDOWS, wf.user32, wf.wintypes, wf.MONITORINFO, wf.dwmapi, wf.GUITHREADINFO = saved_wf
+    wf.IS_WINDOWS, wf.user32, wf.wintypes, wf.MONITORINFO, wf.dwmapi, wf.GUITHREADINFO, wf.FLASHWINFO = saved_wf
 
 # ------------------------------------------------------------------ запуск окна: порт страницы задаёт сама программа
 seen = {}

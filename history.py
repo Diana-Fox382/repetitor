@@ -55,7 +55,8 @@ def make_title(turns: list, default_questions=()) -> str:
     if first is None:
         return "Разговор"
     q = _plain(first.text)
-    generic = (not q or q in {_plain(d) for d in default_questions if d}
+    generic = (not q or (bool(first.images) and q == core.IMAGE_ONLY_CAPTION)
+               or q in {_plain(d) for d in default_questions if d}
                or q.startswith(core.RATE_PHRASE) or "Оцени мою работу" in q)
     if not generic:
         return _cut(q)

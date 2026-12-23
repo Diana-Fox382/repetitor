@@ -1,7 +1,7 @@
-"""Пиксельные рисунки темы «Special for sis»: значки, рамки, фактуры, колючая проволока и значок окна.
+"""Пиксельные рисунки темы «Special for sis»: значки, рамки, фактуры, колючая проволока.
 
 Запуск из корня репозитория: python tools/pixel_art.py
-Пишет ui/pixels.css (переменные темы), icons/sis.ico и превью tests/out/pixel_icons.png.
+Пишет ui/pixels.css (переменные темы), значки темы и превью tests/out/pixel_icons.png.
 
 Всё нарисовано здесь по клеточкам: «#» закрашенная клетка, «.» пустая. Значок кладётся в холст 12x12
 ровно по центру, поэтому ширина и высота каждого рисунка чётные: иначе он встал бы на полклетки
@@ -21,6 +21,7 @@ from PIL import Image, ImageColor, ImageDraw
 ROOT = Path(__file__).resolve().parents[1]
 CSS_OUT = ROOT / "ui" / "pixels.css"
 ICO_OUT = ROOT / "icons" / "sis.ico"
+FAVICON_OUT = ROOT / "ui" / "img" / "sis-logo.png"
 CANVAS = 12
 THEME = "sis"
 
@@ -222,7 +223,7 @@ ICONS = {
 ..########..
 ...######...""",
 }
-# не в холсте 12x12, а своего размера: галочка, стрелка списка, черепок на табличке
+# не в холсте 12x12, а своего размера: галочка, стрелка списка, черепок на табличке и помидоры таймера
 SMALL = {
     "check": """
 .....#
@@ -361,6 +362,17 @@ WIRE = """
 ........#.......
 .......#........"""
 
+# цветной помидор на кнопке таймера: буква задаёт цвет клетки, как у рамок
+TOMATO = """
+...GG...
+.GGGGGG.
+RRGRRGRR
+RLRRRRRR
+RLRRRRRD
+RRRRRRRD
+.RRRRRD.
+..DDDD.."""
+
 K = "#0b0304"
 
 
@@ -391,6 +403,7 @@ def variables() -> dict[str, str]:
     v["--t-bone"] = tile("#e3d4ae", [("#d6c59c", 40), ("#ece0c0", 34), ("#c9b78c", 8), ("#f3ead2", 6)], 3)
     v["--t-slot"] = tile("#120406", [("#0c0204", 30), ("#18060a", 26)], 13)
     v["--wire"] = uri(svg_of(grid(WIRE), "#b3a27a"))
+    v["--i-tomato"] = frame(TOMATO, {"G": "#9fb46a", "R": "#d9304a", "L": "#ff9aa6", "D": "#8e0f1b"})
     return v
 
 
@@ -440,6 +453,7 @@ def write_icon() -> None:
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     frames = [icon_image(s) for s in sizes]
     frames[-1].save(ICO_OUT, format="ICO", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
+    icon_image(64).save(FAVICON_OUT)
 
 
 def write_preview() -> Path:
@@ -473,7 +487,7 @@ def main() -> int:
     write_css()
     write_icon()
     prev = write_preview()
-    print(f"{CSS_OUT.relative_to(ROOT)}, {ICO_OUT.relative_to(ROOT)}, превью {prev.relative_to(ROOT)}")
+    print(f"{CSS_OUT.relative_to(ROOT)}, превью {prev.relative_to(ROOT)}")
     return 0
 
 

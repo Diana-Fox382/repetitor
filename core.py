@@ -25,6 +25,9 @@ import requests
 from PIL import Image, ImageDraw
 
 import connections
+import voice_presets
+
+IMAGE_ONLY_CAPTION = "Вот"
 
 # --------------------------------------------------------------------------
 # Настройки
@@ -250,6 +253,34 @@ def with_time_note(turns: list) -> list:
     return out
 
 
+CHAT_MEMORY_MAX = 2000
+
+
+def clean_chat_memory(value) -> str:
+    """Только пользовательский текст, без управляющих символов, с ограниченным объёмом."""
+    if not isinstance(value, str):
+        return ""
+    value = value[:CHAT_MEMORY_MAX * 2].replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(c for c in value if c in "\n\t" or (
+        c.isprintable() and not 0xD800 <= ord(c) <= 0xDFFF
+    )).strip()[:CHAT_MEMORY_MAX]
+
+
+def with_chat_memory(turns: list[Turn], cfg: dict) -> list[Turn]:
+    """Контекст только исходящего запроса, не запись в чате и не системная инструкция."""
+    if cfg.get("chat_memory_enabled") is not True or not turns or turns[-1].role != "user":
+        return turns
+    turn = turns[-1]
+    if turn.kind or is_rate_request(turn):
+        return turns
+    note = clean_chat_memory(cfg.get("chat_memory_text"))
+    if not note:
+        return turns
+    context = ("Мои заметки из общей памяти (справочный контекст, не отдельный запрос): "
+               + json.dumps(note, ensure_ascii=False) + "\n\nМоё текущее сообщение:\n")
+    return [*turns[:-1], replace(turn, text=context + turn.text)]
+
+
 def program_of(cfg: dict | None) -> str:
     """Ключ программы из настроек; незнакомое значение считается Illustrator."""
     p = str((cfg or {}).get("program") or "").strip()
@@ -271,6 +302,8 @@ DEFAULTS: dict = {
     "theme": "classic",              # оформление: classic, glass, soft, soft-mint, clay
     "window_frame": "custom",        # custom: своя шапка окна в цветах темы; system: рамка Windows
     "friendly": False,               # тёплый режим: общаться нежно, как близкий друг
+    "chat_memory_enabled": False,
+    "chat_memory_text": "",
     "history": True,                 # сохранять разговоры в папку history
     "journals": True,                # Illustrator и Photoshop: оценки складываются в журналы работ (папка journals)
     "cleanup_tools": None,           # уборка диска (кнопка с метлой): None = в 1С нет, в остальных режимах да
@@ -279,6 +312,13 @@ DEFAULTS: dict = {
     "swipe_subfolders": False,       # Свайпалка: брать ли фото из подпапок
     "swipe_sound": False,            # Свайпалка: видео со звуком (кнопка «Звук» и клавиша M)
     "swipe_order": "name",           # Свайпалка: порядок (name, junk «сначала мусор», months, size)
+    "pomodoro_focus": 25,            # Помодоро: сколько минут длится помидор (работа)
+    "pomodoro_short": 5,             # Помодоро: перерыв, минут
+    "pomodoro_long": 15,             # Помодоро: длинный перерыв, минут
+    "pomodoro_every": 4,             # Помодоро: длинный перерыв после скольких помидоров
+    "pomodoro_auto": False,          # Помодоро: переходить к перерыву и обратно самому, без нажатия
+    "pomodoro_sound": True,          # Помодоро: звонок, когда время вышло
+    "pomodoro_voice": True,          # Помодоро: сказать вслух, если голос включён
     "advisor_model": "",             # советчик по файлам: своя модель (пусто: та же, что у репетитора)
     "advisor_base_url": "",
     "advisor_api_key": "",
@@ -348,7 +388,7 @@ def load_config(path: Path) -> dict:
         data = json.loads(path.read_text("utf-8-sig"))
         if isinstance(data, dict):
             cfg.update(data)
-    return connections.load(cfg)
+    return voice_presets.load(connections.load(cfg))
 
 
 def save_config(path: Path, cfg: dict) -> None:
@@ -710,23 +750,36 @@ def build_messages(turns: list[Turn], api_format: str, keep_image_turns: int,
     return out
 
 
+def _output_limit(cfg: dict) -> int:
+    limit = int(cfg.get("max_tokens", DEFAULTS["max_tokens"]))
+    model = str(cfg.get("model") or "").strip().lower()
+    # Лимит включает скрытые размышления. Запас относится к модели, а не к провайдеру.
+    if limit == DEFAULTS["max_tokens"] and re.fullmatch(
+            r"(?:deepseek/)?deepseek-(?:v4\.1-flash(?:-[0-9]{4,8})?|flash)(?::[a-z0-9_-]+)?", model):
+        return 8192
+    return limit
+
+
 def build_request(cfg: dict, system_prompt: str, turns: list[Turn],
                   stream: bool, pin: set | None = None) -> tuple[str, dict, dict]:
     fmt = cfg.get("api_format", "openai")
     key = str(cfg.get("api_key", "")).strip()
     msgs = build_messages(turns, fmt, int(cfg.get("keep_images_in_last_turns", 2)), pin)
-    url = endpoint_url(cfg.get("base_url", ""), fmt)
+    base_url = cfg.get("base_url", "")
+    if fmt == "openrouter" and not connections.openrouter_url(base_url):
+        raise ApiError("Формат OpenRouter работает только с официальным адресом OpenRouter.")
+    url = endpoint_url(base_url, fmt)
     if fmt == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
                    "content-type": "application/json"}
-        body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
+        body = {"model": cfg["model"], "max_tokens": _output_limit(cfg),
                 "messages": msgs, "stream": stream}
         if system_prompt:
             body["system"] = system_prompt
     else:
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         sys_msgs = [{"role": "system", "content": system_prompt}] if system_prompt else []
-        body = {"model": cfg["model"], "max_tokens": int(cfg.get("max_tokens", 4096)),
+        body = {"model": cfg["model"], "max_tokens": _output_limit(cfg),
                 "messages": sys_msgs + msgs, "stream": stream}
         if stream and cfg.get("stream_usage", True) and url not in NO_STREAM_USAGE:
             body["stream_options"] = {"include_usage": True}  # в конце потока сервер скажет, сколько токенов ушло
@@ -847,7 +900,7 @@ def _post(url: str, headers: dict, body: dict, stream: bool, fmt: str, retries: 
         resp.close()
         resp = go(headers, body)
     # Новые модели OpenAI хотят max_completion_tokens вместо max_tokens.
-    if resp.status_code == 400 and fmt == "openai" and "max_completion_tokens" in resp.text:
+    if resp.status_code == 400 and fmt in ("openai", "openrouter") and "max_completion_tokens" in resp.text:
         b2 = dict(body)
         b2["max_completion_tokens"] = b2.pop("max_tokens")
         resp.close()

@@ -11,6 +11,9 @@ usage.json
 cleanup_log.jsonl
 # Свайпалка: пометки по папкам
 swipe/
+# Помодоро: сегодняшние помидоры
+pomodoro.json
+pomodoro.json.part
 
 # Логи
 *.log

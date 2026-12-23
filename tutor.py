@@ -41,13 +41,14 @@ SWIPE_DIR = APP_DIR / "swipe"  # Свайпалка: пометки по пап�
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 RELOC_PATH = APP_DIR / "relocations.json"  # журнал переносов со ссылкой
+POMO_PATH = APP_DIR / "pomodoro.json"  # Помодоро: сегодняшние помидоры и тот, что идёт
 MOVER_REUSE_SECONDS = 30 * 60  # после поправки типа диска собранный список программ годится полчаса
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
                 "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
-                "answer_check", "answer_check_detail", "show_reasoning",
+                "answer_check", "answer_check_detail", "show_reasoning", "chat_memory_enabled", "chat_memory_text",
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
@@ -99,6 +100,9 @@ try:
     import mover
     import relocate
     import overlay
+    import openrouter_catalog
+    import ddtokens_catalog
+    import pomodoro
     import safety
     import shellmenu
     import spend
@@ -107,6 +111,7 @@ try:
     import updates
     import viewwatch
     import voice
+    import voice_presets
     import webview
     import winframe
     IMPORT_ERROR = None
@@ -186,6 +191,7 @@ class Api:
         self._chat_lock = threading.Lock()
         self._resumed = False
         self._ledger = spend.Ledger(USAGE_PATH)  # сколько токенов и денег ушло, по дням
+        self._pomo = pomodoro.Pomodoro(POMO_PATH, self._cfg, self._on_pomodoro)
         self._busy = False
         self._cancel = threading.Event()
         self._started = threading.Event()
@@ -196,6 +202,8 @@ class Api:
         self._voice_hotkey_error = ""
         self._watcher = None
         self._voice = None
+        self._voice_review = None
+        self._voice_epoch = 0
         self._listening = False
         self._listen_stop = threading.Event()
         self._listen_lock = threading.Lock()
@@ -233,9 +241,11 @@ class Api:
     def ready(self) -> dict:
         self._started.wait(3)
         self._ui_ready.set()
+        self._pomo.start()  # помидор, который шёл до перезапуска, продолжается
         info = self._info()
         if self._update_result:  # «Репетитор обновлён до версии …» показываем один раз
-            info["updated"], self._update_result = self._update_result, None
+            result, self._update_result = self._update_result, None
+            info["updated"] = result | {"releases": updates.installed_release_notes(result, APP_DIR)}
         chat = self._resume_chat()
         if chat:
             info["chat"] = chat
@@ -317,8 +327,7 @@ class Api:
         self._save_chat()
         self._next_step = self._next_turn = None
         self._hide_overlay()
-        if self._voice:
-            self._voice.stop_speaking()
+        self.stop_speaking()
         self._reset_voice_plan()
         self._space = name
 
@@ -371,7 +380,7 @@ class Api:
             else:
                 keys: list = []
                 html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(), next_out=[])
-                msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": review,
+                msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": t.review or review,
                              "usage": t.usage, "check": t.check})
             prev_role = t.role
         b = brief or {}
@@ -400,8 +409,7 @@ class Api:
             return {"error": f"Чтобы продолжить этот разговор, выбери «{title}» в настройках."}
         self._switch_space("chat")
         self._save_chat()
-        if self._voice:
-            self._voice.stop_speaking()
+        self.stop_speaking()
         self._hide_overlay()
         try:
             return {"ok": True, "chat": self._open_chat(str(chat_id))}
@@ -443,8 +451,7 @@ class Api:
         if self._space == "chat":
             self._next_step = self._next_turn = None
             self._hide_overlay()
-            if self._voice:
-                self._voice.stop_speaking()
+            self.stop_speaking()
 
     # ------------------------------------------------------------ журналы оценок
     @staticmethod
@@ -484,8 +491,7 @@ class Api:
         if self._space == "journal":  # из журнала в другой журнал: прошлый сохраняем, его пометки и голос убираем
             self._save_chat()
             self._hide_overlay()
-            if self._voice:
-                self._voice.stop_speaking()
+            self.stop_speaking()
             self._reset_voice_plan()
         else:
             self._switch_space("journal")
@@ -859,7 +865,11 @@ class Api:
 
     def speak_turn(self, turn_id) -> dict:
         """Озвучить ответ ещё раз, даже если ответы сейчас без звука: об этом попросили кнопкой."""
-        if self._busy:  # новый ответ звучит сам, не перебиваем его старым
+        with self._ask_lock:
+            return self._speak_turn(turn_id)
+
+    def _speak_turn(self, turn_id) -> dict:
+        if self._busy or self._listening:  # не перебиваем новый ответ или запись
             return {"error": "Подожди, пока я договорю новый ответ."}
         t = self._conv.get(_turn_id(turn_id)) if _turn_id(turn_id) else None
         if t is None or t.role != "assistant":
@@ -868,7 +878,16 @@ class Api:
         if problem:
             return {"error": problem}
         v = self._voice
-        if not v.can_speak():
+        review = t.review
+        if not review:
+            # Старые ответы не хранили роль отдельно. В истории есть исходный вопрос.
+            earlier = [u for u in self._conv.all_turns() if u.id < t.id and u.role == "user"]
+            review = earlier[-1].review if earlier else None
+        v.stop_speaking()
+        epoch = self._activate_teacher_voice(review)
+        if epoch is None:
+            return {"error": "Не получилось переключить голос учителя."}
+        if not v.can_speak() and (not v.loading() or review not in voice_presets.teacher_voices(self._cfg)):
             st = v.status()
             if st.get("state") == "loading" or v.loading():
                 return {"error": "Голос ещё загружается, попробуй через минутку."}
@@ -878,10 +897,12 @@ class Api:
         sentences = feeder.feed(t.text) + feeder.finish()
         if not sentences:
             return {"error": "В этом ответе нечего прочитать вслух."}
-        v.stop_speaking()
         self._reset_voice_plan()
-        for s in sentences:
-            v.say(s)
+        if v.can_speak():
+            for s in sentences:
+                v.say(s)
+        else:
+            self._queue_teacher_voice(v, epoch, sentences, manual=True)
         return {"ok": True}
 
     def set_review(self, mode) -> dict:
@@ -901,15 +922,16 @@ class Api:
 
     def _ask(self, text: str, ids: list, review=None) -> dict:
         images = [r for r in (self._store.get(i) for i in (ids or [])) if r]
-        text = (text or "").strip() or self._default_question()
+        text = (text or "").strip()
+        if not text:
+            text = core.IMAGE_ONLY_CAPTION if images and self._space == "chat" else self._default_question()
         turn = self._conv.add(core.Turn("user", text, images, review=core.review_mode(review)))
         self._start_answer()
         return {"ok": True, "turn": turn}
 
     def _start_answer(self) -> None:
         self._next_step = self._next_turn = None  # новый ответ: прежний пошаговый показ закончился
-        if self._voice:
-            self._voice.stop_speaking()
+        self.stop_speaking()
         self._busy = True
         self._cancel.clear()
         # у каждого ответа свой номер: прошлый ответ, дописывая историю и пометки уже после конца,
@@ -1280,9 +1302,7 @@ class Api:
 
     def stop(self) -> bool:
         self._cancel.set()
-        if self._voice:
-            self._voice.stop_speaking()
-        return True
+        return self.stop_speaking()
 
     def new_chat(self) -> bool:
         self._switch_space("chat")  # из журнала: к обычным вопросам
@@ -1292,8 +1312,7 @@ class Api:
         self._conv.clear()
         self._next_step = self._next_turn = None
         self._hide_overlay()
-        if self._voice:
-            self._voice.stop_speaking()
+        self.stop_speaking()
         return True
 
     def add_image(self, data_url: str, label: str = "картинка") -> dict:
@@ -1322,9 +1341,12 @@ class Api:
 
     def get_settings(self) -> dict:
         out = {k: self._cfg.get(k, "") for k in SETTING_KEYS + VOICE_SETTING_KEYS}
+        out["chat_memory_enabled"] = self._cfg.get("chat_memory_enabled") is True
+        out["chat_memory_text"] = core.clean_chat_memory(self._cfg.get("chat_memory_text"))
         out.pop("api_key", None)  # сохранённый ключ не нужен интерфейсу
         out["connection_editor"] = connections.fields(self._cfg)
         out["connection"] = connections.public(self._cfg)
+        out["voice_presets"] = voice_presets.public(self._cfg)
         out["voice"] = self._voice_status()
         out["files"] = voice.list_voice_files()
         out["spend"] = self._ledger.totals()
@@ -1361,11 +1383,41 @@ class Api:
     def connection_select(self, profile_id: str, model_id: str = "") -> dict:
         return self._change_connection(connections.select, profile_id, model_id)
 
+    def openrouter_models(self, profile_id: str = "", draft_key: str = "") -> dict:
+        if not isinstance(profile_id, str) or not isinstance(draft_key, str):
+            return {"error": "Не получилось прочитать подключение OpenRouter."}
+        with self._config_lock:
+            key = draft_key.strip() or connections.openrouter_saved_key(self._cfg, profile_id)
+        if not key:
+            return {"error": "Вставь ключ API OpenRouter."}
+        try:
+            return {"models": openrouter_catalog.models(key)}
+        except ValueError as e:
+            return {"error": str(e)}
+
+    def ddtokens_models(self, profile_id: str = "", addr: str = "", draft_key: str = "") -> dict:
+        if not all(isinstance(v, str) for v in (profile_id, addr, draft_key)):
+            return {"error": "Не получилось прочитать подключение DDTokens."}
+        origin = connections.ddtokens_origin(addr)
+        if not origin:
+            return {"error": "Каталог доступен только для адресов DDTokens."}
+        with self._config_lock:
+            key = draft_key.strip() or connections.ddtokens_saved_key(self._cfg, profile_id, origin)
+        if not key:
+            return {"error": "Вставь ключ API для этого адреса DDTokens."}
+        try:
+            return {"models": ddtokens_catalog.models(origin, key)}
+        except ValueError as e:
+            return {"error": str(e)}
+
     def save_settings(self, data: dict) -> dict:
         with self._ask_lock, self._config_lock:
             new, err = self._merge_settings(data)
             if err:
                 return {"error": err}
+            if any(new[k] != self._cfg[k] for k in voice_presets.KEYS):
+                new["voice_presets_managed"] = True
+            new = voice_presets.sync(new)
             if self._busy and any(self._cfg.get(k) != new.get(k) for k in connections.TRANSPORT_FIELDS):
                 return {"error": self._busy_text()}
             try:
@@ -1392,8 +1444,7 @@ class Api:
                 self._save_chat()
                 self._next_step = self._next_turn = None
                 self._hide_overlay()
-                if self._voice:
-                    self._voice.stop_speaking()
+                self.stop_speaking()
                 self._reset_voice_plan()
                 self._parked_chats[old_program] = self._spaces["chat"]
                 self._spaces["chat"] = self._parked_chats.pop(program, None) or {
@@ -1409,7 +1460,14 @@ class Api:
         if voice_hotkey_changed:
             self._restart_voice_hotkey(push=False)
         if self._voice:
-            self._voice.apply(self._cfg)
+            with self._config_lock:
+                cfg = self._cfg
+                # Непривязанный голос следует настройкам; уже говорящий учитель
+                # сохраняет тембр до начала следующей озвучки.
+                if self._voice_review in voice_presets.teacher_voices(cfg):
+                    cfg = cfg | getattr(self, "_runtime_voice_fields", {})
+                self._runtime_voice_fields = voice_presets.values(cfg)
+                self._voice.apply(cfg)
         self._chrome_theme = None
         self._apply_chrome()
         info = self._info()
@@ -1480,20 +1538,93 @@ class Api:
         return {"ok": True}
 
     def stop_speaking(self) -> bool:
-        if self._voice:
-            self._voice.stop_speaking()
+        with self._config_lock:
+            self._voice_epoch += 1
+            if self._voice:
+                self._voice.stop_speaking()
         return True
 
     def set_muted(self, value: bool) -> dict:
         self._cfg["voice_muted"] = bool(value)
         self._save_cfg()
-        if value and self._voice:
-            self._voice.stop_speaking()
+        if value:
+            self.stop_speaking()
         return self._info()
+
+    def _voice_preset_state(self, cfg: dict) -> dict:
+        return {"voice_presets": voice_presets.public(cfg), "fields": voice_presets.values(cfg),
+                "voice": self._voice_status(), "files": voice.list_voice_files()}
+
+    def _change_voice_preset(self, ident: str, name: str | None, data: dict) -> dict:
+        with self._ask_lock, self._config_lock:
+            if self._busy or self._listening or (self._voice and getattr(self._voice, "speaking", False)):
+                return {"error": "Дождись конца ответа или записи, чтобы переключить голос."}
+            old = self._cfg
+            if name is None:
+                preset = voice_presets.find(old, ident)
+                if preset is None:
+                    return {"error": "Этот голос больше не найден. Открой настройки заново."}
+                data = voice_presets.values(preset)
+            else:
+                data = {k: v for k, v in data.items() if k in voice_presets.KEYS or k == "fish_api_key"}
+            new, err = self._merge_settings(data, voice_only=True)
+            if err:
+                return {"error": err}
+            if new["tts_engine"] == "fish" and not voice.fish_voice_id(new["fish_voice"]):
+                return {"error": "Вставь ссылку или ID голоса Fish Audio."}
+            try:
+                if name is None:
+                    new["active_voice_preset"] = ident
+                else:
+                    new = voice_presets.save(old, ident, name, new)
+                new["voice_presets_managed"] = True
+                core.save_config(CONFIG_PATH, new)
+            except ValueError as exc:
+                return {"error": str(exc)}
+            except OSError:
+                log.exception("save voice preset")
+                return {"error": "Не удалось сохранить голос. Проверь доступ к папке программы."}
+            self._cfg = new
+            self._load_prompts()
+            if self._voice:
+                self._activate_teacher_voice(None, refresh=True)
+            return self._voice_preset_state(new)
+
+    def teacher_voice_set(self, role: str, ident: str) -> dict:
+        """Назначить сохранённый голос или вернуть общий голос для этой роли."""
+        if role not in voice_presets.TEACHER_ROLES or not isinstance(ident, str):
+            return {"error": "Выбери учителя и сохранённый голос."}
+        with self._ask_lock, self._config_lock:
+            if ident and voice_presets.find(self._cfg, ident) is None:
+                return {"error": "Этот голос больше не найден. Открой настройки заново."}
+            teachers = voice_presets.teacher_voices(self._cfg)
+            if ident:
+                teachers[role] = ident
+            else:
+                teachers.pop(role, None)
+            new = dict(self._cfg, teacher_voices=teachers)
+            try:
+                core.save_config(CONFIG_PATH, new)
+            except OSError:
+                return {"error": "Не удалось сохранить голос учителя. Проверь доступ к папке программы."}
+            self._cfg = new
+            return {"voice_presets": voice_presets.public(new)}
+
+    def voice_preset_save(self, ident: str, name: str, data: dict) -> dict:
+        if not isinstance(ident, str) or not isinstance(name, str) or not isinstance(data, dict):
+            return {"error": "Не удалось прочитать настройки голоса."}
+        return self._change_voice_preset(ident, name, data)
+
+    def voice_preset_select(self, ident: str) -> dict:
+        if not isinstance(ident, str) or not ident:
+            return {"error": "Выбери сохранённый голос."}
+        return self._change_voice_preset(ident, None, {})
 
     def voice_test(self, data: dict) -> dict:
         """Применяет голосовые настройки из формы и произносит пробную фразу."""
-        with self._config_lock:
+        with self._ask_lock, self._config_lock:
+            if self._busy or self._listening:
+                return {"error": "Дождись конца ответа или записи, чтобы проверить голос."}
             new, err = self._merge_settings(data, voice_only=True)
             if err:
                 return {"error": err}
@@ -1501,16 +1632,25 @@ class Api:
                 return {"error": "Голос ещё не запустился, попробуй через пару секунд."}
             hotkey_changed = (new.get("voice_hotkey") != self._cfg.get("voice_hotkey")
                               or new.get("voice_enabled") != self._cfg.get("voice_enabled"))
-            self._cfg = new
+            if any(new[k] != self._cfg[k] for k in voice_presets.KEYS):
+                new["voice_presets_managed"] = True
+            self._cfg = voice_presets.sync(new)
             self._save_cfg()
         if hotkey_changed:
             self._restart_voice_hotkey()
         if not new.get("voice_enabled"):
             return {"error": "Голос выключен: поставь галочку «Включить голос»."}
-        self._voice.apply(self._cfg)
-        if self._voice.status()["state"] == "missing":
-            return {"error": "Голосовая часть не установлена: закрой репетитор и запусти install_voice.bat."}
-        threading.Thread(target=self._say_when_ready, args=(TEST_PHRASE,), daemon=True).start()
+        with self._ask_lock:
+            if self._busy or self._listening:
+                return {"error": "Дождись конца ответа или записи, чтобы проверить голос."}
+            self.stop_speaking()
+            epoch = self._activate_teacher_voice(None, refresh=True)
+            if epoch is None:
+                return {"error": "Не получилось открыть выбранный голос."}
+            if self._voice.status()["state"] == "missing":
+                return {"error": "Голосовая часть не установлена: закрой репетитор и запусти install_voice.bat."}
+            feeder = speech_text.SpeechFeeder("full")
+            self._queue_teacher_voice(self._voice, epoch, feeder.feed(TEST_PHRASE) + feeder.finish(), manual=True)
         return {"ok": True}
 
     def pick_chat_bg(self) -> dict:
@@ -1550,8 +1690,14 @@ class Api:
         voice.VOICES_DIR.mkdir(parents=True, exist_ok=True)
         dest = voice.VOICES_DIR / src.name
         try:
-            if src.resolve() != dest.resolve():
-                shutil.copy2(src, dest)
+            with self._config_lock:
+                if src.resolve() != dest.resolve():
+                    # Не заменяем одноимённый файл, которым может пользоваться другой голос.
+                    i = 2
+                    while dest.exists():
+                        dest = voice.VOICES_DIR / f"{src.stem} ({i}){src.suffix}"
+                        i += 1
+                    shutil.copy2(src, dest)
         except Exception as e:
             log.exception("copy voice file")
             return {"error": f"Не получилось скопировать файл: {e}"}
@@ -1570,6 +1716,10 @@ class Api:
             if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
                      "show_cost", "show_reasoning", "cleanup_tools", "pixel_headings"):
                 new[k] = bool(v)
+            elif k == "chat_memory_enabled":
+                new[k] = v is True
+            elif k == "chat_memory_text":
+                new[k] = core.clean_chat_memory(v)
             elif k == "plate_alpha":
                 new[k] = _clamp(v, 30, 100, 90, int)
             elif k == "chat_bg":  # только своя копия из ui/bg, которую выбрали через pick_chat_bg
@@ -1603,7 +1753,7 @@ class Api:
         new["program"] = core.program_of(new)
         new["capture"] = "screen" if new.get("capture") == "screen" else "window"
         new["window_frame"] = "system" if new.get("window_frame") == "system" else "custom"
-        if new["api_format"] not in ("openai", "anthropic"):
+        if new["api_format"] not in connections.FORMATS:
             return new, "Неизвестный формат API."
         if new.get("voice_reply") not in core.VOICE_REPLIES:
             new["voice_reply"] = "short"
@@ -1673,6 +1823,7 @@ class Api:
             "swipe_subfolders": bool(self._cfg.get("swipe_subfolders", False)),
             "swipe_order": self._cfg.get("swipe_order") if self._cfg.get("swipe_order") in swipe.ORDERS else "name",
             "swipe_sound": bool(self._cfg.get("swipe_sound", False)),
+            "pomodoro": self._pomo.state(),
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
@@ -1713,7 +1864,8 @@ class Api:
         """Как озвучивать этот ответ: short, detail, full или off."""
         v = self._voice
         if (v is None or not self._cfg.get("voice_enabled", True) or self._cfg.get("voice_muted")
-                or v.status().get("state") in ("off", "missing", "error")):
+                or v.status().get("state") in ("off", "missing")
+                or (v.status().get("state") == "error" and not v.loading())):
             return "off"
         mode = self._cfg.get("voice_reply", "short")
         return mode if mode in ("short", "detail", "full") else "off"
@@ -2530,13 +2682,21 @@ class Api:
         if problem:
             return {"error": problem}
         v = self._voice
-        if not v.can_speak():
-            return {"error": "Голос пока не готов."}
-        feeder = speech_text.SpeechFeeder("full")
-        v.stop_speaking()
-        for s in feeder.feed(str(text or "")[:3000]) + feeder.finish():
-            v.say(s)
-        return {"ok": True}
+        with self._ask_lock:
+            if self._busy or self._listening:
+                return {"error": "Дождись конца ответа или записи, чтобы включить озвучку."}
+            v.stop_speaking()
+            epoch = self._activate_teacher_voice(None)
+            if epoch is None or (not v.can_speak() and not v.loading()):
+                return {"error": "Голос пока не готов."}
+            feeder = speech_text.SpeechFeeder("full")
+            sentences = feeder.feed(str(text or "")[:3000]) + feeder.finish()
+            if v.can_speak():
+                for s in sentences:
+                    v.say(s)
+            else:
+                self._queue_teacher_voice(v, epoch, sentences, manual=True)
+            return {"ok": True}
 
     # ------------------------------------------------------------ Свайпалка (этап 2 уборки; порядок показа: её этап 2)
     def _swipe(self) -> "swipe.Swiper":
@@ -2635,6 +2795,60 @@ class Api:
             if due:
                 self._js("cleanDue", due)
 
+    # ------------------------------------------------------------ Помодоро (отсчёт и фразы в pomodoro.py)
+    def pomo_do(self, action: str) -> dict:
+        """Кнопки таймера: start, toggle, next, more, stop (look: просто узнать, что сейчас).
+        Возвращает, что теперь показывать."""
+        return self._pomo.act(str(action))
+
+    def pomo_set(self, data: dict) -> dict:
+        """Минуты и галочки из панели таймера сохраняются сразу."""
+        with self._config_lock:
+            self._cfg.update(pomodoro.merged(self._cfg, data))
+            self._save_cfg()
+            return self._pomo.set_options(self._cfg)
+
+    def _on_pomodoro(self, event: str, state: dict) -> None:
+        """Время вышло (или компьютер спал): показать в окне, позвонить, мигнуть и сказать вслух."""
+        rang = event in ("focus_end", "break_end")
+        role = core.review_mode(self._cfg.get("review_mode"))
+        text = pomodoro.phrase(state, role or ("warm" if self._cfg.get("friendly") else "")) if rang else ""
+        # пока она диктует вопрос, не звеним: звонок попал бы в микрофон
+        sound = rang and state["opts"]["sound"] and not self._listening
+        self._js("pomodoro", state, {"kind": event, "text": text, "sound": sound})
+        if not rang:
+            return
+        try:
+            winframe.flash(self._own())
+        except Exception:
+            log.exception("flash")
+        if state["opts"]["voice"]:
+            threading.Thread(target=self._pomo_say, args=(text, role, 1.6 if sound else 0), daemon=True,
+                             name="pomodoro-voice").start()
+
+    def _pomo_say(self, text: str, role: str | None, delay: float) -> None:
+        """Фраза таймера голосом того, кто сейчас отвечает. Ответ и запись вопроса не перебивает."""
+        time.sleep(delay)  # сначала звонок
+        v = self._voice
+        with self._ask_lock:
+            # голос ещё не загружен: хватит звонка, а то пропал бы ответ, который ждёт этот голос
+            if self._speech_mode() == "off" or self._busy or self._listening or v.speaking or not v.can_speak():
+                return
+            epoch = self._activate_teacher_voice(role)
+        end = time.monotonic() + 20  # голос учителя может ещё загружаться
+        while epoch is not None and time.monotonic() < end:
+            with self._config_lock:
+                if epoch != self._voice_epoch or self._busy or self._listening or self._cfg.get("voice_muted"):
+                    return
+                if v.can_speak():
+                    feeder = speech_text.SpeechFeeder("full")
+                    for s in feeder.feed(text) + feeder.finish():
+                        v.say(s)
+                    return
+                if not v.loading():
+                    return
+            time.sleep(0.2)
+
     # ------------------------------------------------------------ чему учит репетитор
     def _load_prompts(self) -> None:
         """Подсказки для нейросети под выбранную программу (Illustrator, Photoshop, 1С или свободный режим)."""
@@ -2678,7 +2892,7 @@ class Api:
             pass
         review = core.review_mode(review)
         parts = [prompt.rstrip()]
-        about = core.gender_block(self._gender_prompt, self._gender())
+        about = core.gender_block(self._gender_prompt, self._gender(review))
         if about:  # один блок «О себе»: мужской, женский род или без рода
             parts.append(about)
         if mode in ("short", "detail"):
@@ -2704,11 +2918,11 @@ class Api:
         """Тёплый режим: включён и не стоит строгий учитель (ему ласка и строка про время не нужны)."""
         return bool(self._cfg.get("friendly")) and core.review_mode(review) != "strict"
 
-    def _gender(self) -> str:
+    def _gender(self, review=None) -> str:
         """Как репетитор говорит о себе. «Авто» берёт род диктора Silero, если голос работает."""
         v = self._voice
         ready = v is None or v.status().get("state") not in ("missing", "error")
-        return core.gender_of(self._cfg, voice_ready=ready)
+        return core.gender_of(voice_presets.for_teacher(self._cfg, review), voice_ready=ready)
 
     def _answer(self, gen: int | None = None) -> None:
         buf: list[str] = []
@@ -2716,21 +2930,28 @@ class Api:
         cfg = dict(self._cfg)
         summary, shown, summary_at = "", "", 0.0
         summary_limit = 16_000
-        mode = self._speech_mode()
-        feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
+        mode, feeder = "off", None
         v = self._voice
+        voice_epoch, deferred_speech = None, []
         self._reset_voice_plan()
         # ответ ложится в тот разговор, где задан вопрос (обычный или журнал оценок)
         space = self._space
         conv = self._spaces[space]["conv"]
 
         def speak(sentences: list[str]) -> None:
-            for s in sentences:
-                if not self._cancel.is_set():
-                    v.say(s)
-                    if s.strip() and v.can_speak():
+            with self._config_lock:
+                if self._cancel.is_set() or voice_epoch != self._voice_epoch:
+                    return
+                if not v.can_speak():
+                    if v.loading():
+                        deferred_speech.extend(sentences)
+                    return
+                for s in deferred_speech + sentences:
+                    if s.strip():
                         with self._sync_lock:
                             self._voice_plan.append(s.strip())
+                        v.say(s)
+                deferred_speech.clear()
 
         def on_delta(d: str) -> None:
             buf.append(d)
@@ -2771,12 +2992,20 @@ class Api:
             turns = conv.snapshot()
             last_user = next((t for t in reversed(turns) if t.role == "user"), None)
             review = core.review_mode(last_user.review) if last_user else None
+            if (v and cfg.get("voice_enabled", True) and not cfg.get("voice_muted")
+                    and cfg.get("voice_reply", "short") in ("short", "detail", "full")):
+                voice_epoch = self._activate_teacher_voice(review)
+                if voice_epoch is not None:
+                    mode = self._speech_mode()
+                feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
             system = self._system_prompt(mode, review, self._space_blocks(last_user))
             # снимок последней оценки виден и после других снимков: «было и стало», «почему второе?»
             # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем;
             # к «Моему прогрессу» нужные снимки уже приложены)
             pin = (core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop")
                    and not getattr(last_user, "kind", "") else None)
+            if space == "chat":  # проверить исходный вопрос до добавления строки о времени
+                turns = core.with_chat_memory(turns, cfg)
             if self._warm(review):  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
             usage: dict = {}
@@ -2795,10 +3024,16 @@ class Api:
                 if stopped:
                     done("onStopped")
                 else:
-                    done("onError", "Модель прислала пустой ответ. Попробуй ещё раз.", True)
+                    msg = ("Модель исчерпала лимит до начала ответа. Попробуй короткий вопрос в новом чате "
+                           "или выбери другую модель."
+                           if truncated else "Провайдер не прислал текст ответа. Попробуй отправить короткий вопрос без картинки "
+                           "в новом чате. Если и он пустой, проверь подключение или выбери другую модель.")
+                    done("onError", msg, True)
                 self._save_chat(space)
                 return
-            turn = conv.add(core.Turn("assistant", text, usage=spent))
+            if deferred_speech and not stopped:
+                self._queue_teacher_voice(v, voice_epoch, deferred_speech, track=True)
+            turn = conv.add(core.Turn("assistant", text, review=review, usage=spent))
             keys: list[str] = []
             steps: list[str] = []
             html = core.render_reply(text, conv.last_images(), keys, actions=self._actions(), next_out=steps)
@@ -2908,6 +3143,48 @@ class Api:
 
     # ---------------------------------------------------------------- голос
 
+    def _activate_teacher_voice(self, review, *, refresh=False):
+        """Подменяет только настройки движка. Общий выбранный голос и config.json не меняются."""
+        with self._config_lock:
+            self._voice_epoch += 1
+            if self._voice:
+                cfg = voice_presets.for_teacher(self._cfg, review)
+                old = getattr(self, "_runtime_voice_fields", voice_presets.values(self._cfg))
+                fields = voice_presets.values(cfg)
+                if refresh or fields != old:
+                    try:
+                        self._voice.apply(cfg)
+                    except Exception:
+                        log.exception("activate teacher voice")
+                        self._js("notice", "Не получилось переключить голос учителя.")
+                        return None
+                self._runtime_voice_fields = fields
+            self._voice_review = review
+            return self._voice_epoch
+
+    def _queue_teacher_voice(self, v, epoch, sentences, *, track=False, manual=False):
+        """Не задерживает вывод текста, пока грузится назначенная модель голоса."""
+        pending = [s.strip() for s in sentences if s.strip()]
+        def play():
+            end = time.monotonic() + 120
+            while time.monotonic() < end:
+                with self._config_lock:
+                    if (epoch != self._voice_epoch or self._listening
+                            or (not manual and (self._cancel.is_set() or self._cfg.get("voice_muted")))):
+                        return
+                    if v.can_speak():
+                        if track:
+                            with self._sync_lock:
+                                self._voice_plan.extend(pending)
+                        for s in pending:
+                            v.say(s)
+                        return
+                    if not v.loading():
+                        break
+                time.sleep(0.1)
+            self._js("notice", "Голос не загрузился. Ответ остался в чате; его можно озвучить ещё раз.")
+        threading.Thread(target=play, daemon=True, name="teacher-voice-ready").start()
+
     def _voice_problem(self, listen: bool) -> str:
         v = self._voice
         if v is None or not self._cfg.get("voice_enabled", True):
@@ -2936,8 +3213,10 @@ class Api:
                 self._js("notice", problem)
                 return
             v = self._voice
-            was_speaking = v.speaking
-            v.stop_speaking()
+            with self._config_lock:
+                self._voice_epoch += 1
+                was_speaking = v.speaking
+                v.stop_speaking()
             if was_speaking:
                 time.sleep(0.15)  # чтобы хвост ответа не попал в микрофон
             self._listen_stop.clear()
@@ -2962,18 +3241,6 @@ class Api:
             self._js("notice", f"Микрофон: {e}")
         finally:
             self._listen_lock.release()
-
-    def _say_when_ready(self, text: str, timeout: float = 900) -> None:
-        end = time.monotonic() + timeout
-        v = self._voice
-        while time.monotonic() < end and (v.loading() or v.status()["state"] == "loading"):
-            time.sleep(0.3)
-        if v.can_speak():
-            for s in speech_text.SpeechFeeder("full").feed(text + "\n"):
-                v.say(s)
-        else:
-            st = v.status()
-            self._js("notice", "Голос пока не готов: " + (st.get("tts_error") or st.get("note") or st["state"]))
 
     def _on_voice_status(self, status: dict) -> None:
         self._js("setVoice", status)
@@ -3022,6 +3289,8 @@ class Api:
 
     def _auto_pick_voice(self) -> None:
         """Если в папке voices одна модель (и один индекс), выбираем их сами."""
+        if self._cfg.get("voice_presets_managed"):
+            return
         try:
             files = voice.list_voice_files()
         except Exception:
@@ -3034,6 +3303,7 @@ class Api:
             self._cfg["rvc_index"] = files["indexes"][0]
             changed = True
         if changed:
+            self._cfg = voice_presets.sync(self._cfg)
             self._save_cfg()
 
     # ---------------------------------------------------------------- горячие клавиши
@@ -3275,6 +3545,7 @@ class Api:
 
     def _on_closing(self) -> None:
         self._save_chat()
+        self._pomo.close()
         try:  # свёрнутое и развёрнутое окно не запоминаем, остаётся прошлое место
             rect = wincapture.window_normal_rect(self._own())
             if self._maxed:  # развёрнуто своей кнопкой: запоминаем, где окно было до этого
@@ -3293,8 +3564,7 @@ class Api:
         if self._watcher:
             self._watcher.stop()
         self._listen_stop.set()
-        if self._voice:
-            self._voice.stop_speaking()
+        self.stop_speaking()
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 
 
