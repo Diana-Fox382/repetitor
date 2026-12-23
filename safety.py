@@ -610,7 +610,9 @@ class Cleaner:
         self._lock = threading.RLock()
 
     # -------------------------------------------------- проверка одного пути
-    def check(self, path, deep: bool = True) -> dict:
+    def check(self, path, deep: bool = True, stats: bool = True) -> dict:
+        """stats=False: только «можно ли трогать», без обхода папки (размер, число файлов и база 1С глубоко
+        внутри не проверяются). Для действия не годится: plan и execute всегда проверяют полностью."""
         p = str(path or "").strip().strip('"')
         out = {"path": p, "real": "", "name": os.path.basename(p.rstrip("\\/")) or p, "ok": False, "kind": "",
                "reason": "", "advice": "", "exists": False, "is_dir": False, "size": 0, "files": 0, "mtime": 0,
@@ -694,14 +696,14 @@ class Cleaner:
         for c1 in z.one_c:
             if inside(rn, c1):
                 return deny("1c", "Это служебные файлы 1С: их уборка не трогает никогда.")
-        if self._is_1c(rp):
+        if self.is_1c(rp):
             return deny("1c", "Это база 1С или её файлы: их уборка не трогает никогда.")
         out["cloud"] = any(inside(rn, c) for c in z.cloud) or any(
             x in CLOUD_NAMES or x.startswith("onedrive - ") for x in parts)
         attrs = self.backend.attrs(rp)
         out["cloud_only"] = bool(attrs & CLOUD_ONLY_ATTRS)
         if out["is_dir"]:
-            size, files, mtime, has_1c, sample = tree_stats(rp, self.backend)
+            size, files, mtime, has_1c, sample = tree_stats(rp, self.backend) if stats else (0, 0, st.st_mtime_ns, False, [])
             if has_1c:
                 return deny("1c", "В этой папке есть база 1С: такую папку уборка не трогает.")
         else:
@@ -718,7 +720,7 @@ class Cleaner:
         out["can_quarantine"] = True
         return out
 
-    def _is_1c(self, rp: str) -> bool:
+    def is_1c(self, rp: str) -> bool:
         name = os.path.basename(rp).lower()
         if name.endswith(ONE_C_EXT) or name in ONE_C_NAMES:
             return True

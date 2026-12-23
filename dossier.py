@@ -103,6 +103,40 @@ def version_info(path: str) -> dict:
         return {}
 
 
+def msi_info(path: str) -> dict:
+    """Продукт, версия и ProductCode установщика .msi: из его собственной таблицы Property, без запуска."""
+    if not IS_WINDOWS:
+        return {}
+    out = {}
+    try:
+        from ctypes import wintypes
+        msi, h, view, rec = ctypes.WinDLL("msi"), wintypes.ULONG(), wintypes.ULONG(), wintypes.ULONG()
+        msi.MsiOpenDatabaseW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(wintypes.ULONG)]
+        msi.MsiDatabaseOpenViewW.argtypes = [wintypes.ULONG, wintypes.LPCWSTR, ctypes.POINTER(wintypes.ULONG)]
+        msi.MsiViewExecute.argtypes = [wintypes.ULONG, wintypes.ULONG]
+        msi.MsiViewFetch.argtypes = [wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+        msi.MsiRecordGetStringW.argtypes = [wintypes.ULONG, wintypes.UINT, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        msi.MsiCloseHandle.argtypes = [wintypes.ULONG]
+        if msi.MsiOpenDatabaseW(path, None, ctypes.byref(h)) != 0:  # None: только чтение
+            return {}
+        try:
+            for prop, key in (("ProductName", "product"), ("ProductVersion", "version"), ("Manufacturer", "company"),
+                              ("ProductCode", "code")):
+                if msi.MsiDatabaseOpenViewW(h, f"SELECT `Value` FROM `Property` WHERE `Property`='{prop}'", ctypes.byref(view)):
+                    continue
+                if msi.MsiViewExecute(view, 0) == 0 and msi.MsiViewFetch(view, ctypes.byref(rec)) == 0:
+                    buf, n = ctypes.create_unicode_buffer(512), wintypes.DWORD(512)
+                    if msi.MsiRecordGetStringW(rec, 1, buf, ctypes.byref(n)) == 0 and buf.value.strip():
+                        out[key] = buf.value.strip()
+                    msi.MsiCloseHandle(rec)
+                msi.MsiCloseHandle(view)
+        finally:
+            msi.MsiCloseHandle(h)
+    except Exception:
+        log.exception("msi info")
+    return out
+
+
 def zone_identifier(path: str) -> dict:
     """Откуда скачан: Windows помечает скачанное потоком Zone.Identifier (HostUrl, ReferrerUrl)."""
     if not IS_WINDOWS:

@@ -92,14 +92,16 @@ def folder_key(folder: str) -> str:
 
 
 class Progress:
-    """Пометки по папке: swipe/<ключ>.json. Пишется после каждого свайпа, атомарно."""
+    """Пометки по папке: swipe/<ключ>.json. Пишется после каждого свайпа, атомарно.
+    suffix: у файлов (swipe_files.py) пометки свои, чтобы не путались с пометками фото из той же папки."""
 
-    def __init__(self, base: Path):
+    def __init__(self, base: Path, suffix: str = ""):
         self.base = Path(base)
+        self.suffix = suffix
         self._lock = threading.Lock()
 
     def path(self, folder: str) -> Path:
-        return self.base / (folder_key(folder) + ".json")
+        return self.base / (folder_key(folder) + self.suffix + ".json")
 
     def load(self, folder: str) -> dict:
         try:
@@ -477,12 +479,13 @@ def build_order(items: list[dict], info: dict, mode: str, folder_name: str = "")
 class InfoCache:
     """Итоги разбора по папке: swipe/<ключ>.info.json."""
 
-    def __init__(self, base: Path):
+    def __init__(self, base: Path, suffix: str = ""):
         self.base = Path(base)
+        self.suffix = suffix
         self._lock = threading.Lock()
 
     def path(self, folder: str) -> Path:
-        return self.base / (folder_key(folder) + ".info.json")
+        return self.base / (folder_key(folder) + self.suffix + ".info.json")
 
     def load(self, folder: str) -> dict:
         try:
@@ -503,7 +506,10 @@ class InfoCache:
 
 
 class Swiper:
-    """Одна открытая папка: список, превью, пометки, порядок показа, итог."""
+    """Одна открытая папка: список, превью, пометки, порядок показа, итог.
+    Файлам (swipe_files.FileSwiper) своё нужно в scan, _todo, _analyze, payload и view, остальное общее."""
+
+    orders = ORDERS
 
     def __init__(self, progress: Progress, preview_dir: Path, media_port=None, notify=None, info_cache=None):
         self.progress = progress
@@ -515,7 +521,7 @@ class Swiper:
         self.state: dict = {}
         self._lock = threading.Lock()
         self.notify = notify or (lambda event, data: None)  # ход разбора и готовый порядок: в окно
-        self.cache = info_cache or InfoCache(progress.base)
+        self.cache = info_cache or InfoCache(progress.base, progress.suffix)
         self.info: dict = {}   # итоги разбора по относительному пути
         self.order = "name"
         self._job = None       # метка текущего разбора: новый порядок, другая папка или закрытие делают её чужой
@@ -525,16 +531,23 @@ class Swiper:
             self._media = MediaServer(self._media_port() if callable(self._media_port) else self._media_port)
         return self._media
 
-    def open(self, folder: str, subfolders: bool, order: str = "name") -> dict:
+    def scan(self, folder: str, subfolders) -> list[dict]:
+        return scan(folder, subfolders)
+
+    def same(self, state: dict, it: dict) -> bool:
+        """Годится ли этому файлу пометка от прошлого раза."""
+        return True
+
+    def open(self, folder: str, subfolders, order: str = "name") -> dict:
         folder = os.path.abspath(folder)
         if not os.path.isdir(folder):
             return {"error": "Такой папки нет."}
-        items = scan(folder, subfolders)
+        items = self.scan(folder, subfolders)
         st = self.progress.load(folder)
-        if bool(st.get("subfolders")) != bool(subfolders):
-            st["subfolders"] = bool(subfolders)
-        names = {i["rel"] for i in items}
-        st["marks"] = {k: v for k, v in st.get("marks", {}).items() if k in names and v in ("del", "keep", "later")}
+        st["subfolders"] = subfolders
+        names = {i["rel"]: i for i in items}
+        st["marks"] = {k: v for k, v in st.get("marks", {}).items()
+                       if k in names and v in ("del", "keep", "later") and self.same(st, names[k])}
         for n, it in enumerate(items):
             it["id"] = str(n)
             it["mark"] = st["marks"].get(it["rel"], "")
@@ -546,7 +559,7 @@ class Swiper:
                 self._media.clear()
         pos = next((n for n, it in enumerate(items) if not it["mark"]), len(items))
         self.progress.save(folder, st)
-        return {"folder": folder, "subfolders": bool(subfolders), "items": items, "pos": pos,
+        return {"folder": folder, "subfolders": subfolders, "items": items, "pos": pos,
                 "resumed": bool(st["marks"]), "heif": HEIF} | self.set_order(order)
 
     # ---- порядок показа и разбор «мусора»
@@ -567,7 +580,7 @@ class Swiper:
     def set_order(self, order: str) -> dict:
         """Сменить порядок. Если для него нужен разбор, он идёт в фоне: ход приходит событием swipeAnalyze,
         готовый порядок событием swipeOrdered. Пока разбор идёт, порядок по тому, что уже известно."""
-        order = order if order in ORDERS else "name"
+        order = order if order in self.orders else "name"
         with self._lock:
             self.order = order
             todo = self._todo(order)
@@ -695,8 +708,11 @@ class Swiper:
             else:
                 self.progress.forget(self.folder)
 
-    def close(self) -> None:
+    def pause(self) -> None:
         self._job = None  # разбор, если шёл, остановится
+
+    def close(self) -> None:
+        self.pause()
         if self._media:
             self._media.close()
             self._media = None
