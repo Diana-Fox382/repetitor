@@ -152,7 +152,8 @@ check("document name: a hang gives no name, not an error", il.document_name() ==
 danger = {
     "REP.circle(1, 2, 3, {});": False,
     "var s = REP.selection(); for (var i = 0; i < s.length; i++) s[i].remove();": False,
-    "var f = new File('~/a.txt'); f.open('r'); var t = f.read(); REP.say(t);": False,
+    # объектов File и Folder нет совсем, даже для чтения: у любого из них есть remove() и execute()
+    "var f = new File('~/a.txt'); f.open('r'); var t = f.read(); REP.say(t);": True,
     "var f = new File('~/a.txt'); f.remove();": True,
     "var d = Folder('~/Downloads'); var fs = d.getFiles(); for (var i = 0; i < fs.length; i++) fs[i].remove();": True,
     "var f = new File('~/a.txt'); f.open('w'); f.write('x'); f.close();": True,
@@ -161,11 +162,133 @@ danger = {
     "REP.doc.saveAs(new File('~/Desktop/old.ai'));": True,
     "system.callSystem('del x');": True,
     "$.evalFile('~/other.jsx');": True,
+    # раньше проходили: в них нет слов File и Folder
+    "app.activeDocument.fullName.remove();": True,
+    "var fs = REP.doc.path.getFiles(); for (var i = 0; i < fs.length; i++) fs[i].remove();": True,
+    "REP.doc.save();": True,
+    "app.activeDocument.close(SaveOptions.SAVECHANGES);": True,
+    "app.activeDocument.close(SaveOptions.DONOTSAVECHANGES);": True,
+    "app.quit();": True,
+    "REP.doc.exportFile(x, ExportType.PNG24);": True,
+    "REP.doc.saved = true;": True,
+    "app.executeMenuCommand('save');": True,
+    "app.executeMenuCommand('Adobe Illustrator Cloud Save');": True,
+    "app.executeMenuCommand('unembed');": True,
+    "var c = 'group'; app.executeMenuCommand(c);": True,
+    "app.executeMenuCommand('sa' + 've');": True,
+    "app.executeMenuCommand('sa\\x76e');": True,
+    "var m = app.executeMenuCommand; m('save');": True,
+    "app.doScript('Действие', 'Набор');": True,
+    "app.sendScriptMessage('plugin', 'run', 'x');": True,
+    "var t = new BridgeTalk(); t.target = 'photoshop'; t.body = 'app.system(\"x\")'; t.send();": True,
+    "var s = new Socket(); s.open('example.com:80');": True,
+    "eval('1');": True,
+    "var f = Function('return 1');": True,
+    "var g = (function () {}).constructor;": True,
+    "var x = {}.__proto__;": True,
+    "with (REP.doc) { REP.say(name); }": True,
+    "app.preferences.setBooleanPreference('x', true);": True,
+    "var p = REP.doc.placedItems[0].file;": True,
+    "// всё в порядке\n//@include 'other.jsx'": True,
+    "#include 'other.jsx'": True,
+    "var a = \\u0046ile;": True,
+    "<!-- /*\nREP.say(1);\n// */": True,
+    "REP = app.activeDocument; REP.path.remove();": True,
+    "function f(REP) { return REP.path; }": True,
+    "var r = REP; r.path;": True,
+    "var w = new Window('dialog');": True,
+    "var f = function () {}['x'];": True,
+    "var o = {} / 2;": True,
+    "var a = [1, 2]; a[0, 1];": True,
+    # места, где ExtendScript прочёл бы текст не так, как проверка: в XML-записи кавычка не строка,
+    # старый ES3 заканчивает /[/]/ на первой /, а невидимые знаки (Cf) вырезает до разбора
+    "var x = <a>'</a>; app.activeDocument.close(); //'": True,
+    "var r = /[/]/; REP.say(1);": True,
+    "var x = 'Fi\u200ble';": True,
+    "var r = /[\\/]/; REP.say(r.test('/'));": False,
+    # обычные скрипты проходят
+    "REP.path([[0, 0], [10, 0], [5, 8]], true, {fill: '#0a0'});": False,
+    "app.executeMenuCommand('group');": False,
+    "app.executeMenuCommand('Live Pathfinder Add'); app.executeMenuCommand('expandStyle');": False,
+    "var path = REP.doc.pathItems.add(); path.stroked = true;": False,
+    "// Сохранять и закрывать File не буду\nREP.say('File, Folder, save и eval в тексте ничему не мешают');": False,
+    "var r = /a\\/b[\\/]c/g; var x = 6 / 2 / 1; if (x) /q/.test('q');": False,
+    "var sw = REP.doc.swatches.getByName('Black'); REP.say(sw.name);": False,
 }
 got = {k: bool(il.file_danger(k)) for k in danger}
-check("scripts that delete, rename, overwrite or run files on disk are refused, drawing ones are not", got == danger,
-      str({k: v for k, v in got.items() if v != danger[k]}))
+check("scripts that touch files, save, close, run code from strings or other programs are refused, drawing ones are not",
+      got == danger, str({k: v for k, v in got.items() if v != danger[k]}))
 check("the refusal explains where files are cleaned instead", "уборк" in il.file_danger("File('a').remove()"))
+msg = il.file_danger("// x\nREP.circle(1, 1, 1);\napp.activeDocument.fullName.remove();")
+check("the refusal names the line and the thing, so the model can fix it",
+      "строке 3" in msg and "fullName" in msg and "файлам на диске" in msg, msg)
+
+# обычные скрипты, какие модель пишет на просьбы «нарисуй», «расставь», «поменяй у выделенного»
+usual = [
+    "// Сетка кругов 4 на 3\nvar w = REP.width(), h = REP.height();\nfor (var r = 0; r < 3; r++) {\n"
+    "    for (var c = 0; c < 4; c++) {\n        REP.circle(60 + c * 90, 60 + r * 90, 30, {fill: '#ffcc00', stroke: 'none'});\n"
+    "    }\n}\nREP.say('Готово: 12 кругов.');",
+    "// Обводка 3 pt у выделенного\nvar s = REP.selection();\nif (s.length === 0) { REP.say('Сначала выдели объекты.'); return; }\n"
+    "for (var i = 0; i < s.length; i++) {\n    if (s[i].typename === 'PathItem') { s[i].stroked = true; s[i].strokeWidth = 3;"
+    " s[i].strokeColor = REP.color('#333'); }\n}\nREP.say('Обводка у ' + s.length + ' объектов.');",
+    "// Подписи с номерами\nvar names = ['Глаз', 'Ухо', 'Нос'];\nfor (var i = 0; i < names.length; i++) {\n"
+    "    REP.text(20, 40 + i * 30, (i + 1) + '. ' + names[i], {size: 18, fill: '#222'});\n}",
+    "// Звезда из линий\nfunction ray(a) { return [200 + Math.cos(a) * 100, 200 + Math.sin(a) * 100]; }\nvar pts = [];\n"
+    "for (var k = 0; k < 10; k++) { var p = ray(k * Math.PI / 5); pts.push(p); }\nREP.path(pts, true, {fill: 'none', stroke: '#e33', strokeWidth: 2});",
+    "// Повернуть выделенное на 15 градусов и сдвинуть\nvar s = REP.selection();\ntry {\n"
+    "    for (var i = 0; i < s.length; i++) { s[i].rotate(15); s[i].translate(10, -10); }\n} catch (e) { REP.say('Не вышло: ' + e.message); }",
+    "// Объединить выделенное\napp.executeMenuCommand('Live Pathfinder Add');\napp.executeMenuCommand('expandStyle');",
+    "// Цвет по имени образца\nvar black = REP.doc.swatches.getByName('Black');\nvar s = REP.selection();\n"
+    "for (var i = 0; i < s.length; i++) { s[i].fillColor = black.color; }",
+    "// Размер по самой широкой\nvar s = REP.selection(), max = 0, b;\nfor (var i = 0; i < s.length; i++) {"
+    " b = s[i].geometricBounds; if (b[2] - b[0] > max) { max = b[2] - b[0]; } }\nREP.say('Самая широкая: ' + max.toFixed(1) + ' pt');",
+]
+bad_usual = [u[:40] for u in usual if il.file_danger(u)]
+check("ordinary drawing scripts pass the check", not bad_usual, str(bad_usual) + " " + str([il.file_danger(u) for u in usual]))
+check("prompt example passes the check", not il.file_danger(example))
+
+# ------------------------------------------------------------------ квадратные скобки: проверка во время работы
+guarded, _ = il.build_script("var a = [1, 2];\nREP.say(a[1] + a[a.length - 1]);\nvar m = [[1, 2], [3, 4]];\nREP.say(m[1][0]);")
+check("every obj[...] in the model's code goes through the index check",
+      "a[__REP_index(1, 2)]" in guarded and "a[__REP_index(a.length - 1, 2)]" in guarded
+      and "m[__REP_index(1, 4)][__REP_index(0, 4)]" in guarded, guarded[-300:])
+check("new arrays are not touched", "var a = [1, 2];" in guarded and "var m = [[1, 2], [3, 4]];" in guarded)
+check("helper REP itself is not rewritten", il.HELPERS in guarded)
+try:
+    il.build_script("REP.doc.save();")
+    check("build_script refuses what the check refuses", False)
+except ValueError as e:
+    check("build_script refuses what the check refuses", ".save" in str(e), str(e))
+if HAS_NODE:
+    out, first = run_mock("var a = [10, 20, 30];\nvar m = [[1, 2], [3, 4]];\nREP.say(a[1] + a[a.length - 1] + m[1][0]);")
+    check("numbers in [] work as before", il.parse_result(out["result"], first) == (True, "53"), str(out)[:300])
+    out, first = run_mock("// имя из кусочков\nvar F = this['Fi' + 'le'];\nREP.say(typeof F);")
+    ok, msg = il.parse_result(out["result"], first)
+    check("a name built at run time is stopped before it reaches anything", not ok and "строке 2" in msg
+          and "getByName" in msg, msg)
+    out, first = run_mock("var k = 'full' + 'Name';\nvar x = 1;\nREP.say(REP.doc[k]);")
+    ok, msg = il.parse_result(out["result"], first)
+    check("REP.doc[k] with a string is stopped too", not ok and "строке 3" in msg, msg)
+    out, first = run_mock("var o = {};\no.if = function () { return [7]; };\nREP.say(o.if()[0]);")
+    check("obj.if(...)[0] is an index, not a new array", il.parse_result(out["result"], first) == (True, "7"), str(out)[:300])
+    out, first = run_mock("// ломаюсь\nvar a = [1];\nnoSuchThing.go(a[0]);")
+    ok, msg = il.parse_result(out["result"], first)
+    check("ordinary errors still come back as they were", not ok and "noSuchThing" in msg, msg)
+    for u in usual[:4]:
+        out, first = run_mock(u)
+        check("usual script runs: " + il.describe(u), out.get("result", "").startswith("OK"), str(out)[:300])
+    # инструкция велит: ничего не выделено -> REP.say с объяснением и return. Раньше return выходил из всей
+    # обёртки, и вместо объяснения было «Illustrator ничего не ответил»
+    out, first = run_mock(usual[1])
+    check("return in the model's code still brings REP.say to the window",
+          il.parse_result(out.get("result"), first) == (True, "Сначала выдели объекты."), str(out)[:300])
+
+# запуск сам проверяет скрипт ещё раз, даже если вызывающий забыл: PowerShell не зовётся
+il.IS_WINDOWS = True
+calls = []
+il.subprocess = types.SimpleNamespace(run=lambda *a, **k: calls.append(a), TimeoutExpired=subprocess.TimeoutExpired)
+ok, msg = il.run("app.activeDocument.fullName.remove();")
+check("run refuses on its own, Illustrator is never called", not ok and "fullName" in msg and not calls, msg)
 
 # ------------------------------------------------------------------ имя открытого файла (для журналов оценок)
 doc = {}
