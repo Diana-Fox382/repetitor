@@ -89,9 +89,12 @@ try:
     import wincapture
     wincapture.set_dpi_awareness()
     import advisor
+    import autostart
+    import chime
     import connections
     import core
     import dossier
+    import eye
     import history
     import illustrator
     import photoshop
@@ -224,6 +227,12 @@ class Api:
         self._icon_theme = None     # в цветах какой темы сейчас значок окна
         self._maxed = False         # такое окно развёрнуто на весь экран своей кнопкой
         self._normal_rect = None    # где оно было до этого
+        # глазик: окно спрятано, вместо него маленький значок поверх остальных окон (eye.py)
+        self._eye = eye.EyeWindow(self._eye_action, load_eye_place())
+        self._folded = False
+        self._fold_lock = threading.RLock()
+        self._voice_asleep = False  # запустились глазиком: модели голоса ещё не грузили
+        self._pomo_text = ""        # чем закончился последний помидор: эту фразу повторит глазик
 
     # ------------------------------------------------------------ открытый разговор
     @property
@@ -283,13 +292,7 @@ class Api:
 
     def _ipc(self, msg: dict) -> None:
         """Сообщение от второго запуска: показать окно и, если есть пути, открыть советчика."""
-        try:
-            if self._window:
-                self._window.restore()
-                self._window.show()
-            wincapture.focus_window(self._own())
-        except Exception:
-            log.exception("ipc show")
+        self._open_window()
         if msg.get("ask"):
             if self._ui_ready.is_set():
                 self._js("advOpen", msg["ask"])
@@ -1831,6 +1834,7 @@ class Api:
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
+            "eye": self._eye.available,  # логотип в шапке сворачивает окно в глазик
             "maxed": self._maxed,
             "chat_bg": self._chat_bg(),
             "plate_alpha": _clamp(self._cfg.get("plate_alpha", 90), 30, 100, 90, int),
@@ -2872,19 +2876,33 @@ class Api:
         """Время вышло (или компьютер спал): показать в окне, позвонить, мигнуть и сказать вслух."""
         rang = event in ("focus_end", "break_end")
         role = core.review_mode(self._cfg.get("review_mode"))
-        text = pomodoro.phrase(state, role or ("warm" if self._cfg.get("friendly") else "")) if rang else ""
+        text = self._pomo_text = self._pomo_phrase(state) if rang else ""
         # пока она диктует вопрос, не звеним: звонок попал бы в микрофон
         sound = rang and state["opts"]["sound"] and not self._listening
-        self._js("pomodoro", state, {"kind": event, "text": text, "sound": sound})
+        folded = self._folded
+        if folded:  # окна нет: звенит и отвечает сам глазик
+            self._eye.timer(state)
+            if rang:
+                self._eye.ring(state, text)
+            elif event == "slept":
+                self._eye.say("Компьютер спал, поэтому таймер на паузе.", (("toggle", "Продолжить"),), 15)
+            if sound:
+                chime.play(event == "break_end", self._theme() == "sis")
+        self._js("pomodoro", state, {"kind": event, "text": text, "sound": sound and not folded})
         if not rang:
             return
         try:
-            winframe.flash(self._own())
+            if not folded:
+                winframe.flash(self._own())
         except Exception:
             log.exception("flash")
         if state["opts"]["voice"]:
             threading.Thread(target=self._pomo_say, args=(text, role, 1.6 if sound else 0), daemon=True,
                              name="pomodoro-voice").start()
+
+    def _pomo_phrase(self, state: dict) -> str:
+        role = core.review_mode(self._cfg.get("review_mode"))
+        return pomodoro.phrase(state, role or ("warm" if self._cfg.get("friendly") else ""))
 
     def _pomo_say(self, text: str, role: str | None, delay: float) -> None:
         """Фраза таймера голосом того, кто сейчас отвечает. Ответ и запись вопроса не перебивает."""
@@ -3149,12 +3167,13 @@ class Api:
                 self._hide_overlay(wait=True)
                 self._js("marksShown", False)
             own = self._own()
-            hide = bool(own) and wincapture.rects_overlap(wincapture.window_rect(own), rect)
+            hide = bool(own) and not self._folded and wincapture.rects_overlap(wincapture.window_rect(own), rect)
             if hide:  # прячем себя, чтобы не попасть на снимок
                 wincapture.hide_quietly(own)
                 time.sleep(0.3)
             try:
-                img = wincapture.grab(rect)
+                with self._eye.unseen(rect):
+                    img = wincapture.grab(rect)
             finally:
                 if hide:
                     wincapture.show_quietly(own)
@@ -3193,12 +3212,17 @@ class Api:
             if step:  # пошаговый показ: фокус не трогаем, чтобы меню в программе осталось открытым
                 self._js("nextShot", rec.public(), step)
                 return
-            wincapture.focus_window(own)
+            if self._folded:
+                self._open_window()
+            else:
+                wincapture.focus_window(own)
             self._js("addAttachment", rec.public())
             if self._cfg.get("auto_send"):
                 self._js("sendNow")
         except Exception as e:
             log.exception("hotkey capture")
+            if self._folded:
+                self._open_window()  # иначе о неудаче никто не узнает
             self._js("notice", f"Не получилось сделать снимок: {e}")
 
     # ---------------------------------------------------------------- голос
@@ -3268,6 +3292,8 @@ class Api:
         if not self._listen_lock.acquire(blocking=False):
             return
         try:
+            if self._folded:
+                self._open_window()  # что идёт запись, видно только в окне
             problem = self._voice_problem(listen=True)
             if problem:
                 self._js("notice", problem)
@@ -3540,6 +3566,103 @@ class Api:
             log.exception("close")
         return True
 
+    # ------------------------------------------------------------ глазик (сам значок в eye.py, рисунок в eye_art.py)
+
+    def _theme(self) -> str:
+        name = self._chrome_theme or self._cfg.get("theme", "classic")
+        return name if name in THEMES else "classic"
+
+    def eye_fold(self, logo: dict | None = None) -> bool:
+        """Щелчок по логотипу в шапке: окно прячется, остаётся глазик. logo: где логотип на странице, {x, y, size}
+        в пикселях экрана от её угла. Глазик появится ровно на нём и перелетит на своё место."""
+        with self._fold_lock:
+            if self._folded or self._mouse_running:
+                return self._folded
+            near = start = None
+            try:
+                with wincapture.physical_pixels():
+                    left, top, right, bottom = winframe.client_rect(self._own())
+                near = (left + right) / 2, (top + bottom) / 2
+                start = left + float(logo["x"]), top + float(logo["y"]), clamp_logo(logo["size"])
+            except Exception:
+                log.debug("eye start", exc_info=True)
+            if not self._show_eye(near, start):
+                return False
+            self._folded = True
+            self._window.hide()
+        return True
+
+    def _start_folded(self) -> None:
+        """Запустились вместе с Windows: окно создано спрятанным, показываем глазик. Если он не появился,
+        открываем окно, иначе программы не было бы видно совсем."""
+        if self._show_eye():
+            self._pomo.start()  # помидор, который шёл до перезапуска, продолжается, даже если страница ещё грузится
+        else:
+            self._open_window()
+
+    def _show_eye(self, near=None, start=None) -> bool:
+        state = self._pomo.state()
+        if not self._eye.show(self._theme(), state, near, start):
+            log.warning("the eye did not appear")
+            return False
+        if state["status"] == "ring":  # звонок ещё ждёт ответа: кнопки нужны и глазику
+            self._eye.ring(state, self._pomo_text or self._pomo_phrase(state))
+        elif not read_state().get("hint"):  # в самый первый раз глазик рассказывает, что с ним делать
+            save_state(hint=True)
+            self._eye.say("Я здесь. Щёлкни, и откроется окно. А ещё меня можно перетащить, куда удобно.",
+                          (("ok", "Понятно"),), 20)
+        return True
+
+    def _open_window(self) -> None:
+        """Показать окно и вывести его вперёд. Глазик, если был, прячется."""
+        with self._fold_lock:
+            folded, self._folded = self._folded, False
+            try:
+                if self._window:
+                    if not folded or winframe.is_minimized(self._own()):
+                        self._window.restore()
+                    self._window.show()
+                if folded and self._frame_custom and not self._maxed:
+                    # окно, созданное спрятанным, pywebview проводит через прозрачность, и стиль рамки теряется
+                    winframe.prepare(self._own())
+                wincapture.focus_window(self._own())
+            except Exception:
+                log.exception("open window")
+            self._eye.hide()
+        self._wake_voice()
+
+    def _wake_voice(self) -> None:
+        """Загрузить модели голоса, если их отложили при запуске глазиком."""
+        with self._fold_lock:
+            asleep, self._voice_asleep = self._voice_asleep, False
+            if asleep and self._voice:
+                self._voice.start()
+
+    def _eye_action(self, name: str) -> None:
+        """Нажали на глазик, на кнопку в его облачке или выбрали пункт меню."""
+        try:
+            if name == "open":
+                self._open_window()
+            elif name == "quit":
+                self.win_close()
+            elif name == "moved":
+                save_state(eye=[round(v) for v in self._eye.mind.home])
+            else:
+                state = self._pomo.act(name)
+                if state["status"] == "run" and state["opts"]["voice"]:
+                    self._wake_voice()  # к звонку голос успеет загрузиться
+                self._eye.timer(state)
+                self._js("pomodoro", state)
+        except Exception:
+            log.exception("eye action %s", name)
+
+    def autostart(self, on=None) -> dict:
+        """Запуск вместе с Windows: узнать, включить, выключить."""
+        err = ""
+        if on is not None:
+            err = autostart.enable(APP_DIR) if on else autostart.disable(APP_DIR)
+        return autostart.state(APP_DIR) | ({"error": err} if err else {})
+
     def _on_ui(self, fn) -> None:
         """Выполнить в потоке окна: только там Windows разрешает отпустить мышь у страницы.
         Отсюда нельзя звать self._js: окно ждало бы само себя."""
@@ -3583,6 +3706,8 @@ class Api:
     def _on_start(self) -> None:
         try:
             log.info("dpi awareness of the process: %s", wincapture.dpi_awareness())
+            if self._folded:
+                self._start_folded()
             if wincapture.IS_WINDOWS:
                 threading.Thread(target=self._check_on_screen, daemon=True).start()
             self._start_hotkey()
@@ -3593,7 +3718,9 @@ class Api:
             self._voice = voice.VoiceEngine(self._cfg, on_status=self._on_voice_status,
                                             on_speaking=self._on_speaking, on_sentence=self._on_sentence)
             self._start_voice_hotkey()
-            self._voice.start()
+            with self._fold_lock:
+                if not self._voice_asleep:
+                    self._voice.start()
             if self._cfg.get("update_check", True):
                 threading.Thread(target=self._update_loop, daemon=True).start()
             threading.Thread(target=self._clean_watch, daemon=True).start()
@@ -3604,6 +3731,7 @@ class Api:
             self._started.set()
 
     def _on_closing(self) -> None:
+        self._eye.hide()
         self._save_chat()
         self._pomo.close()
         try:  # свёрнутое и развёрнутое окно не запоминаем, остаётся прошлое место
@@ -3611,7 +3739,7 @@ class Api:
             if self._maxed:  # развёрнуто своей кнопкой: запоминаем, где окно было до этого
                 rect = self._normal_rect if winframe.good_rect(self._normal_rect) else None
             if rect:
-                STATE_PATH.write_text(json.dumps({"v": 2, "rect": list(rect)}), "utf-8")
+                save_state(rect=list(rect))
         except Exception:
             log.exception("save window state")
 
@@ -3705,19 +3833,47 @@ def _turn_id(value) -> int | None:
     return n if n > 0 else None
 
 
-def load_window_state() -> tuple | None:
-    """Где окно стояло в прошлый раз, в пикселях экрана Windows. Старую запись
-    (x, y от pywebview) не читаем: из-за путаницы pywebview с масштабом окно по
+def read_state() -> dict:
+    """state.json: где стояло окно (rect), где глазик (eye), показана ли подсказка про него (hint).
+    Старую запись (x, y от pywebview) не читаем: из-за путаницы pywebview с масштабом окно по
     ней могло оказаться за краем мониторов."""
     try:
         st = json.loads(STATE_PATH.read_text("utf-8")) if STATE_PATH.exists() else {}
-        r = st.get("rect") if isinstance(st, dict) and st.get("v") == 2 else None
-        if (isinstance(r, list) and len(r) == 4 and all(type(v) is int for v in r)
-                and r[2] - r[0] >= 100 and r[3] - r[1] >= 100):
-            return tuple(r)
+        return st if isinstance(st, dict) and st.get("v") == 2 else {}
     except Exception:
         log.exception("read window state")
+        return {}
+
+
+_state_lock = threading.Lock()
+
+
+def save_state(**part) -> None:
+    """Дописать в state.json, остальное в нём не трогая."""
+    with _state_lock:
+        try:
+            STATE_PATH.write_text(json.dumps(read_state() | part | {"v": 2}), "utf-8")
+        except OSError:
+            log.exception("save window state")
+
+
+def load_window_state() -> tuple | None:
+    """Где окно стояло в прошлый раз, в пикселях экрана Windows."""
+    r = read_state().get("rect")
+    if (isinstance(r, list) and len(r) == 4 and all(type(v) is int for v in r)
+            and r[2] - r[0] >= 100 and r[3] - r[1] >= 100):
+        return tuple(r)
     return None
+
+
+def load_eye_place() -> tuple | None:
+    """Куда она поставила глазик."""
+    p = read_state().get("eye")
+    return tuple(p) if isinstance(p, list) and len(p) == 2 and all(type(v) is int for v in p) else None
+
+
+def clamp_logo(size) -> float:
+    return max(16.0, min(400.0, float(size)))
 
 
 # Порты, которые Chromium (а с ним окно WebView2) не открывает никогда, страница тогда
@@ -3766,6 +3922,7 @@ def ask_args(argv: list[str]) -> list[str] | None:
     return [a for a in argv[argv.index("--ask") + 1:] if a.strip()]
 
 
+EYE_ARG = "--eye"  # запуск вместе с Windows (autostart.py): сразу глазиком, без окна
 AUTOPLAY_ARG = "--autoplay-policy=no-user-gesture-required"
 
 
@@ -3778,10 +3935,13 @@ def allow_autoplay() -> None:
 
 def main() -> None:
     ask = ask_args(sys.argv[1:])
+    as_eye = ask is None and EYE_ARG in sys.argv[1:]
     allow_autoplay()
     lock = instance.Lock(APP_DIR / "instance.lock")
     deadline = time.monotonic() + 20
     while not lock.acquire():  # Репетитор уже открыт: передаём ему пути (или просто просим показаться)
+        if as_eye:
+            return  # автозапуску показывать нечего: программа уже работает
         if instance.hand_over(APP_DIR, {"ask": ask} if ask else {"show": True}, wait=2):
             return
         if time.monotonic() > deadline:  # открыт, но молчит; а если он как раз закрывался, замок уже свободен
@@ -3799,10 +3959,13 @@ def main() -> None:
     # своя шапка вместо белой системной; в config.json "window_frame": "system" вернёт обычную рамку
     api._frame_custom = wincapture.IS_WINDOWS and api._cfg.get("window_frame") != "system"
     api._icon_theme = theme
+    # глазиком: окно создаётся спрятанным, а модели голоса подождут, чтобы не тормозить включение компьютера
+    api._folded = as_eye and api._eye.available
+    api._voice_asleep = api._folded and api._pomo.state()["status"] == "idle"
     window = webview.create_window(
         TITLE, url="ui/index.html", js_api=api, width=w, height=h, x=x, y=y,
         min_size=(380, 520), on_top=bool(api._cfg.get("always_on_top", True)),
-        frameless=api._frame_custom, easy_drag=False, shadow=True,
+        frameless=api._frame_custom, easy_drag=False, shadow=True, hidden=api._folded,
         background_color=WINDOW_BG.get(theme, WINDOW_BG["classic"]), text_select=True)
     api._window = window
     window.events.before_show += api._before_show

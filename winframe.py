@@ -78,6 +78,10 @@ if IS_WINDOWS:
     user32.GetMonitorInfoW.restype = wintypes.BOOL
     user32.IsIconic.argtypes = [wintypes.HWND]
     user32.IsIconic.restype = wintypes.BOOL
+    user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetClientRect.restype = wintypes.BOOL
+    user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    user32.ClientToScreen.restype = wintypes.BOOL
 
     class FLASHWINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD),
@@ -223,6 +227,14 @@ def window_rect(hwnd: int) -> Rect:
     r = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(r))
     return r.left, r.top, r.right, r.bottom
+
+
+def client_rect(hwnd: int) -> Rect:
+    """Где на экране сама страница: окно без системной рамки и заголовка."""
+    r, corner = wintypes.RECT(), wintypes.POINT()
+    user32.GetClientRect(hwnd, ctypes.byref(r))
+    user32.ClientToScreen(hwnd, ctypes.byref(corner))
+    return corner.x, corner.y, corner.x + r.right, corner.y + r.bottom
 
 
 def work_area(hwnd: int) -> Rect:
