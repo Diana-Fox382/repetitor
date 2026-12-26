@@ -92,6 +92,14 @@ PHRASES = {
 }
 
 
+def speaker(role: str | None, friendly: bool) -> str:
+    """Кто говорит, когда время вышло. Ласковые слова («умничка», «солнышко») только при включённой настройке
+    «Общаться нежно»: без неё любящий учитель здесь говорит как мягкий, а кто без роли, по-обычному."""
+    if role == "loving" and not friendly:
+        return "soft"
+    return role or ("warm" if friendly else "")
+
+
 def phrase(state: dict, who: str = "", rng=random) -> str:
     """Что сказать, когда время вышло: про то, что идёт дальше (перерыв, длинный перерыв или работа)."""
     to = state["phase"] if state["status"] == "run" else state["next"]  # переходит сам: дальше уже началось

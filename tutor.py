@@ -3108,7 +3108,7 @@ class Api:
 
     def _pomo_phrase(self, state: dict) -> str:
         role = core.review_mode(self._cfg.get("review_mode"))
-        return pomodoro.phrase(state, role or ("warm" if self._cfg.get("friendly") else ""))
+        return pomodoro.phrase(state, pomodoro.speaker(role, bool(self._cfg.get("friendly"))))
 
     def _pomo_say(self, text: str, role: str | None, delay: float) -> None:
         """Фраза таймера голосом того, кто сейчас отвечает. Ответ и запись вопроса не перебивает."""
