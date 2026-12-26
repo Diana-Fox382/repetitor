@@ -165,9 +165,10 @@ def clean_advice(d: dict | None) -> dict | None:
     s = lambda k: str(d.get(k) or "").strip()[:1500]
     action = d.get("action") if d.get("action") in ACTIONS else \
         {"delete_ok": "trash", "quarantine": "quarantine"}.get(d["verdict"], "none")
+    points = lambda k, n: [str(x).strip()[:300] for x in (d.get(k) if isinstance(d.get(k), list) else []) if str(x).strip()][:n]
     return {"verdict": d["verdict"], "what_is_it": s("what_is_it"), "why_here": s("why_here"),
             "if_deleted": s("if_deleted"), "action": action, "confidence": _num01(d.get("confidence")),
-            "need_content": bool(d.get("need_content"))}
+            "need_content": bool(d.get("need_content")), "inside": points("inside", 8), "save_first": points("save_first", 8)}
 
 
 def clean_guard(d: dict | None) -> dict | None:
@@ -273,32 +274,40 @@ def answer_for_check(text: str) -> str:
     return t.strip()
 
 
-def check_text(program_title: str, question: str, answer: str) -> str:
-    return (f"Чему учит Репетитор: {program_title}.\n\nВопрос ученицы:\n<<<\n{(question or '(только картинка)').strip()[:4000]}"
+def check_text(program_title: str, question: str, answer: str, about: str = "") -> str:
+    """about: досье и обзор, если это разговор о файле: без них подстраховщику не с чем сверить ответ."""
+    head = (f"Это разговор о файле или папке с её компьютера, а не о программе. Вот что Репетитор о них знает:\n<<<\n{about[:24000]}\n>>>"
+            if about else f"Чему учит Репетитор: {program_title}.")
+    return (f"{head}\n\nВопрос ученицы:\n<<<\n{(question or '(только картинка)').strip()[:4000 if not about else 16000]}"
             f"\n>>>\n\nОтвет Репетитора:\n<<<\n{answer_for_check(answer)[:12000]}\n>>>")
 
 
-def dossier_text(d: dict, content: dict | None = None, question: str = "") -> str:
-    data = dossier.for_model(d)
-    out = "Досье (собрано программой, а не человеком):\n" + json.dumps(data, ensure_ascii=False, indent=1)
-    if content and content.get("kind") == "text":
-        out += "\n\nНачало содержимого файла (пользователь разрешил показать):\n<<<\n" + content["text"] + "\n>>>"
-    elif content and content.get("kind") == "image":
-        out += "\n\nПользователь разрешил показать содержимое: картинка приложена."
-    if question:
-        out += "\n\nВопрос пользователя: " + question.strip()[:1000]
-    return out
+def dossier_text(d: dict, inside: str = "") -> str:
+    """Что уходит модели о файле или папке. inside: обзор папки или содержимое файла словами (filechat.look)."""
+    out = "Досье (собрано программой, а не человеком):\n" + json.dumps(dossier.for_model(d), ensure_ascii=False, indent=1)
+    return out + ("\n\n" + inside if inside else "")
 
 
-def advise(cfg: dict, prompts: dict, d: dict, content=None, images=None, question: str = "",
-           should_stop=lambda: False) -> dict:
-    """Полный разбор одного файла: советчик, при надобности подстраховщик, итог.
+def advise(cfg: dict, prompts: dict, d: dict, inside: str = "", images=None, should_stop=lambda: False) -> dict:
+    """Полный разбор одного файла или папки: советчик, при надобности подстраховщик, итог.
     Возвращает {"advice", "guard", "final", "usage": {"advisor": [...], "guard": [...]}, "error"}."""
     usage = {"advisor": [], "guard": []}
     notes: list[str] = []
-    text = dossier_text(d, content, question)
-    advice = call_role(cfg, "advisor", prompts["advisor"], text, images, clean_advice, usage["advisor"], should_stop,
-                       notes=notes)
+    text = dossier_text(d, inside)
+    # с содержимым есть над чем подумать, а рассуждения входят в тот же предел: обычных 2000 на них не хватало бы
+    extra = {"max_tokens": int(cfg.get("max_tokens", 4096) or 4096)} if inside else None
+
+    def ask(role: str, said: str, clean):
+        try:
+            return call_role(cfg, role, prompts[role], said, images, clean, usage[role], should_stop, extra=extra, notes=notes)
+        except core.ApiError as e:
+            if not images or not core.sees_no_pictures(e) or should_stop():
+                raise
+            log.info("%s: once more without pictures (%s)", role, e)
+            got = call_role(cfg, role, prompts[role], said, None, clean, usage[role], should_stop, extra=extra, notes=notes)
+            notes.append(f"{ROLE_NAMES[role]}: эта модель не принимает картинки, поэтому ответ только по списку и текстам.")
+            return got
+    advice = ask("advisor", text, clean_advice)
     if not advice:
         return {"error": "Советчик ответил не по формату. Попробуй ещё раз или выбери другую модель.", "usage": usage,
                 "notes": notes}
@@ -309,8 +318,7 @@ def advise(cfg: dict, prompts: dict, d: dict, content=None, images=None, questio
         gtext = text + "\n\nМнение советчика:\n" + json.dumps(advice, ensure_ascii=False, indent=1)
         problem = "Подстраховщик не смог ответить, поэтому удаление не предлагаю."
         try:
-            guard = call_role(cfg, "guard", prompts["guard"], gtext, images, clean_guard, usage["guard"], should_stop,
-                              notes=notes)
+            guard = ask("guard", gtext, clean_guard)
         except core.ApiError as e:
             guard, problem = None, f"{e} Поэтому удаление не предлагаю."
         if guard is None:

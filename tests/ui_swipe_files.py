@@ -69,7 +69,7 @@ with wave.open(str(DL / "птицы.wav"), "wb") as w:
     w.setparams((1, 2, 8000, 0, "NONE", ""))
     w.writeframes(b"\0\0" * 8000)
 (HOME / "Desktop").mkdir()
-(APP / "config.json").write_text(json.dumps({"api_key": "k", "model": "m", "base_url": "http://127.0.0.1:9/v1", "update_check": False, "theme": "classic"}), "utf-8")
+(APP / "config.json").write_text(json.dumps({"api_key": "k", "model": "m", "base_url": "http://127.0.0.1:9/v1", "update_check": False, "theme": "classic", "advisor_content": "names"}), "utf-8")
 os.environ["HOME"] = str(HOME)
 sys.path.insert(0, str(APP))
 import dossier  # noqa: E402

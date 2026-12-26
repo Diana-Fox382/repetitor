@@ -1,5 +1,5 @@
 """Досье на файл или папку для советчика по уборке. Собирает код, а не ИИ: модель получает
-только то, что здесь записано (и содержимое файла, только если ты разрешила).
+только то, что здесь записано, и обзор содержимого (contents.py).
 
 Что в досье: путь и что это за место, до 20 соседних имён, размер и даты; для .exe, .dll и
 .msi компания, продукт, версия и цифровая подпись; откуда скачан (Zone.Identifier); стоит ли
@@ -21,10 +21,6 @@ log = logging.getLogger("tutor")
 IS_WINDOWS = sys.platform == "win32"
 NEIGHBORS = 20
 EXE_EXT = (".exe", ".dll", ".msi", ".sys", ".msix", ".appx")
-TEXT_EXT = (".txt", ".log", ".ini", ".cfg", ".json", ".xml", ".csv", ".md", ".bat", ".cmd", ".ps1", ".reg", ".yaml",
-            ".yml", ".toml", ".html", ".htm", ".js", ".py", ".url")
-IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
-CONTENT_TEXT_MAX = 6000
 MEASURE_ITEM_SECONDS = 10.0   # сколько считать размер одной запрещённой папки
 MEASURE_TOTAL_SECONDS = 30.0  # и всех вместе; не успели: размер «не меньше»
 
@@ -372,23 +368,3 @@ def for_model(d: dict) -> dict:
     keep = ("path", "name", "place", "is_dir", "size", "files", "size_partial", "created", "modified", "neighbors",
             "version_info", "signature", "downloaded_from", "installed", "inside_program", "locked_by", "cloud", "safety")
     return {k: d[k] for k in keep if k in d and d[k] not in (None, "", [], {})} | {"size": d.get("size", 0)}
-
-
-def read_content(path: str) -> dict:
-    """Содержимое для модели, только по разрешению: начало текста или картинка."""
-    low = path.lower()
-    if low.endswith(TEXT_EXT):
-        try:
-            with open(path, "rb") as f:
-                raw = f.read(CONTENT_TEXT_MAX)
-            for enc in ("utf-8", "cp1251"):
-                try:
-                    return {"kind": "text", "text": raw.decode(enc)}
-                except UnicodeDecodeError:
-                    continue
-            return {"kind": "text", "text": raw.decode("utf-8", "replace")}
-        except OSError as e:
-            return {"error": f"Не прочиталось: {e.strerror or e}"}
-    if low.endswith(IMAGE_EXT):
-        return {"kind": "image"}
-    return {"error": "Содержимое этого файла показать нельзя: это не текст и не картинка."}

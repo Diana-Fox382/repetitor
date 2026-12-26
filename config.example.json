@@ -69,6 +69,7 @@
   "voice_device": "auto",
   "hf_endpoint": "",
   "debug": false,
+  "advisor_content": "",
   "advisor_model": "",
   "advisor_base_url": "",
   "advisor_api_key": "",
