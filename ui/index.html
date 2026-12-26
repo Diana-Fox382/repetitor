@@ -568,6 +568,7 @@ body.voice .act[data-act=speak]{display:grid}
 </style>
 <link rel="stylesheet" href="themes.css">
 <link rel="stylesheet" href="pixels.css">
+<link rel="stylesheet" href="pomodoro.css">
 </head>
 <body>
 <div class="top">
@@ -618,6 +619,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="mchip" id="mchip"><span>Пометки сейчас на экране, поверх окна</span><button id="mHide" type="button">Убрать</button></div>
   <div class="mchip cdue" id="qchip"><span id="qText"></span><button id="qBin" type="button">В Корзину</button><button id="qLook" type="button">Посмотреть</button><button id="qLater" type="button" title="Напомнить позже">Позже</button></div>
   <div class="mchip upd" id="uchip"><span id="uText"></span><button id="uNotes" type="button">Что нового</button><button id="uGo" type="button">Обновить</button><button id="uLater" type="button" title="Скрыть до следующего запуска">✕</button></div>
+  <div class="mchip pmask" id="pmAsk" role="status"><span id="pmAskText"></span><button id="pmAskStop" type="button" title="Закончить" aria-label="Закончить">✕</button><div><button class="btn primary" id="pmAskGo" type="button"></button><button id="pmAskMore" type="button">Ещё 5 минут</button></div></div>
   <div class="row">
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     <button class="ib mic" id="bMic" title="Спросить голосом"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
@@ -625,6 +627,7 @@ body.voice .act[data-act=speak]{display:grid}
     <button class="ib" id="bRate" title="Оценить работу" aria-haspopup="true" aria-expanded="false"><svg class="i rico" viewBox="0 0 24 24"><path d="M11 3.8l1.8 4.9 4.9 1.8-4.9 1.8L11 17.2l-1.8-4.9-4.9-1.8 4.9-1.8z"/><path d="M18.2 14.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span class="remo"></span><span class="roff" title="Убрать: дальше отвечает обычный репетитор">✕</span></button>
     <button class="send" id="bSend" title="Отправить (Enter)"></button>
   </div>
+  <div class="under">
   <div class="qconnection" id="qConnection" hidden>
     <button class="qlink" id="qConnectionToggle" type="button" aria-expanded="false" aria-controls="qConnectionChoices">Выбрать модель</button>
     <div class="qchoices" id="qConnectionChoices" hidden>
@@ -632,6 +635,8 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="qModel" aria-label="Модель"></select>
       <button class="qlink" id="qSettings" type="button">Настроить…</button>
     </div>
+  </div>
+  <button class="pmchip" id="bPomo" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 7.6c4.6-2 8.7.9 8.7 5.6 0 4.3-3.6 7.3-8.7 7.3s-8.7-3-8.7-7.3c0-4.7 4.1-7.6 8.7-5.6z"/><path d="M12 7.6V3.8M12 7.6C10.7 5.7 9 5.1 7.1 5.5M12 7.6c1.3-1.9 3-2.5 4.9-2.1"/></svg><span id="pmChip">Помодоро</span></button>
   </div>
   <div class="hint" id="hint"></div>
 </div>
@@ -647,6 +652,31 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="rfoot" id="rateFoot">Можно сначала написать в поле внизу, на что посмотреть, например «брови». Кто выбран, тот и отвечает дальше, можно спросить «как лучше?».</div>
   <div class="rjour" id="rateJour" hidden>Оценка ляжет в журнал этой работы: в следующий раз начну с того, что изменилось.</div>
   <button class="rstop" id="rateOff" type="button" hidden>Убрать, пусть дальше отвечает обычный репетитор</button>
+</div>
+<div class="ratepop pmpop" id="pmPop" role="dialog" aria-label="Помодоро" hidden>
+  <div class="rhead"><b>Помодоро</b><span id="pmToday"></span><button class="qlink" id="pmCog" type="button" aria-expanded="false" aria-controls="pmOpts">Настроить</button></div>
+  <div class="pmface">
+    <div class="pmtime" id="pmTime" role="timer" aria-live="off"></div>
+    <div class="pminfo"><b id="pmPhase"></b><span id="pmSub"></span><div class="pmdots" id="pmDots" role="img"></div></div>
+  </div>
+  <div class="pmbar"><i id="pmBar"></i></div>
+  <div class="pmbtns">
+    <button class="btn primary" id="pmGo" type="button"></button>
+    <button class="btn" id="pmNext" type="button"></button>
+    <button class="btn" id="pmStop" type="button">Закончить</button>
+  </div>
+  <div class="pmopts" id="pmOpts" hidden>
+    <div class="grid2">
+      <div class="f"><label for="pmFocus">Работа, минут</label><input id="pmFocus" type="number" min="1" max="180" data-pm="focus"></div>
+      <div class="f"><label for="pmShort">Перерыв, минут</label><input id="pmShort" type="number" min="1" max="60" data-pm="short"></div>
+      <div class="f"><label for="pmLong">Длинный перерыв, минут</label><input id="pmLong" type="number" min="1" max="120" data-pm="long"></div>
+      <div class="f"><label for="pmEvery">Помидоров до длинного</label><input id="pmEvery" type="number" min="2" max="8" data-pm="every"></div>
+    </div>
+    <div class="f chk"><label><input type="checkbox" data-pm="sound"> Звонок, когда время вышло</label></div>
+    <div class="f chk vonly"><label><input type="checkbox" data-pm="voice"> Сказать вслух</label></div>
+    <div class="f chk"><label><input type="checkbox" data-pm="auto"> Переходить самому, без нажатия</label></div>
+    <div class="rfoot" id="pmNote"></div>
+  </div>
 </div>
 <div id="toast"></div>
 <div id="lb"></div>
@@ -2029,6 +2059,7 @@ const app = {
   },
   setInfo(info){ Object.assign(S.info, info || {});
     if (info && 'connection' in info) renderConnectionOptions();
+    if (info && info.pomodoro) app.pomodoro(info.pomodoro);  // таймер живёт в pomodoro.js
     if (S.info.show_reasoning === false) document.querySelectorAll('.reasoning').forEach(e => e.remove());
     applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
     document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
@@ -4366,5 +4397,6 @@ window.addEventListener('pywebviewready', async () => {
 });
 applyHint(); renderVoice(); updateSend(); autosize();
 </script>
+<script src="pomodoro.js"></script>
 </body>
 </html>

@@ -41,6 +41,7 @@ SWIPE_DIR = APP_DIR / "swipe"  # Свайпалка: пометки по пап�
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 RELOC_PATH = APP_DIR / "relocations.json"  # журнал переносов со ссылкой
+POMO_PATH = APP_DIR / "pomodoro.json"  # Помодоро: сегодняшние помидоры и тот, что идёт
 MOVER_REUSE_SECONDS = 30 * 60  # после поправки типа диска собранный список программ годится полчаса
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
                 "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
@@ -101,6 +102,7 @@ try:
     import overlay
     import openrouter_catalog
     import ddtokens_catalog
+    import pomodoro
     import safety
     import shellmenu
     import spend
@@ -189,6 +191,7 @@ class Api:
         self._chat_lock = threading.Lock()
         self._resumed = False
         self._ledger = spend.Ledger(USAGE_PATH)  # сколько токенов и денег ушло, по дням
+        self._pomo = pomodoro.Pomodoro(POMO_PATH, self._cfg, self._on_pomodoro)
         self._busy = False
         self._cancel = threading.Event()
         self._started = threading.Event()
@@ -238,6 +241,7 @@ class Api:
     def ready(self) -> dict:
         self._started.wait(3)
         self._ui_ready.set()
+        self._pomo.start()  # помидор, который шёл до перезапуска, продолжается
         info = self._info()
         if self._update_result:  # «Репетитор обновлён до версии …» показываем один раз
             result, self._update_result = self._update_result, None
@@ -1819,6 +1823,7 @@ class Api:
             "swipe_subfolders": bool(self._cfg.get("swipe_subfolders", False)),
             "swipe_order": self._cfg.get("swipe_order") if self._cfg.get("swipe_order") in swipe.ORDERS else "name",
             "swipe_sound": bool(self._cfg.get("swipe_sound", False)),
+            "pomodoro": self._pomo.state(),
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
@@ -2790,6 +2795,60 @@ class Api:
             if due:
                 self._js("cleanDue", due)
 
+    # ------------------------------------------------------------ Помодоро (отсчёт и фразы в pomodoro.py)
+    def pomo_do(self, action: str) -> dict:
+        """Кнопки таймера: start, toggle, next, more, stop (look: просто узнать, что сейчас).
+        Возвращает, что теперь показывать."""
+        return self._pomo.act(str(action))
+
+    def pomo_set(self, data: dict) -> dict:
+        """Минуты и галочки из панели таймера сохраняются сразу."""
+        with self._config_lock:
+            self._cfg.update(pomodoro.merged(self._cfg, data))
+            self._save_cfg()
+            return self._pomo.set_options(self._cfg)
+
+    def _on_pomodoro(self, event: str, state: dict) -> None:
+        """Время вышло (или компьютер спал): показать в окне, позвонить, мигнуть и сказать вслух."""
+        rang = event in ("focus_end", "break_end")
+        role = core.review_mode(self._cfg.get("review_mode"))
+        text = pomodoro.phrase(state, role or ("warm" if self._cfg.get("friendly") else "")) if rang else ""
+        # пока она диктует вопрос, не звеним: звонок попал бы в микрофон
+        sound = rang and state["opts"]["sound"] and not self._listening
+        self._js("pomodoro", state, {"kind": event, "text": text, "sound": sound})
+        if not rang:
+            return
+        try:
+            winframe.flash(self._own())
+        except Exception:
+            log.exception("flash")
+        if state["opts"]["voice"]:
+            threading.Thread(target=self._pomo_say, args=(text, role, 1.6 if sound else 0), daemon=True,
+                             name="pomodoro-voice").start()
+
+    def _pomo_say(self, text: str, role: str | None, delay: float) -> None:
+        """Фраза таймера голосом того, кто сейчас отвечает. Ответ и запись вопроса не перебивает."""
+        time.sleep(delay)  # сначала звонок
+        v = self._voice
+        with self._ask_lock:
+            # голос ещё не загружен: хватит звонка, а то пропал бы ответ, который ждёт этот голос
+            if self._speech_mode() == "off" or self._busy or self._listening or v.speaking or not v.can_speak():
+                return
+            epoch = self._activate_teacher_voice(role)
+        end = time.monotonic() + 20  # голос учителя может ещё загружаться
+        while epoch is not None and time.monotonic() < end:
+            with self._config_lock:
+                if epoch != self._voice_epoch or self._busy or self._listening or self._cfg.get("voice_muted"):
+                    return
+                if v.can_speak():
+                    feeder = speech_text.SpeechFeeder("full")
+                    for s in feeder.feed(text) + feeder.finish():
+                        v.say(s)
+                    return
+                if not v.loading():
+                    return
+            time.sleep(0.2)
+
     # ------------------------------------------------------------ чему учит репетитор
     def _load_prompts(self) -> None:
         """Подсказки для нейросети под выбранную программу (Illustrator, Photoshop, 1С или свободный режим)."""
@@ -3486,6 +3545,7 @@ class Api:
 
     def _on_closing(self) -> None:
         self._save_chat()
+        self._pomo.close()
         try:  # свёрнутое и развёрнутое окно не запоминаем, остаётся прошлое место
             rect = wincapture.window_normal_rect(self._own())
             if self._maxed:  # развёрнуто своей кнопкой: запоминаем, где окно было до этого

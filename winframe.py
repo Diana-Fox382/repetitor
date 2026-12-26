@@ -36,6 +36,7 @@ DWMWCP_DONOTROUND, DWMWCP_ROUND = 1, 2
 GRIP_Y = 24   # на какой высоте от верха окна держать мышь, когда развёрнутое окно тянут вниз
 GUI_INMOVESIZE = 0x00000002
 MIN_SIZE = (380, 520)  # как min_size окна, в точках при масштабе 100 %
+FLASHW_TRAY = 0x2      # мигает только кнопка на панели задач
 
 if IS_WINDOWS:
     from ctypes import wintypes
@@ -77,6 +78,15 @@ if IS_WINDOWS:
     user32.GetMonitorInfoW.restype = wintypes.BOOL
     user32.IsIconic.argtypes = [wintypes.HWND]
     user32.IsIconic.restype = wintypes.BOOL
+
+    class FLASHWINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD),
+                    ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
+
+    user32.FlashWindowEx.argtypes = [ctypes.POINTER(FLASHWINFO)]
+    user32.FlashWindowEx.restype = wintypes.BOOL
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
 
     class GUITHREADINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
@@ -232,6 +242,16 @@ def set_rect(hwnd: int, rect: Rect) -> bool:
 
 def is_minimized(hwnd: int) -> bool:
     return bool(IS_WINDOWS and hwnd and user32.IsIconic(hwnd))
+
+
+def flash(hwnd: int | None, times: int = 4) -> bool:
+    """Кнопка на панели задач мигает и остаётся подсвеченной, пока окно не откроют.
+    Само окно вперёд не выходит и фокус не забирает: она в это время рисует."""
+    if not IS_WINDOWS or not hwnd or user32.GetForegroundWindow() == hwnd:
+        return False
+    info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, FLASHW_TRAY, times, 0)
+    user32.FlashWindowEx(ctypes.byref(info))
+    return True
 
 
 def prepare(hwnd: int | None) -> None:
