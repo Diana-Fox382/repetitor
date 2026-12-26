@@ -1727,6 +1727,9 @@ class Api:
 
     def fish_try(self, pitch: float, speed: float) -> dict:
         """«Послушать» под ползунками Fish Audio: та же фраза с новой высотой и темпом, настройки не сохраняются."""
+        end = time.monotonic() + 25
+        while self._voice and self._voice.loading() and time.monotonic() < end:
+            time.sleep(0.1)     # голос только что сохранили, и он подключается
         with self._ask_lock:
             v = self._voice
             if self._busy or self._listening:
