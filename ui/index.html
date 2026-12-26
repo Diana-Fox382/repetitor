@@ -989,6 +989,14 @@ body.voice .act[data-act=speak]{display:grid}
         <small>fish.audio, раздел Developers, API Keys. Бесплатная модель s3-pro-free, платить ничего не нужно.</small></div>
       <div class="f"><label for="vFishVoice">Голос: ссылка на его страницу на fish.audio</label><input id="vFishVoice" spellcheck="false" placeholder="https://fish.audio/m/...">
         <small>Можно вставить и просто ID голоса. Текст ответов для озвучки уходит на сервер Fish Audio.</small></div>
+      <div class="f"><label for="vFishModel">Модель: от неё зависит, похож ли голос на тот, что на сайте</label>
+        <select id="vFishModel"><option value="s3-pro-free">S3 Pro, бесплатная</option><option value="s2.1-pro-free">S2.1 Pro, бесплатная</option><option value="s3-pro">S3 Pro, платная: тратит баланс API</option><option value="s2.1-pro">S2.1 Pro, платная: тратит баланс API</option></select></div>
+      <div class="grid2">
+        <div class="f"><label for="vFishPitch">Высота: <b id="vFishPitchV"></b></label><input id="vFishPitch" type="range" min="-8" max="8" step="0.5"></div>
+        <div class="f"><label for="vFishSpeed">Темп: <b id="vFishSpeedV"></b></label><input id="vFishSpeed" type="range" min="0.6" max="1.5" step="0.05"></div>
+      </div>
+      <div class="btns" style="justify-content:flex-start;margin:0 0 6px"><button class="btn" id="vFishTry" type="button">Послушать</button><button class="qlink" id="vFishReset" type="button">Вернуть как у Fish Audio</button></div>
+      <p class="sub" id="vFishNote" role="status" aria-live="polite"></p>
     </div>
     <div class="rvconly">
     <div class="f"><label for="vModel">Голос (модель RVC)</label>
@@ -2202,7 +2210,7 @@ function voiceStatusText(v){
   if (v.state === 'loading') return ['Загружается: ' + (v.note || '…'), false];
   if (v.state === 'error') return ['Ошибка: ' + (v.note || v.tts_error || 'голос не загрузился') + '\nПодробности в tutor.log.', true];
   const lines = [];
-  if (v.engine === 'fish' && v.fish) lines.push('Озвучка: Fish Audio, голос ' + v.fish.slice(0, 8) + '…');
+  if (v.engine === 'fish' && v.fish) lines.push('Озвучка: Fish Audio, голос ' + v.fish.slice(0, 8) + '…' + (v.fish_model ? ', модель ' + v.fish_model : ''));
   else if (v.can_speak) lines.push('Озвучка: ' + (v.rvc ? `модель ${v.rvc} (${v.rvc_gpu ? 'видеокарта' : 'процессор'})` : 'диктор Silero без модели голоса'));
   else if (v.tts_error) lines.push(v.tts_error);
   if (v.fish_error) lines.push(v.fish_error);
@@ -2214,6 +2222,10 @@ function voiceStatusText(v){
 function renderVoiceStatus(){
   const [t, bad] = voiceStatusText(S.info.voice), el = $('#vStatus');
   el.textContent = t; el.classList.toggle('bad', bad);
+  // ползунки меняют только Fish Audio: если он молчит и звучит запасной диктор, это должно быть видно рядом с ними
+  const v = S.info.voice || {}, note = $('#vFishNote');
+  note.classList.toggle('bad', !!v.fish_error);
+  note.textContent = v.fish_error || (v.engine === 'fish' && v.fish ? 'Сейчас говорит Fish Audio, модель ' + v.fish_model + '.' : 'Чтобы подстроить голос, сначала сохрани его.');
 }
 
 /* ---------- просмотр картинок ---------- */
@@ -2237,6 +2249,17 @@ function fillVoiceFiles(files, model, index){
 }
 function showRate(){ const r = $('#vRate'); $('#vRateV').textContent = Number(r.value).toFixed(2);
   r.style.setProperty('--p', (100 * (r.value - r.min) / ((r.max - r.min) || 1)) + '%'); }
+function showFishTune(){
+  const p = $('#vFishPitch'), s = $('#vFishSpeed'), n = Number(p.value), ru = v => String(Math.abs(v)).replace('.', ',');
+  $('#vFishPitchV').textContent = n ? (n < 0 ? 'ниже на ' : 'выше на ') + ru(n) : 'обычная';
+  $('#vFishSpeedV').textContent = Number(s.value) === 1 ? 'обычный' : ru(Number(s.value)) + '×';
+  for (const r of [p, s]) r.style.setProperty('--p', (100 * (r.value - r.min) / (r.max - r.min)) + '%');
+}
+function fillFishTune(f){
+  const sel = $('#vFishModel'), model = f.fish_model || 's3-pro-free';
+  if (![...sel.options].some(o => o.value === model)){ const o = document.createElement('option'); o.value = o.textContent = model; sel.appendChild(o); }
+  sel.value = sel.dataset.saved = model; $('#vFishPitch').value = f.fish_pitch ?? 0; $('#vFishSpeed').value = f.fish_speed ?? 1; showFishTune();
+}
 function syncEngine(){
   const fish = $('#vEngine').value === 'fish';
   document.querySelectorAll('.fishonly').forEach(e => e.style.display = fish ? '' : 'none');
@@ -2276,7 +2299,7 @@ async function openSettings(connectionsFirst = false){
   fillSelect($('#vSpk'), speakers, s.tts_speaker || 'aidar', null, k => SPEAKER_NAMES[k] || k);
   $('#vStt').value = s.stt_model || 'auto';
   $('#vEngine').value = s.tts_engine === 'fish' ? 'fish' : 'silero';
-  $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || '';
+  $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || ''; fillFishTune(s);
   $('#vGender').value = ['male', 'female', 'none'].indexOf(s.voice_gender) >= 0 ? s.voice_gender : 'auto';
   setVoicePresets(s.voice_presets);
   $('#vPresetStatus').textContent = '';
@@ -2375,6 +2398,7 @@ const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vH
   rvc_index: $('#vIndex').value, rvc_pitch: parseInt($('#vPitch').value || '0', 10) || 0,
   rvc_index_rate: Number($('#vRate').value), tts_speaker: $('#vSpk').value, stt_model: $('#vStt').value,
   tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim(),
+  fish_model: $('#vFishModel').value, fish_pitch: Number($('#vFishPitch').value), fish_speed: Number($('#vFishSpeed').value),
   mic_silence_ms: parseInt($('#vSilence').value, 10) || 2000, voice_gender: $('#vGender').value});
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
                           model: $('#sModel').value.trim(), use_saved_key: C.supported ? C.profile : '',
@@ -2452,6 +2476,15 @@ $('#sChatMemoryClear').onclick = () => {
 $('#sClose').onclick = closeSettings;
 $('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSettings(); else openSettings(); };
 $('#vRate').oninput = showRate;
+$('#vFishPitch').oninput = $('#vFishSpeed').oninput = showFishTune;
+async function tryFish(){  // слушать можно до сохранения: меняется только обработка, на сервер уходит одна фраза
+  const v = S.info.voice || {}, id = (($('#vFishVoice').value.match(/[0-9a-f]{32}/i) || [''])[0]).toLowerCase(), sel = $('#vFishModel');
+  if (v.fish && id !== v.fish || sel.value !== sel.dataset.saved){ toast('Голос или модель поменялись: сначала сохрани, потом послушаем', 5000); return; }
+  const r = api() && await api().fish_try(Number($('#vFishPitch').value), Number($('#vFishSpeed').value));
+  if (r && r.error) toast(r.error, 5000);
+}
+$('#vFishTry').onclick = tryFish;
+$('#vFishReset').onclick = () => { $('#vFishPitch').value = 0; $('#vFishSpeed').value = 1; showFishTune(); voicePresetChanged(); };
 $('#vEngine').onchange = () => { syncEngine(); syncGender(); };
 ['#vGender', '#vSpk', '#vModel', '#vOn'].forEach(s => $(s).addEventListener('change', syncGender));
 $('#sTheme').onchange = () => { applyTheme($('#sTheme').value); syncLook(); };
@@ -2539,7 +2572,7 @@ $('#teacherVoices').onchange = async event => {
   }
 };
 function updateVoicePresetButtons(){
-  const fields = ['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender',
+  const fields = ['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vFishModel','vFishPitch','vFishSpeed','vGender',
                   'vPreset','vPresetName','vPresetAdd','vPresetSave','vPresetUndo','vModelAdd','vIndexAdd',
                   'vTeacherStrict','vTeacherSoft','vTeacherLoving','vTeacherFan'];
   fields.forEach(id => { const e = $('#'+id); if (VP.pending) e.disabled = true; else if (e.dataset.vpLock) e.disabled = false;
@@ -2556,7 +2589,7 @@ function applyVoicePresetFields(fields, files, state){
   const speakers = (state && state.speakers) || Object.keys(SPEAKER_NAMES);
   fillSelect($('#vSpk'), speakers, fields.tts_speaker || 'aidar', null, k => SPEAKER_NAMES[k] || k);
   $('#vEngine').value = fields.tts_engine === 'fish' ? 'fish' : 'silero';
-  $('#vFishVoice').value = fields.fish_voice || '';
+  $('#vFishVoice').value = fields.fish_voice || ''; fillFishTune(fields);
   $('#vGender').value = ['male','female','none'].includes(fields.voice_gender) ? fields.voice_gender : 'auto';
   showRate(); syncEngine(); syncGender();
 }
@@ -2593,14 +2626,14 @@ $('#vPresetSave').onclick = () => {
   const label = $('#vPresetName').value.trim();
   if (!label){ voicePresetNotice('Введи название голоса.'); $('#vPresetName').focus(); return; }
   const edit = voiceForm();
-  const data = Object.fromEntries(['tts_engine','fish_voice','tts_speaker','rvc_model','rvc_index','rvc_pitch','rvc_index_rate','voice_gender'].map(k => [k, edit[k]]));
+  const data = Object.fromEntries(['tts_engine','fish_voice','fish_model','fish_pitch','fish_speed','tts_speaker','rvc_model','rvc_index','rvc_pitch','rvc_index_rate','voice_gender'].map(k => [k, edit[k]]));
   if (edit.tts_engine === 'fish') data.fish_api_key = edit.fish_api_key;
   const ident = VP.newVoice ? '' : VP.data.active;
   void voicePresetOperation(() => api().voice_preset_save(ident, label, data), 'save');
 };
 $('#vPresetUndo').onclick = () => voicePresetOperation(() => api().get_settings(), 'undo');
 $('#vPresetName').oninput = () => { VP.nameDirty = true; voicePresetChanged(); };
-['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender'].forEach(id => {
+['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vFishModel','vFishPitch','vFishSpeed','vGender'].forEach(id => {
   const e = $('#'+id);
   e.addEventListener('input', voicePresetChanged); e.addEventListener('change', voicePresetChanged);
 });

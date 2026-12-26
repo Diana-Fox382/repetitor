@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 
-DEFAULTS = {"tts_engine": "silero", "fish_voice": "", "tts_speaker": "aidar",
+DEFAULTS = {"tts_engine": "silero", "fish_voice": "", "fish_model": "s3-pro-free", "fish_speed": 1.0, "fish_pitch": 0.0, "tts_speaker": "aidar",
             "rvc_model": "", "rvc_index": "", "rvc_pitch": 0,
             "rvc_index_rate": 0.66, "voice_gender": "auto"}
 KEYS = tuple(DEFAULTS)
@@ -26,7 +26,9 @@ def load(cfg):
         if not isinstance(ident, str) or not ident or ident in used or not isinstance(name, str) or not name.strip():
             continue
         used.add(ident)
-        presets.append({"id": ident, "name": name.strip()[:100], **values(entry)})
+        # модель и темп раньше были общими: у голосов, сохранённых тогда, остаются прежние
+        shared = {k: cfg[k] for k in ("fish_model", "fish_speed") if cfg.get(k) is not None}
+        presets.append({"id": ident, "name": name.strip()[:100], **values(shared | entry)})
     active = cfg.get("active_voice_preset")
     if not isinstance(active, str) or active not in used:
         active = "original-voice"

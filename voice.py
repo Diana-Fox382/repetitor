@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+from fractions import Fraction
 from pathlib import Path
 
 try:
@@ -255,6 +256,41 @@ def resample(audio, sr_from: int, sr_to: int):
         n = max(1, int(round(len(audio) * sr_to / sr_from)))
         x = np.linspace(0, len(audio) - 1, n)
         return np.interp(x, np.arange(len(audio)), audio).astype(np.float32)
+
+
+def stretch(audio, sr: int, tempo: float):
+    """Быстрее (tempo > 1) или медленнее, не меняя высоты: звук режется на кусочки по 40 мс и складывается заново,
+    а место каждого подбирается так, чтобы волна продолжалась ровно (WSOLA)."""
+    x = np.asarray(audio, dtype=np.float32)
+    hop, seek = int(sr * 0.02), int(sr * 0.012)
+    if abs(tempo - 1.0) < 0.005 or len(x) < 4 * hop:
+        return x
+    n, size = 2 * hop, int(len(x) / tempo)
+    win = (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n)).astype(np.float32)
+    x = np.concatenate([np.zeros(seek + hop, np.float32), x, np.zeros(n + seek + hop, np.float32)])
+    frames = size // hop + 2
+    out = np.zeros((frames + 1) * hop, np.float32)
+    start = seek
+    for k in range(frames):
+        if k:
+            at = min(seek + int(k * hop * tempo), len(x) - n - seek)
+            wave = x[start + hop:start + n]                     # как звук шёл бы дальше сам
+            area = x[at - seek:at + seek + hop]
+            power = np.cumsum(np.concatenate([[0.0], area.astype(np.float64) ** 2]))
+            score = np.correlate(area, wave, "valid") / np.sqrt(power[hop:] - power[:-hop] + 1e-6)
+            start = at - seek + int(np.argmax(score))
+        out[k * hop:k * hop + n] += x[start:start + n] * win
+    return out[hop:hop + size]
+
+
+def tune(audio, sr: int, pitch: float = 0.0, speed: float = 1.0):
+    """Готовая речь выше или ниже на pitch полутонов и быстрее или медленнее в speed раз."""
+    pitch, speed = max(-12.0, min(12.0, _num(pitch, 0.0))), max(0.5, min(2.0, _num(speed, 1.0)))
+    ratio = 1.0
+    if abs(pitch) >= 0.01:
+        f = Fraction(2 ** (pitch / 12)).limit_denominator(100)   # играем быстрее или медленнее: высота меняется вместе с темпом
+        audio, ratio = resample(audio, f.numerator, f.denominator), float(f)
+    return stretch(audio, sr, speed / ratio)                     # а темп возвращаем к нужному
 
 
 def fade(audio, sr: int, ms: float = 8.0):
@@ -745,13 +781,14 @@ class FishTTS:
     SR = 44100
 
     def __init__(self, api_key: str, voice: str, model: str = "s3-pro-free", speed: float = 1.0,
-                 url: str | None = None):
+                 url: str | None = None, pitch: float = 0.0):
         self.api_key = (api_key or "").strip()
         self.voice_id = fish_voice_id(voice)
         self.model = (model or "s3-pro-free").strip()
-        self.speed = speed
+        self.speed, self.pitch = speed, pitch
         self.url = url or self.URL
         self.device = "интернет"
+        self._sample = ("", None)  # последняя проба: одну и ту же речь сравнивают с разной высотой и темпом
 
     def load(self, on_note=None) -> None:
         if not self.api_key:
@@ -762,9 +799,8 @@ class FishTTS:
             on_note("проверяю голос на Fish Audio…")
         self.synth("Проверка.")
 
-    # В документации Fish Audio бесплатная модель записана двумя именами, а
-    # незнакомое имя сервер молча заменяет платной s2.1-pro. На пустом балансе
-    # это даёт ответ 402, и тогда стоит попробовать второе бесплатное имя.
+    # Бесплатных моделей две. Если выбранную сервер не принял (ответ 402: просит
+    # оплату), стоит попробовать вторую. Незнакомое имя он молча заменяет платной.
     FREE_MODELS = ("s3-pro-free", "s2.1-pro-free")
 
     def _post(self, body: dict, model: str):
@@ -776,11 +812,19 @@ class FishTTS:
             raise FishError(f"нет связи с Fish Audio ({type(e).__name__})") from e
 
     def synth(self, text: str):
+        return tune(self.raw(text), self.SR, self.pitch, self.speed)
+
+    def sample(self, text: str, pitch: float, speed: float):
+        """Проба с другой высотой и темпом. Речь приходит с сервера один раз, дальше меняется только обработка."""
+        if self._sample[0] != text:
+            self._sample = (text, self.raw(text))
+        return tune(self._sample[1], self.SR, pitch, speed)
+
+    def raw(self, text: str):
+        """Речь, как её прислал сервер. Высоты у него нет совсем, а другую скорость бесплатные модели не принимают
+        (ответ 400), поэтому и то и другое делается уже здесь, см. tune."""
         body = {"text": text, "reference_id": self.voice_id, "format": "wav", "sample_rate": self.SR,
                 "latency": "normal", "normalize": True}
-        speed = _num(self.speed, 1.0)
-        if abs(speed - 1.0) > 1e-3:
-            body["prosody"] = {"speed": max(0.5, min(2.0, speed))}
         r = self._post(body, self.model)
         if r.status_code == 402 and self.model in self.FREE_MODELS:
             alt = next(m for m in self.FREE_MODELS if m != self.model)
@@ -804,6 +848,8 @@ class FishTTS:
         code = r.status_code
         if code == 401:
             return "ключ API не подошёл: проверь, что он скопирован целиком"
+        if code == 402 and self.model not in self.FREE_MODELS:
+            return f"Fish Audio просит оплату: модель {self.model} платная, а на балансе API пусто"
         if code == 402:
             return f"Fish Audio просит оплату: бесплатная модель {self.model} не принята или её лимит закончился"
         if code == 404:
@@ -999,7 +1045,7 @@ VOICE_DEFAULTS = {
     "rvc_index": "", "rvc_pitch": 0, "rvc_index_rate": 0.66, "rvc_protect": 0.33,
     "stt_model": "auto", "mic_silence_ms": 2000, "voice_volume": 1.0, "hf_endpoint": "",
     "voice_device": "auto", "tts_engine": "silero", "fish_api_key": "", "fish_voice": "",
-    "fish_model": "s3-pro-free", "fish_speed": 1.0,
+    "fish_model": "s3-pro-free", "fish_speed": 1.0, "fish_pitch": 0.0,
 }
 VOICE_KEYS = tuple(VOICE_DEFAULTS)
 FISH_KEYS = ("tts_engine", "fish_api_key", "fish_voice", "fish_model")
@@ -1043,6 +1089,7 @@ class VoiceEngine:
         self.fish: FishTTS | None = None
         self.fish_error = ""
         self._fish_pause_until = 0.0
+        self._try: tuple | None = None   # проба настроек: (фраза, высота, темп)
         self._loader_lock = threading.Lock()
         self._synth_lock = threading.Lock()
         self._jobs: set[str] = set()
@@ -1058,6 +1105,7 @@ class VoiceEngine:
             "missing": self.missing, "can_speak": self.can_speak(),
             "engine": self.cfg.get("tts_engine") or "silero",
             "fish": self.fish.voice_id if self.fish else "", "fish_error": self.fish_error,
+            "fish_model": self.fish.model if self.fish else "",
             "can_listen": self.stt is not None, "stt": self.stt_note,
             "rvc": self.rvc.model_path.name if self.rvc else "",
             "rvc_gpu": bool(self.rvc and self.rvc.on_gpu),
@@ -1107,7 +1155,7 @@ class VoiceEngine:
         if self.tts and new.get("tts_speaker") != old.get("tts_speaker"):
             self.tts.set_speaker(new.get("tts_speaker") or "aidar")
         if self.fish:
-            self.fish.speed = new.get("fish_speed")
+            self.fish.speed, self.fish.pitch = new.get("fish_speed"), new.get("fish_pitch")
         if any(new.get(k) != old.get(k) for k in FISH_KEYS):
             jobs.add("fish")
         if any(new.get(k) != old.get(k) for k in ("rvc_model", "rvc_index", "voice_device")):
@@ -1188,7 +1236,8 @@ class VoiceEngine:
         self._set("loading", "подключаюсь к Fish Audio…")
         try:
             fish = FishTTS(str(self.cfg.get("fish_api_key") or ""), str(self.cfg.get("fish_voice") or ""),
-                           str(self.cfg.get("fish_model") or "s3-pro-free"), self.cfg.get("fish_speed"))
+                           str(self.cfg.get("fish_model") or "s3-pro-free"), self.cfg.get("fish_speed"),
+                           pitch=self.cfg.get("fish_pitch"))
             fish.load(lambda n: self._set(None, n))
             self.fish = fish
             self._ensure_speaker()
@@ -1282,6 +1331,17 @@ class VoiceEngine:
             return None, 0
         audio, sr = None, 0
         fish = self.fish if self.cfg.get("tts_engine") == "fish" else None
+        trying = self._try
+        if fish is not None and trying and trying[0] == text:
+            self._try = None
+            try:
+                audio, sr = fish.sample(*trying), fish.SR
+                self.fish_error, self._fish_pause_until = "", 0.0
+            except Exception as e:  # запасным голосом пробу не говорим: настраивают не его
+                log.warning("fish sample: %s", e)
+                self.fish_error = f"Fish Audio: {e}"
+            self._set()
+            return audio, sr
         if fish is not None and time.monotonic() >= self._fish_pause_until:
             try:
                 audio, sr = fish.synth(text), fish.SR
@@ -1316,6 +1376,15 @@ class VoiceEngine:
     def say(self, text: str) -> None:
         if self.can_speak():
             self.speaker.say(text)
+
+    def try_fish(self, text: str, pitch: float, speed: float) -> bool:
+        """Сказать пробную фразу голосом Fish Audio с этой высотой и темпом, ничего не сохраняя."""
+        if self.fish is None or self.cfg.get("tts_engine") != "fish" or not self.can_speak():
+            return False
+        self.stop_speaking()
+        self._try = (text, pitch, speed)
+        self.speaker.say(text)
+        return True
 
     def stop_speaking(self) -> None:
         if self.speaker:
