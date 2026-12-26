@@ -386,7 +386,8 @@ DEFAULTS: dict = {
     "fish_api_key": "",              # ключ API Fish Audio
     "fish_voice": "",                # ID голоса (из ссылки fish.audio/m/<id>)
     "fish_model": "s3-pro-free",     # бесплатная модель Fish Audio
-    "fish_speed": 1.0,               # скорость речи Fish Audio, 0.5-2
+    "fish_speed": 1.0,               # темп речи Fish Audio, 0.5-2
+    "fish_pitch": 0.0,               # высота голоса Fish Audio, полутоны, от -12 до 12
     "voice_gender": "auto",          # как репетитор говорит о себе: auto (по голосу), male, female, none
 }
 

@@ -67,7 +67,8 @@ THEME_CHROME = {
 WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4", "sis": "#1a0508"}
 VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
-                      "tts_engine", "fish_api_key", "fish_voice", "mic_silence_ms", "voice_gender")
+                      "tts_engine", "fish_api_key", "fish_voice", "fish_model", "fish_speed", "fish_pitch", "mic_silence_ms", "voice_gender")
+FISH_PHRASE = "Привет! Вот так теперь звучит мой голос. Подвинь высоту и темп, если что-то режет слух, и послушай ещё раз."
 TEST_PHRASE = "Привет! Так теперь звучит мой голос. Если что-то режет слух, поменяй высоту в настройках."
 
 # pythonw запускает программу без консоли: sys.stdout и sys.stderr тогда None, и некоторые
@@ -1724,6 +1725,20 @@ class Api:
             self._queue_teacher_voice(self._voice, epoch, feeder.feed(TEST_PHRASE) + feeder.finish(), manual=True)
         return {"ok": True}
 
+    def fish_try(self, pitch: float, speed: float) -> dict:
+        """«Послушать» под ползунками Fish Audio: та же фраза с новой высотой и темпом, настройки не сохраняются."""
+        with self._ask_lock:
+            v = self._voice
+            if self._busy or self._listening:
+                return {"error": "Дождись конца ответа или записи."}
+            if v is None or not self._cfg.get("voice_enabled"):
+                return {"error": "Голос выключен: поставь галочку «Включить голос» и сохрани."}
+            if self._activate_teacher_voice(None) is None or v.loading():
+                return {"error": "Голос ещё загружается, попробуй через пару секунд."}
+            if not v.try_fish(FISH_PHRASE, _clamp(pitch, -12.0, 12.0, 0.0), _clamp(speed, 0.5, 2.0, 1.0)):
+                return {"error": v.status().get("fish_error") or "Сначала сохрани голос Fish Audio, потом его можно подстроить."}
+        return {"ok": True}
+
     def pick_chat_bg(self) -> dict:
         """Картинка за чатом: выбор файла, своя копия в ui/bg (большую уменьшаем). В настройки она
         попадёт по кнопке «Сохранить», до этого только показывается."""
@@ -1813,6 +1828,12 @@ class Api:
                 new[k] = core.marks_animation(v)
             elif k == "rvc_pitch":
                 new[k] = _clamp(v, -24, 24, 0, int)
+            elif k == "fish_pitch":
+                new[k] = round(_clamp(v, -12.0, 12.0, 0.0), 1)
+            elif k == "fish_speed":
+                new[k] = round(_clamp(v, 0.5, 2.0, 1.0), 2)
+            elif k == "fish_model":
+                new[k] = v if re.fullmatch(r"[\w.-]{1,60}", v := str(v or "").strip()) else core.DEFAULTS[k]
             elif k == "rvc_index_rate":
                 new[k] = round(_clamp(v, 0.0, 1.0, 0.66), 2)
             elif k == "mic_silence_ms":

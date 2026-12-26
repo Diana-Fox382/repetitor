@@ -24,6 +24,7 @@ window.pywebview = {api: {
   stop_speaking: rec('stop_speaking', true), new_chat: rec('new_chat', true),
   set_muted: rec('set_muted', v => Object.assign({}, window.INFO, {voice_muted: v})),
   voice_test: rec('voice_test', {ok: true}),
+  fish_try: rec('fish_try', {ok: true}),
   pick_voice_file: rec('pick_voice_file', {name: 'ivan_300e.pth', files: {models: ['ivan_300e.pth', 'other.pth'], indexes: ['ivan.index']}}),
   get_settings: rec('get_settings', () => window.SETTINGS),
   save_settings: rec('save_settings', () => window.INFO),
@@ -145,9 +146,11 @@ with sync_playwright() as p:
     r["program 1c saved"] = bool(saved) and saved[1]["program"] == "1c"
 
     # движок Fish Audio
-    fish_ready = dict(READY, engine="fish", fish="0123456789abcdef0123456789abcdef", fish_error="")
+    size_before = pg.viewport_size
+    fish_ready = dict(READY, engine="fish", fish="0123456789abcdef0123456789abcdef", fish_error="", fish_model="s2.1-pro-free")
     pg.evaluate("s => { window.SETTINGS = s; }", dict(settings, tts_engine="fish", fish_api_key="key123",
                                                      fish_voice="0123456789abcdef0123456789abcdef", voice=fish_ready,
+                                                     fish_model="s2.1-pro-free", fish_pitch=-2.5, fish_speed=0.9,
                                                      rvc_model="ivan_300e.pth"))
     pg.click("#bSet")
     pg.wait_for_timeout(150)
@@ -160,6 +163,29 @@ with sync_playwright() as p:
     pg.wait_for_timeout(100)
     tc = pg.evaluate("calls.filter(c => c[0] === 'voice_test').slice(-1)[0]")
     r["fish: form sends engine, key, voice"] = bool(tc) and tc[1]["tts_engine"] == "fish" and tc[1]["fish_api_key"] == "key123"
+    r["fish: model, pitch and speed are sent"] = bool(tc) and (tc[1]["fish_model"], tc[1]["fish_pitch"], tc[1]["fish_speed"]) == ("s2.1-pro-free", -2.5, 0.9)
+    r["fish: sliders say it in words"] = pg.inner_text("#vFishPitchV") == "ниже на 2,5" and pg.inner_text("#vFishSpeedV") == "0,9×"
+    r["fish: who speaks is written next to them"] = "Сейчас говорит Fish Audio, модель s2.1-pro-free" in pg.inner_text("#vFishNote")
+    pg.evaluate("() => { const e = $('#vFishPitch'); e.value = -4; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    pg.click("#vFishTry")
+    r["fish: listening needs no saving"] = pg.evaluate("calls.filter(c => c[0] === 'fish_try').slice(-1)[0]") == ["fish_try", -4, 0.9]
+    n_try = pg.evaluate("calls.filter(c => c[0] === 'fish_try').length")
+    pg.select_option("#vFishModel", "s3-pro-free")
+    pg.click("#vFishTry")
+    r["fish: another model has to be saved first"] = pg.evaluate("calls.filter(c => c[0] === 'fish_try').length") == n_try and "сначала сохрани" in pg.inner_text("#toast")
+    pg.click("#vFishReset")
+    r["fish: back to its own sound"] = pg.inner_text("#vFishPitchV") == "обычная" and pg.inner_text("#vFishSpeedV") == "обычный"
+    pg.set_viewport_size({"width": 380, "height": 700})
+    wide = []
+    for t in ("classic", "glass", "soft", "soft-mint", "clay", "sis"):
+        pg.evaluate("t => { applyTheme(t); document.querySelector('#vFishModel').scrollIntoView({block: 'start'}); }", t)
+        pg.wait_for_timeout(250)
+        if pg.evaluate("[...document.querySelectorAll('.fishonly *')].some(e => e.getBoundingClientRect().right > 380)"):
+            wide.append(t)
+        pg.screenshot(path=str(OUT / f"voice_fish_{t}.png"))
+    r["fish: fits the narrow window in every theme"] = not wide or str(wide)
+    pg.evaluate("applyTheme('classic')")
+    pg.set_viewport_size(size_before)
     pg.select_option("#vEngine", "silero")
     pg.select_option("#vModel", "")
     pg.select_option("#vEngine", "fish")
@@ -167,7 +193,7 @@ with sync_playwright() as p:
     pg.select_option("#vEngine", "silero")
     r["switch back: RVC shown, fish hidden"] = pg.evaluate(f"({vis})('.rvconly')") and not pg.evaluate(f"({vis})('.fishonly')")
     pg.evaluate("v => app.setVoice(v)", dict(fish_ready, fish="", fish_error="Fish Audio: ключ API не подошёл. Пока говорит Silero"))
-    r["fish error shown"] = "ключ API не подошёл" in pg.inner_text("#vStatus")
+    r["fish error shown"] = "ключ API не подошёл" in pg.inner_text("#vStatus") and "ключ API не подошёл" in pg.evaluate("$('#vFishNote').textContent")
     pg.keyboard.press("Escape")
 
     # голос не установлен

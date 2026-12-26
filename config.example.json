@@ -63,6 +63,7 @@
   "fish_voice": "",
   "fish_model": "s3-pro-free",
   "fish_speed": 1.0,
+  "fish_pitch": 0,
   "stt_model": "auto",
   "mic_silence_ms": 2000,
   "voice_volume": 1.0,
