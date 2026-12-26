@@ -148,6 +148,15 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 #lb .big figure{margin:0;cursor:zoom-out}
 
 #set,#hist,#jour,#clean{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
+/* «Сохранить» и «Закрыть» видны при любой прокрутке настроек */
+#set{padding-bottom:0;scroll-padding-bottom:76px}
+#set>.card{margin-bottom:28px}
+#setBar{--sx:16px;--sy:14px;--sr:13px;position:sticky;bottom:0;z-index:5;margin:14px calc(-1*var(--sx)) calc(-1*var(--sy));padding:10px var(--sx);flex-wrap:nowrap;
+  background:var(--panel);border-top:1px solid var(--line);border-radius:0 0 var(--sr) var(--sr)}
+.btns.vdo{justify-content:flex-start;align-items:center;margin:0 0 6px}
+.vdo .qlink{margin-left:-5px}
+.vreset{margin:-4px 0 8px -5px}
+#vPresetTop:empty,#vPresetStatus:empty{display:none}
 #set.open,#hist.open,#jour.open,#clean.open{display:flex}
 /* история разговоров */
 #hList{display:flex;flex-direction:column;gap:6px;margin:4px 0 2px}
@@ -965,10 +974,8 @@ body.voice .act[data-act=speak]{display:grid}
       <div class="f"><label for="vPresetName">Название голоса</label><input id="vPresetName" maxlength="100" placeholder="Например, для уроков"></div>
       <div class="conn-buttons">
         <button type="button" class="btn" id="vPresetAdd">+ Голос</button>
-        <button type="button" class="btn" id="vPresetSave">Сохранить голос</button>
-        <button type="button" class="qlink" id="vPresetUndo">Вернуть сохранённый голос</button>
       </div>
-      <p class="sub" id="vPresetStatus" role="status" aria-live="polite"></p>
+      <p class="sub" id="vPresetTop"></p>
       <p class="sub">Голос хранится вместе с диктором и тембром. Ключ Fish Audio общий, настройки микрофона не меняются.</p>
       <section id="teacherVoices" hidden>
         <h3 class="sec">Голоса учителей</h3>
@@ -991,12 +998,17 @@ body.voice .act[data-act=speak]{display:grid}
         <small>Можно вставить и просто ID голоса. Текст ответов для озвучки уходит на сервер Fish Audio.</small></div>
       <div class="f"><label for="vFishModel">Модель: от неё зависит, похож ли голос на тот, что на сайте</label>
         <select id="vFishModel"><option value="s3-pro-free">S3 Pro, бесплатная</option><option value="s2.1-pro-free">S2.1 Pro, бесплатная</option><option value="s3-pro">S3 Pro, платная: тратит баланс API</option><option value="s2.1-pro">S2.1 Pro, платная: тратит баланс API</option></select></div>
+    </div>
+    <div class="f"><label for="vSpk" id="vSpkLabel">Основа: диктор Silero, из которого модель делает голос</label><select id="vSpk"></select></div>
+    <div class="f"><label for="vGender">Репетитор говорит о себе</label>
+      <select id="vGender"><option value="auto">по голосу</option><option value="male">в мужском роде: «я заметил»</option><option value="female">в женском роде: «я заметила»</option><option value="none">без рода: «вижу», «покажу»</option></select>
+      <small id="vGenderHint"></small></div>
+    <div class="fishonly">
       <div class="grid2">
         <div class="f"><label for="vFishPitch">Высота: <b id="vFishPitchV"></b></label><input id="vFishPitch" type="range" min="-8" max="8" step="0.5"></div>
         <div class="f"><label for="vFishSpeed">Темп: <b id="vFishSpeedV"></b></label><input id="vFishSpeed" type="range" min="0.6" max="1.5" step="0.05"></div>
       </div>
-      <div class="btns" style="justify-content:flex-start;margin:0 0 6px"><button class="btn" id="vFishTry" type="button">Послушать</button><button class="qlink" id="vFishReset" type="button">Вернуть как у Fish Audio</button></div>
-      <p class="sub" id="vFishNote" role="status" aria-live="polite"></p>
+      <div class="vreset"><button class="qlink" id="vFishReset" type="button">Вернуть как у Fish Audio</button></div>
     </div>
     <div class="rvconly">
     <div class="f"><label for="vModel">Голос (модель RVC)</label>
@@ -1011,13 +1023,15 @@ body.voice .act[data-act=speak]{display:grid}
         <small>Больше: ближе к модели, но бывают призвуки.</small></div>
     </div>
     </div>
-    <div class="f"><label for="vSpk" id="vSpkLabel">Основа: диктор Silero, из которого модель делает голос</label><select id="vSpk"></select></div>
-    <div class="f"><label for="vGender">Репетитор говорит о себе</label>
-      <select id="vGender"><option value="auto">по голосу</option><option value="male">в мужском роде: «я заметил»</option><option value="female">в женском роде: «я заметила»</option><option value="none">без рода: «вижу», «покажу»</option></select>
-      <small id="vGenderHint"></small></div>
+    <div class="btns vdo">
+      <button class="btn fishonly" id="vFishTry" type="button">Послушать</button><button class="btn rvconly" id="vTest" type="button">Проверить голос</button>
+      <button type="button" class="btn" id="vPresetSave">Сохранить голос</button>
+      <button type="button" class="qlink" id="vPresetUndo">Вернуть сохранённый голос</button>
+    </div>
+    <p class="sub" id="vPresetStatus" role="status" aria-live="polite"></p>
+    <div class="fishonly"><p class="sub" id="vFishNote"></p></div>
     <div class="f"><label for="vStt">Распознавание речи</label>
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
-    <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="vTest">Проверить голос</button></div>
 
     <h3 class="sec">Подстраховщик</h3>
     <div class="f"><label for="sAnsCheck">Перепроверка ответов</label>
@@ -1059,8 +1073,8 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sUpdCheck">Проверить сейчас</button></div>
     <p class="sub" id="updStatus"></p>
 
-    <div class="btns">
-      <button class="btn" id="sCheck">Проверить связь</button>
+    <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sCheck">Проверить связь</button></div>
+    <div class="btns" id="setBar">
       <button class="btn" id="sClose">Закрыть</button>
       <button class="btn primary" id="sSave">Сохранить</button>
     </div>
@@ -2302,7 +2316,7 @@ async function openSettings(connectionsFirst = false){
   $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || ''; fillFishTune(s);
   $('#vGender').value = ['male', 'female', 'none'].indexOf(s.voice_gender) >= 0 ? s.voice_gender : 'auto';
   setVoicePresets(s.voice_presets);
-  $('#vPresetStatus').textContent = '';
+  voicePresetNotice('');
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
   $('#sHist').checked = s.history !== false;
@@ -2451,8 +2465,12 @@ $('#sCheck').onclick = async () => {
 };
 $('#sSave').onclick = async () => {
   if (!api()) return;
-  if (VP.pending || VP.newVoice || VP.nameDirty){ voicePresetNotice('Сначала нажми «Сохранить голос» или «Вернуть сохранённый голос».'); return; }
-  if (C.supported && (!(await saveConnection()) || C.dirty)) return;
+  // кнопка видна отовсюду, а нужное поле может быть далеко: причину говорим и рядом с ней
+  const refuse = (text, el) => { toast(text, 5000); if (el) el.innerHTML = '<span class="bad">' + esc(text) + '</span>'; };
+  if (VP.pending || VP.newVoice || VP.nameDirty){
+    const why = 'Сначала нажми «Сохранить голос» или «Вернуть сохранённый голос».'; voicePresetNotice(why); refuse(why); return;
+  }
+  if (C.supported && (!(await saveConnection()) || C.dirty)){ refuse($('#sConnStatus').textContent || 'Подключение ещё не сохранено.'); return; }
   const d = formData();
   d.chat_memory_enabled = $('#sChatMemory').checked;
   d.chat_memory_text = $('#sChatMemoryText').value;
@@ -2460,10 +2478,10 @@ $('#sSave').onclick = async () => {
     // Подключение уже сохранено отдельно. Не перезаписываем его устаревшими полями формы.
     ['api_format', 'base_url', 'api_key', 'model', 'price_in', 'price_out', 'price_currency', 'use_saved_key'].forEach(k => delete d[k]);
   } else if (!d.base_url || !d.api_key || !d.model){
-    $('#chk').innerHTML = '<span class="bad">Заполни адрес, ключ и модель.</span>'; return;
+    refuse('Заполни адрес, ключ и модель.', $('#chk')); return;
   }
   const r = await api().save_settings(d);
-  if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
+  if (r && r.error){ refuse(r.error, $('#chk')); return; }
   if (r.chat) leaveSpace();  // вернулись к вопросам своего раздела
   if (r.program && r.program !== S.info.program){ keepDraft(S.info.program); takeDraft(r.program); S.pending = null; }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
@@ -2480,6 +2498,7 @@ $('#vFishPitch').oninput = $('#vFishSpeed').oninput = showFishTune;
 async function tryFish(){  // слушать можно до сохранения: меняется только обработка, на сервер уходит одна фраза
   const v = S.info.voice || {}, id = (($('#vFishVoice').value.match(/[0-9a-f]{32}/i) || [''])[0]).toLowerCase(), sel = $('#vFishModel');
   if (v.fish && id !== v.fish || sel.value !== sel.dataset.saved){ toast('Голос или модель поменялись: сначала сохрани, потом послушаем', 5000); return; }
+  if (v.state === 'loading') toast('Голос ещё загружается, сейчас скажу', 3500);
   const r = api() && await api().fish_try(Number($('#vFishPitch').value), Number($('#vFishSpeed').value));
   if (r && r.error) toast(r.error, 5000);
 }
@@ -2526,7 +2545,7 @@ $('#vTest').onclick = async () => {
 
 // Голоса влияют только на озвучку; черновик нового голоса не меняет сохранённый.
 const VP = {data: null, newVoice: false, nameDirty: false, dirty: false, pending: false};
-function voicePresetNotice(text){ $('#vPresetStatus').textContent = text; }
+function voicePresetNotice(text){ $('#vPresetStatus').textContent = $('#vPresetTop').textContent = text; }  // у списка голосов и у кнопки «Сохранить голос»
 function renderVoicePresetPick(){
   const d = VP.data;
   if (!d) return;
@@ -2535,7 +2554,7 @@ function renderVoicePresetPick(){
 }
 function setVoicePresets(data){
   VP.data = data || null; VP.newVoice = VP.dirty = VP.nameDirty = false;
-  $('#vPresetPanel').hidden = !data;
+  $('#vPresetPanel').hidden = $('#vPresetSave').hidden = $('#vPresetUndo').hidden = !data;
   $('#teacherVoiceStatus').textContent = '';
   renderTeacherVoices();
   if (!data) return;

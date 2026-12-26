@@ -151,6 +151,7 @@ with sync_playwright() as p:
     pg.evaluate("s => { window.SETTINGS = s; }", dict(settings, tts_engine="fish", fish_api_key="key123",
                                                      fish_voice="0123456789abcdef0123456789abcdef", voice=fish_ready,
                                                      fish_model="s2.1-pro-free", fish_pitch=-2.5, fish_speed=0.9,
+                                                     voice_presets={"active": "a", "teachers": {}, "items": [{"id": "a", "name": "Lain"}]},
                                                      rvc_model="ivan_300e.pth"))
     pg.click("#bSet")
     pg.wait_for_timeout(150)
@@ -159,7 +160,8 @@ with sync_playwright() as p:
     r["fish: speaker label is fallback"] = "Запасной" in pg.inner_text("#vSpkLabel")
     r["fish: label names RVC used in fallback"] = "через модель ivan_300e" in pg.inner_text("#vSpkLabel")
     r["fish: status line"] = "Fish Audio" in pg.inner_text("#vStatus")
-    pg.click("#vTest")
+    r["fish: one button to listen, not two"] = pg.is_visible("#vFishTry") and not pg.is_visible("#vTest")
+    pg.evaluate("$('#vTest').onclick()")
     pg.wait_for_timeout(100)
     tc = pg.evaluate("calls.filter(c => c[0] === 'voice_test').slice(-1)[0]")
     r["fish: form sends engine, key, voice"] = bool(tc) and tc[1]["tts_engine"] == "fish" and tc[1]["fish_api_key"] == "key123"
@@ -176,15 +178,32 @@ with sync_playwright() as p:
     pg.click("#vFishReset")
     r["fish: back to its own sound"] = pg.inner_text("#vFishPitchV") == "обычная" and pg.inner_text("#vFishSpeedV") == "обычный"
     pg.set_viewport_size({"width": 380, "height": 700})
-    wide = []
+    wide, bar, near = [], [], []
     for t in ("classic", "glass", "soft", "soft-mint", "clay", "sis"):
         pg.evaluate("t => { applyTheme(t); document.querySelector('#vFishModel').scrollIntoView({block: 'start'}); }", t)
         pg.wait_for_timeout(250)
         if pg.evaluate("[...document.querySelectorAll('.fishonly *')].some(e => e.getBoundingClientRect().right > 380)"):
             wide.append(t)
+        box = lambda q: pg.evaluate("q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }", q)
+        a, b2, sl = box("#vFishTry"), box("#vPresetSave"), box("#vFishSpeed")
+        near.append(abs(a[1] - b2[1]) < 2 and b2[0] - a[2] < 20 and a[1] - sl[3] < 70 and box("#vPresetUndo")[2] <= 380)
         pg.screenshot(path=str(OUT / f"voice_fish_{t}.png"))
-    r["fish: fits the narrow window in every theme"] = not wide or str(wide)
+        for where in (0, 900, 99999):
+            pg.evaluate("y => { document.querySelector('#set').scrollTop = y; }", where)
+            pg.wait_for_timeout(60)
+            c, card = box("#sSave"), box("#set > .card")
+            on_top = pg.evaluate("([x, y]) => document.elementFromPoint(x, y)?.id", [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2])
+            bar.append(on_top == "sSave" and c[3] <= 700 and c[1] > 600 and box("#setBar")[3] <= card[3] + 1 and box("#setBar")[2] <= card[2] + 1)
+            pg.screenshot(path=str(OUT / f"set_bar_{t}_{where}.png"))
+    r["save voice stands next to listen, right under the sliders, in every theme"] = len(near) == 6 and all(near)
+    r["«Сохранить» is on the screen at the top, in the middle and at the end of the settings"] = len(bar) == 18 and all(bar)
+    r["fish: fits the narrow window in every theme"] = not wide
     pg.evaluate("applyTheme('classic')")
+    pg.fill("#vPresetName", "Другое имя")
+    pg.click("#sSave")
+    pg.wait_for_timeout(100)
+    r["«Сохранить» refuses: the reason is on the screen, wherever it is scrolled"] = "Сохранить голос" in pg.inner_text("#toast") and pg.is_visible("#sSave")
+    pg.evaluate("VP.nameDirty = VP.dirty = false")
     pg.set_viewport_size(size_before)
     pg.select_option("#vEngine", "silero")
     pg.select_option("#vModel", "")
