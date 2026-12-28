@@ -120,11 +120,12 @@ o = scout.read_ocr(["LANGS en-US ru", "ENGINE ru 10000", "TILE 0 120", "WORD 0 2
                     "WORD 1 8 8 100 20 Обводка и ещё"], "", [(0, 0), (900, 10)], 2)
 check("words come with screen places", o["words"] == [["Слои", 10, 20, 30, 12], ["Обводка и ещё", 904, 14, 50, 10]]
       and o["count"] == 2 and o["ms"] == 210 and o["engine"] == "ru", str(o))
-o = scout.read_ocr(["TILE 0 5", "WORD 0 20 40 60 24 Слои", "WORD 0 400 40 60 24 Чужое"], "", [(0, 0)], 1, lambda x, y, w, h: x < 100)
+o = scout.read_ocr(["ENGINE ru 10000", "TILE 0 5", "WORD 0 20 40 60 24 Слои", "WORD 0 400 40 60 24 Чужое"], "", [(0, 0)], 1, lambda x, y, w, h: x < 100)
 check("words of other windows are left out", [w[0] for w in o["words"]] == ["Слои"] and o["count"] == 1, str(o))
 check("the drawing itself is known", scout.art_area({"canvas": [{"canvas": [10, 20, 100, 50]}]}) == (10, 20, 110, 70)
       and scout.art_area({"script": {"state": {"viewInfo": {"activeView": {"globalBounds": {"left": 1, "top": 2, "right": 3, "bottom": 4}}}}}}) == (1, 2, 3, 4)
       and scout.art_area({"canvas": [], "script": {"state": {"viewInfo": {"error": "?"}}}}) is None and scout.art_area({}) is None)
+check("no answer at all is told", scout.read_ocr([], "", [], 2)["error"] == "ответа не было" and scout.read_script([], "")["error"] == "ответа не было")
 check("no language for reading", "error" in scout.read_ocr(["LANGS ", "NOENGINE"], "", [], 2))
 for script in (scout.PS_SCRIPT, scout.PS_OCR):
     check("PowerShell command has no double quotes and no $input", '"' not in script and not re.search(r"\$input\b", script, re.I))
@@ -212,12 +213,12 @@ full = {"key": "ai", "title": "Illustrator", "version": "30.1.0.0", "exe": "Illu
         "tree": {**plain, "ms": 3120, "cut": False}, "hits": {"points": 160, "named": 12}, "place": {"tried": 25, "same": 24},
         "script": {"ms": [210, 31, 29, 44], "state": {"documents": 1}}, "canvas": [{"how": "окно Холст", "edges": edges}],
         "ocr": {"count": 184, "ms": 620, "engine": "ru", "words": []}}
-text = scout.compose([full, {"key": "ps", "title": "Photoshop", "why": "Не запущена"},
+text = scout.compose([full, {"key": "ps", "title": "Photoshop", "why": "Программа не запущена"},
                       {"key": "1c", "title": "1С", "version": "8.3.27.1508", "window": window, "errors": ["чтение окна прервалось"], "tree": {**strict, "ms": 900, "cut": True}}],
                      datetime(2026, 12, 28, 11, 5), "Windows 10.0.26100")
 print("\n" + text.split("ДАННЫЕ ДЛЯ РАЗРАБОТКИ")[0])
 check("report starts with the short part", text.startswith("Разведка Репетитора, 28.12.2026 11:05"))
-check("short part is about every program", all(s in text for s in ("Illustrator 30.1", "1С 8.3.27.1508", "• Не запущена", "412 команд",
+check("short part is about every program", all(s in text for s in ("Illustrator 30.1", "1С 8.3.27.1508", "• Программа не запущена", "412 команд",
                                                                   "первый раз за 210 мс, потом за 31 мс", "Место кнопок верное: 24 из 25")))
 check("edges are told honestly", "нашёлся с 3 сторон, из них точно там, где посчитано, 2" in text and "снизу -7" in text)
 check("failures are told", "Не получилось: чтение окна прервалось" in text and "обошёл не всё" in text)

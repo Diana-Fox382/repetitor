@@ -526,8 +526,8 @@ def read_script(lines: list[str], error: str) -> dict:
             out["error"] = "программа не отзывается на связь через Windows: " + tidy(rest, 200)
         elif word == "COMERR":
             out["error"] = tidy(rest, 200)
-    if error and not out.get("state"):
-        out.setdefault("error", error)
+    if not out.get("state"):
+        out.setdefault("error", error or "ответа не было")
     return out
 
 
@@ -556,8 +556,8 @@ def read_ocr(lines: list[str], error: str, corners: list[tuple[int, int]], scale
                 out["words"].append([tidy(text, 40), *box])
         elif word == "OCRERR":
             out["error"] = tidy(rest, 200)
-    if error and not out["count"]:
-        out.setdefault("error", error)
+    if (error and not out["count"]) or not out["engine"]:
+        out.setdefault("error", error or "ответа не было")
     return out
 
 
@@ -1179,7 +1179,7 @@ def explore(p: dict, step=lambda s: None) -> dict:
     if not main:
         d["why"] = ("Окно свёрнуто. Разверни его и запусти разведчика ещё раз" if p["icon"] else
                     "Открыто только маленькое окно. Открой документ или базу и запусти разведчика ещё раз" if p["all"]
-                    else "Не запущена")
+                    else "Программа не запущена")
         return d
     hwnd, strict = main["hwnd"], p["key"] == "1c"
     d["version"], d["exe"] = version_of(main["path"]), os.path.basename(main["path"])
@@ -1260,7 +1260,7 @@ def main(argv: list[str]) -> int:
         return 1
     when, found = datetime.now(), []
     for p in programs:
-        print(f"{p['title']}" + (":" if p["main"] else ": не запущена" if not p["all"] else ": нет подходящего окна"), flush=True)
+        print(f"{p['title']}" + (":" if p["main"] else ": программа не запущена" if not p["all"] else ": нет подходящего окна"), flush=True)
         d = explore(p, lambda s: print(f"   {s}…", flush=True))
         found.append(d)
         for line in brief(d) if p["main"] else []:
