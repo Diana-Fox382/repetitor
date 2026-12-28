@@ -1483,6 +1483,7 @@ class ScreenOverlay(LayeredWindow):
         self.on_hidden = None   # вызывается, когда пометки исчезли сами
         self._anim = None       # идущая анимация: {"kind": "fade"|"draw"|"live", "step": n, ...}
         self._seconds = 0.0
+        self._under = None      # окно, которое должно оставаться над картинкой
         self.capture_safe = False  # окно пометок не попадает в снимки экрана: можно сравнивать вид в окне
 
     # ---------- снаружи
@@ -1493,15 +1494,16 @@ class ScreenOverlay(LayeredWindow):
     def show(self, img: Image.Image, x: int, y: int, hwnd: int | None = None,
              snap_rect: tuple | None = None, seconds: float = 30,
              anim: str | None = None, frames: list | None = None,
-             live: MarksAnimation | None = None) -> None:
+             live: MarksAnimation | None = None, under: int | None = None) -> None:
         """anim: None (сразу целиком), "fade" (плавно проявляются, около 0,2 с), "draw"
         (кадры прорисовки frames, потом сама картинка) или "live" (живые пометки live,
-        кадры собираются на лету; seconds тогда считаются от момента, когда всё появилось)."""
+        кадры собираются на лету; seconds тогда считаются от момента, когда всё появилось).
+        under: окно, которое должно остаться сверху (перевод страницы закрыл бы собой репетитора)."""
         if not IS_WINDOWS:
             return
         self._start()
         until = time.monotonic() + seconds if seconds and seconds > 0 else None
-        self._call(self._do_show, img, x, y, hwnd, snap_rect, until, anim, frames, live, seconds)
+        self._call(self._do_show, img, x, y, hwnd, snap_rect, until, anim, frames, live, seconds, under)
 
     def prepare(self) -> None:
         """Запустить поток окна заранее: первый запуск может занять долю секунды."""
@@ -1549,7 +1551,7 @@ class ScreenOverlay(LayeredWindow):
             return 0
         return None
 
-    def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None, live=None, seconds=0):
+    def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None, live=None, seconds=0, under=None):
         self._stop_anim()
         self._seconds = float(seconds or 0)
         px, py = x, y
@@ -1576,7 +1578,8 @@ class ScreenOverlay(LayeredWindow):
             first, alpha, px, py = img, 255, x, y
         if self._paint(first, px, py, alpha):
             user32.ShowWindow(self._hwnd, SW_SHOWNOACTIVATE)
-            user32.SetWindowPos(self._hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+            self._under = under
+            self._place()
             self._shown = [img, x, y, hwnd, snap_rect, until]
             if self._anim:
                 kind = self._anim["kind"]
@@ -1584,6 +1587,11 @@ class ScreenOverlay(LayeredWindow):
                 user32.SetTimer(self._hwnd, ANIM_TIMER, ms, None)
         else:
             self._anim = None
+
+    def _place(self):
+        """Поверх всех окон, но под тем, которое просили не закрывать."""
+        under = self._under if self._under and user32.IsWindow(self._under) else HWND_TOPMOST
+        user32.SetWindowPos(self._hwnd, under, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
 
     def _do_release(self, numbers):
         a = self._anim
@@ -1659,6 +1667,8 @@ class ScreenOverlay(LayeredWindow):
         if until and time.monotonic() > until:
             self._do_hide(notify=True)
             return
+        if self._under:  # окна могли поменяться местами
+            self._place()
         if not hwnd or not snap or not self._rect_of:
             return
         if not user32.IsWindow(hwnd) or user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):

@@ -1,0 +1,90 @@
+/* Переводчик: кнопка под полем ввода, полоска над лентой, картинки с русским текстом. Кнопка берёт вид у таймера (.pmchip),
+   полоска у журнала (.jbar), кнопки под картинкой у «Показать на экране» (.onscreen), поэтому здесь только своё. */
+.under:has(#bTr:not([hidden])) #qConnectionToggle{max-width:calc(100% - 208px)}
+@media (max-width:430px){
+  #bTr span{display:none}
+  #bTr{padding:0 6px}
+  .under:has(#bTr:not([hidden])) #qConnectionToggle{max-width:calc(100% - 142px)}
+}
+body[data-space=translate] #bTr,body[data-space=translate] #qConnection,body[data-space=translate] #bRate,
+body[data-space=translate] .act[data-act=check]{display:none}
+#tbar .btn{flex:none;padding:4px 11px;font-size:12.5px;line-height:1.5;white-space:nowrap}
+#tTitle b{flex:none}
+#tMeta{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.err button+button{margin-left:8px}
+#tMeta.bad{color:#e2b35b}
+
+/* чем отвечать: картинкой или текстом */
+.trmode{display:none;width:fit-content;padding:2px;border-radius:999px;background:var(--panel3)}
+body[data-space=translate] .trmode{display:flex}
+.trmode button{height:21px;padding:0 11px;border:0;border-radius:999px;background:none;color:var(--muted);font-size:12px;line-height:1;white-space:nowrap}
+.trmode button:hover{color:var(--text)}
+.trmode [aria-checked=true]{background:var(--accent);color:var(--ink);font-weight:600}
+.trmode [aria-checked=true]:hover{color:var(--ink)}
+
+/* готовая картинка. Оригинал лежит точно под ней: по нажатию они меняются местами */
+.trpic{margin:0 0 12px}
+.trpic:last-child{margin-bottom:0}
+.trfig{position:relative;display:grid;width:fit-content;max-width:100%;margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel3)}
+.trfig img{grid-area:1/1;display:block;width:100%;max-height:70vh;object-fit:contain;cursor:zoom-in}
+.trfig.fits img{object-fit:fill;max-height:none}
+.trfig .was{visibility:hidden}
+.trfig.before .was{visibility:visible}
+.trfig.before .now{visibility:hidden}
+.trflip{position:absolute;right:7px;top:7px;padding:3px 11px;border:0;border-radius:999px;background:rgba(18,16,19,.78);color:#fff;font-size:12px;line-height:1.55;font-weight:600;box-shadow:0 0 0 1px rgba(255,255,255,.22),0 1px 5px rgba(0,0,0,.4)}
+.trflip:hover{background:rgba(18,16,19,.94)}
+.trdo{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
+.trdo:empty{display:none}
+.trdo .onscreen{margin:0}
+
+/* пока рисуется: снимок приглушён, по нему идёт блик, а под ним видно, сколько прошло */
+.trwait{display:grid;gap:8px;width:fit-content;max-width:100%}
+.trshots{display:flex;flex-wrap:wrap;gap:7px}
+.trshot,.trfig.busy{position:relative;overflow:hidden}
+.trshot{border:1px solid var(--line);border-radius:10px;max-width:100%}
+.trshot img{display:block;max-width:100%;max-height:200px;opacity:.45}
+.trshot::after,.trfig.busy::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--accent) 42%,transparent) 50%,transparent 70%);animation:trglide 1.9s ease-in-out infinite}
+.trfig.busy img{opacity:.5}
+@keyframes trglide{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.trsay{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.trsay b{color:var(--text);font-weight:600}
+.trsay:empty{display:none}
+
+.empty .trneed{margin:12px 0 16px;padding:12px;border:1px solid var(--accent);border-radius:12px;background:var(--panel2);text-align:left}
+.trneed p{margin:0 0 10px;font-size:13px;line-height:1.5;color:var(--text)}
+.trneed div{display:flex;flex-wrap:wrap;gap:8px}
+.trneed .btn{padding:6px 12px;font-size:12.5px}
+#sTrId{margin-top:6px}
+#sTrStatus:empty,#sTrId[hidden]{display:none}
+#sTrStatus.bad{color:var(--danger)}
+
+/* ---------- темы ---------- */
+html[data-theme="glass"] .trmode{background:rgba(255,255,255,.1)}
+html[data-theme="glass"] .trmode [aria-checked=true]{background:linear-gradient(135deg,#cdb6ff,#8a63f2);color:#1a1038}
+html[data-theme="glass"] .trfig,html[data-theme="glass"] .trshot{border-color:rgba(255,255,255,.18);border-radius:16px}
+html[data-theme="glass"] .empty .trneed{border-color:var(--edge);background:rgba(255,255,255,.07)}
+
+html[data-theme^="soft"] .trmode{background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .trmode button{font-weight:700}
+html[data-theme^="soft"] .trmode [aria-checked=true]{background:var(--surface);box-shadow:var(--out-xs);color:var(--strong);font-weight:800}
+html[data-theme^="soft"] :is(.trfig,.trshot){border:0;border-radius:18px;box-shadow:var(--out-s)}
+html[data-theme^="soft"] .empty .trneed{border:0;border-radius:18px;background:var(--surface);box-shadow:var(--out-s)}
+html[data-theme^="soft"] #tMeta.bad,html[data-theme="clay"] #tMeta.bad{color:#94641a}
+
+html[data-theme="clay"] #tBack{--c:var(--teal)} html[data-theme="clay"] #tSet{--c:var(--mustard)}
+html[data-theme="clay"] .trmode{background:#e9dfd0}
+html[data-theme="clay"] .trmode button{color:#6b5d48;font-weight:700}
+html[data-theme="clay"] .trmode [aria-checked=true]{background:#fff6e6;color:#4a3a22;font-weight:900;box-shadow:0 2px 0 #d8c9b3}
+html[data-theme="clay"] :is(.trfig,.trshot){border:3px solid #fff6e6;border-radius:18px;box-shadow:0 3px 0 #e2d6c6}
+html[data-theme="clay"] .empty .trneed{border:0;border-radius:18px;background:var(--cream);box-shadow:0 3px 0 #e2d6c6}
+
+html[data-theme="sis"] #bTr::before{background-image:var(--i-glyph)}
+html[data-theme="sis"] .trmode{padding:var(--px);border-radius:0;background:#0b0304;box-shadow:inset 0 0 0 var(--px) #5c111c}
+html[data-theme="sis"] .trmode button{height:calc(var(--px) * 10);padding:0 calc(var(--px) * 4);border-radius:0}
+html[data-theme="sis"] .trmode [aria-checked=true]{background:var(--bone);color:#2a070c}
+html[data-theme="sis"] :is(.trfig,.trshot){border:var(--px) solid var(--bone);border-radius:0;box-shadow:0 0 0 var(--px) var(--black)}
+html[data-theme="sis"] .trflip{border-radius:0;background:#0b0304;color:var(--bone-hi);box-shadow:inset 0 0 0 var(--px) var(--bone-lo)}
+html[data-theme="sis"] .trshot::after,html[data-theme="sis"] .trfig.busy::after{animation-timing-function:steps(14)}
+html[data-theme="sis"] .empty .trneed{border:var(--px) solid #a4711c;border-radius:0;background:rgba(5,1,2,.6)}
+
+@media (prefers-reduced-motion:reduce){.trshot::after,.trfig.busy::after{animation:none;opacity:0}}
