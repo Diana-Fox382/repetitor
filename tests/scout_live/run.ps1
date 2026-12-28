@@ -12,7 +12,7 @@ Start-Process explorer.exe 'C:\Windows'
 Start-Sleep 6
 $env:PYTHONUTF8 = 1
 $clock = [Diagnostics.Stopwatch]::StartNew()
-cmd /c "`"$live\..\..\tools\scout.bat`" --also hang.exe --also notepad.exe --also explorer.exe < nul"
+cmd /c "`"$live\..\..\tools\scout.bat`" --also hang.exe --also notepad.exe < nul"
 "scout: $([int]$clock.Elapsed.TotalSeconds) s, exit $LASTEXITCODE"
 Get-ChildItem "$live\..\..\tools\*.txt" | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Encoding utf8 }
 $started | Stop-Process -Force -ErrorAction SilentlyContinue

@@ -85,7 +85,10 @@ RU = {"Button": "Кнопки", "SplitButton": "Кнопки со списком
       "Hyperlink": "Ссылки", "Image": "Картинки", "Pane": "Области", "Group": "Группы", "Window": "Окна",
       "Custom": "Прочие", "Slider": "Ползунки", "ToolBar": "Панели кнопок", "Document": "Документы",
       "Table": "Таблицы", "DataGrid": "Таблицы с данными", "List": "Списки", "Tree": "Деревья",
-      "HeaderItem": "Заголовки столбцов", "Tab": "Группы вкладок", "MenuBar": "Строки меню", "Menu": "Меню"}
+      "HeaderItem": "Заголовки столбцов", "Tab": "Группы вкладок", "MenuBar": "Строки меню", "Menu": "Меню",
+      "Header": "Заголовки таблиц", "TitleBar": "Заголовки окон", "ScrollBar": "Полосы прокрутки", "Thumb": "Бегунки",
+      "StatusBar": "Строки состояния", "AppBar": "Панели приложения", "Separator": "Разделители", "ToolTip": "Подсказки",
+      "ProgressBar": "Индикаторы", "Spinner": "Счётчики", "Calendar": "Календари", "?": "Неизвестные"}
 PRESS = {"Button", "SplitButton", "MenuItem", "TabItem", "CheckBox", "RadioButton", "Hyperlink", "ListItem",
          "TreeItem", "ComboBox"}
 
@@ -171,6 +174,26 @@ def edge(px: bytes, w: int, h: int, upright: bool) -> dict:
     best = max(range(across - 1), key=jumps.__getitem__)
     usual = sorted(jumps)[len(jumps) // 2]
     return {"shift": best + 1 - across // 2, "jump": jumps[best], "clear": jumps[best] >= max(18, usual * 3)}
+
+
+def long_lines(px: bytes, w: int, h: int, most: int = 16) -> dict:
+    """Самые длинные прямые границы картинки: {"x": [[где, доля высоты], ...], "y": ...}. Сама картинка не нужна дальше:
+    если расчёт места промахнётся, по этим числам видно, где лист на самом деле."""
+    out = {}
+    for axis, across, along, near, row in (("x", w, h, 4, w * 4), ("y", h, w, w * 4, 4)):
+        lanes = [along * (2 * i + 1) // 160 * row for i in range(80)]
+        share = [0.0]
+        for i in range(across - 1):
+            at, up, down = i * near, 0, 0
+            for lane in lanes:                  # у настоящего края светлее всегда с одной стороны, у рисунка как придётся
+                a = at + lane
+                b = a + near
+                d = px[a] + px[a + 1] + px[a + 2] - px[b] - px[b + 1] - px[b + 2]
+                up, down = up + (d > 24), down + (d < -24)
+            share.append(max(up, down) / 80)
+        peaks = [i for i in range(1, across - 1) if share[i] >= 0.2 and share[i] >= max(share[max(0, i - 2):i + 3])]
+        out[axis] = sorted([i, round(share[i], 2)] for i in sorted(peaks, key=lambda i: -share[i])[:most])
+    return out
 
 
 # ----------------------------------------------------------------- отчёт
@@ -559,9 +582,7 @@ if IS_WINDOWS:
     GetWindowThreadProcessId = _f(_u, "GetWindowThreadProcessId", DW, H, POINTER(DW))
     WindowFromPoint = _f(_u, "WindowFromPoint", H, wintypes.POINT)
     GetAncestor = _f(_u, "GetAncestor", H, H, c_uint)
-    GetForegroundWindow = _f(_u, "GetForegroundWindow", H)
-    SetForegroundWindow = _f(_u, "SetForegroundWindow", c_int, H)
-    SwitchToThisWindow = _f(_u, "SwitchToThisWindow", None, H, c_int)
+    SetWindowPos = _f(_u, "SetWindowPos", c_int, H, H, c_int, c_int, c_int, c_int, c_uint)
     GetMenu = _f(_u, "GetMenu", H, H)
     GetSubMenu = _f(_u, "GetSubMenu", H, H, c_int)
     GetMenuItemCount = _f(_u, "GetMenuItemCount", c_int, H)
@@ -766,25 +787,32 @@ def find_programs(also: list[str]) -> list[dict]:
     return out
 
 
-def bring(hwnd: int, title: str) -> bool:
-    """Показать окно спереди, чтобы его ничего не закрывало. Если Windows не даёт, просим щёлкнуть по нему."""
-    def front():
-        fg = GetForegroundWindow()
-        return bool(fg) and pid_of(fg) == pid_of(hwnd)
+def in_sight(hwnd: int) -> bool:
+    """Видно ли окно целиком, или его что-то закрывает. Свои же плавающие панели помехой не считаем."""
+    x, y, w, h = box_of(hwnd)
+    mine, seen_points = pid_of(hwnd), 0
+    for i in range(25):
+        top = top_at(x + w * (i % 5 + 0.5) / 5, y + h * (i // 5 + 0.5) / 5)
+        seen_points += bool(top) and pid_of(top) == mine
+    return seen_points >= 22
 
-    for go in (lambda: SetForegroundWindow(hwnd), lambda: SwitchToThisWindow(hwnd, 1)):
-        go()
-        for _ in range(12):
-            time.sleep(0.05)
-            if front():
-                time.sleep(0.4)         # дорисоваться
-                return True
-    print(f"   Щёлкни по окну {title}, подожду 15 секунд…", flush=True)
+
+def bring(hwnd: int, title: str) -> bool:
+    """Поднять окно над остальными. Меняется только порядок окон: ни щелчков, ни смены активного окна."""
+    if not in_sight(hwnd):
+        keep = 0x0001 | 0x0002 | 0x0010 | 0x4000        # размер, место и активность не трогать, зависшее окно не ждать
+        if not GetWindowLong(hwnd, -20) & 0x8:
+            SetWindowPos(hwnd, -1, 0, 0, 0, 0, keep)    # на миг поверх всех и сразу обратно в общий ряд, но уже сверху
+            SetWindowPos(hwnd, -2, 0, 0, 0, 0, keep)
+        time.sleep(0.8)                                 # дорисоваться
+    if in_sight(hwnd):
+        return True
+    print(f"   Окно {title} чем-то закрыто. Щёлкни по нему, подожду 15 секунд…", flush=True)
     end = time.monotonic() + 15
     while time.monotonic() < end:
-        time.sleep(0.2)
-        if front():
-            time.sleep(0.6)
+        time.sleep(0.3)
+        if in_sight(hwnd):
+            time.sleep(0.5)
             return True
     return False
 
@@ -1041,7 +1069,7 @@ def look_apart(hwnds: list[int], strict: bool, limit: float = 75) -> dict:
 
 # ----------------------------------------------------------------- сверка с экраном
 
-def check_box(box: list[float], area: tuple[int, int, int, int], hwnd: int, band: int = 20) -> dict:
+def check_box(box: list[float], area: tuple[int, int, int, int], hwnd: int, band: int = 48) -> dict:
     """Есть ли край листа там, где он посчитан. area: видимая часть холста (x, y, ширина, высота)."""
     ax, ay, aw, ah = area
     left, top = max(box[0], ax) + 12, max(box[1], ay) + 12
@@ -1052,11 +1080,12 @@ def check_box(box: list[float], area: tuple[int, int, int, int], hwnd: int, band
     for side, at in (("слева", box[0]), ("сверху", box[1]), ("справа", box[2]), ("снизу", box[3])):
         upright, pos = side in ("слева", "справа"), round(at)
         low, high = (ax, ax + aw) if upright else (ay, ay + ah)
-        if not low + band <= pos <= high - band:
+        reach = min(band, pos - low, high - pos)        # у самого края холста полоска уже
+        if reach < 6:
             out[side] = {"hidden": True}                # этот край за пределами окна
             continue
-        x, y, w, h = ((pos - band, round(top), band * 2, round(bottom - top)) if upright
-                      else (round(left), pos - band, round(right - left), band * 2))
+        x, y, w, h = ((pos - reach, round(top), reach * 2, round(bottom - top)) if upright
+                      else (round(left), pos - reach, round(right - left), reach * 2))
         if top_at(x + w / 2, y + h / 2) != hwnd:
             out[side] = {"covered": True}
             continue
@@ -1125,7 +1154,7 @@ def explore(p: dict, step=lambda s: None) -> dict:
             return None
 
     if not part("окно вперёд", lambda: bring(hwnd, p["title"])):
-        d["errors"].append("окно не вышло на передний план, поэтому сверка с экраном может быть неточной")
+        d["errors"].append("окно осталось закрытым чем-то, поэтому сверка с экраном может быть неточной")
     inner = part("внутренние окна", lambda: inner_windows(hwnd)) or []
     d["inner"] = {"count": len(inner), "classes": Counter(c["cls"] for c in inner).most_common(40),
                   "big": [[c["cls"], c["x"], c["y"], c["w"], c["h"]] for c in
@@ -1140,10 +1169,14 @@ def explore(p: dict, step=lambda s: None) -> dict:
     if p["key"] in COM_NAMES:
         js = JS_ILLUSTRATOR if p["key"] == "ai" else JS_PHOTOSHOP
         ask = f"{COM_NAMES[p['key']]} {base64.b64encode(js.encode()).decode()} {REPEATS}".encode()
+        clock = time.monotonic()
         d["script"] = part("что расскажет сама программа",
                            lambda: read_script(*powershell(PS_SCRIPT, ask, 45))) or {}
+        d["script"]["all_ms"] = int((time.monotonic() - clock) * 1000)
         if d["script"].get("state", {}).get("documents"):
             d["canvas"] = part("место на холсте", lambda: check_canvas(d, inner, hwnd)) or []
+            x, y, w, h = box_of(hwnd)
+            d["lines"] = part("прямые линии", lambda: long_lines(grab(x, y, w, h), w, h))
     if not strict:
         d["ocr"] = part("подписи на экране", lambda: read_panels(hwnd))
     return d

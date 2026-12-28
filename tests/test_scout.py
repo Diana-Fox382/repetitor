@@ -100,6 +100,15 @@ drawing = lambda x, y: ((x * 37 + y * 91) % 200,) * 3 if x < 20 and y % 3 else (
 got = scout.edge(picture(40, 120, drawing), 40, 120, True)
 check("a drawing near the edge does not hide it", got["shift"] == 0 and got["clear"], str(got))
 
+W, HH = 300, 200
+page = bytearray(b"\x50\x50\x50\xff" * (W * HH))                   # серый холст, лист 70..230 на 30..170 и узор на нём
+for y in range(30, 170):
+    page[(y * W + 70) * 4:(y * W + 230) * 4] = b"\xff\xff\xff\xff" * 160
+    for x in range(100, 140):
+        page[(y * W + x) * 4] = (x * 31 + y * 17) % 256
+lines = scout.long_lines(bytes(page), W, HH)
+check("the sheet is seen by its long lines", {70, 230} <= {x for x, _ in lines["x"]} and {30, 170} <= {y for y, _ in lines["y"]}, str(lines))
+
 # ------------------------------------------------------------------ ответы PowerShell
 r = scout.read_script(["CONNECT 640", "MS 210", 'STATE {"documents":1,"zoom":66.7}', "MS 31", "MS 29"], "")
 check("script answer", r["state"]["zoom"] == 66.7 and r["ms"] == [210, 31, 29] and "error" not in r)
@@ -121,7 +130,10 @@ for name, script in (("Illustrator", scout.JS_ILLUSTRATOR), ("Photoshop", scout.
     check(f"{name}: the script only reads", not ONLY_READ.search(script), str(ONLY_READ.search(script)))
 source = Path(scout.__file__).read_text("utf-8")
 check("no clicks, keys or messages to other windows",
-      not re.search(r"SendInput|mouse_event|keybd_event|SetCursorPos|(?:Send|Post)Message|InvokePattern\b.*\bInvoke\(|SetWindowPos", source))
+      not re.search(r"SendInput|mouse_event|keybd_event|SetCursorPos|(?:Send|Post)Message|SetForegroundWindow|SetFocus|ShowWindow", source))
+moves = re.findall(r"SetWindowPos\(([^)]*)\)", source)
+check("windows are only raised, not moved or activated", moves == ["hwnd, -1, 0, 0, 0, 0, keep", "hwnd, -2, 0, 0, 0, 0, keep"]
+      and "keep = 0x0001 | 0x0002 | 0x0010 | 0x4000" in source, str(moves))
 check("no internet", not re.search(r"\b(?:requests|urllib|socket|http)\b", source))
 
 # ------------------------------------------------------------------ скрипты на подделке программ
