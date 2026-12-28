@@ -120,6 +120,11 @@ o = scout.read_ocr(["LANGS en-US ru", "ENGINE ru 10000", "TILE 0 120", "WORD 0 2
                     "WORD 1 8 8 100 20 Обводка и ещё"], "", [(0, 0), (900, 10)], 2)
 check("words come with screen places", o["words"] == [["Слои", 10, 20, 30, 12], ["Обводка и ещё", 904, 14, 50, 10]]
       and o["count"] == 2 and o["ms"] == 210 and o["engine"] == "ru", str(o))
+o = scout.read_ocr(["TILE 0 5", "WORD 0 20 40 60 24 Слои", "WORD 0 400 40 60 24 Чужое"], "", [(0, 0)], 1, lambda x, y, w, h: x < 100)
+check("words of other windows are left out", [w[0] for w in o["words"]] == ["Слои"] and o["count"] == 1, str(o))
+check("the drawing itself is known", scout.art_area({"canvas": [{"canvas": [10, 20, 100, 50]}]}) == (10, 20, 110, 70)
+      and scout.art_area({"script": {"state": {"viewInfo": {"activeView": {"globalBounds": {"left": 1, "top": 2, "right": 3, "bottom": 4}}}}}}) == (1, 2, 3, 4)
+      and scout.art_area({"canvas": [], "script": {"state": {"viewInfo": {"error": "?"}}}}) is None and scout.art_area({}) is None)
 check("no language for reading", "error" in scout.read_ocr(["LANGS ", "NOENGINE"], "", [], 2))
 for script in (scout.PS_SCRIPT, scout.PS_OCR):
     check("PowerShell command has no double quotes and no $input", '"' not in script and not re.search(r"\$input\b", script, re.I))

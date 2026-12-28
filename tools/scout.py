@@ -264,7 +264,7 @@ def brief(d: dict) -> list[str]:
         if o.get("error"):
             out.append(f"Подписи на панелях Windows не прочитала: {o['error']}")
         else:
-            out.append(f"Подписи на экране читает сама Windows, без модели: {_n(o['count'], 'слово', 'слова', 'слов')} "
+            out.append(f"Подписи на панелях читает сама Windows, без модели: {_n(o['count'], 'слово', 'слова', 'слов')} "
                        f"за {_sec(o['ms'])}, язык {o['engine']}")
     return out + [f"Не получилось: {e}" for e in d.get("errors", [])]
 
@@ -526,8 +526,9 @@ def read_script(lines: list[str], error: str) -> dict:
     return out
 
 
-def read_ocr(lines: list[str], error: str, corners: list[tuple[int, int]], scale: int) -> dict:
-    """Разобрать ответ PS_OCR. Места слов переводим в пиксели экрана."""
+def read_ocr(lines: list[str], error: str, corners: list[tuple[int, int]], scale: int,
+             own=lambda x, y, w, h: True) -> dict:
+    """Разобрать ответ PS_OCR. Места слов переводим в пиксели экрана; own решает, наше ли это слово."""
     out: dict = {"count": 0, "ms": 0, "engine": "", "langs": "", "words": []}
     for line in lines:
         word, _, rest = line.partition(" ")
@@ -542,10 +543,12 @@ def read_ocr(lines: list[str], error: str, corners: list[tuple[int, int]], scale
         elif word == "WORD":
             i, x, y, w, h, text = rest.split(" ", 5)
             left, top = corners[int(i)]
+            box = left + int(x) // scale, top + int(y) // scale, int(w) // scale, int(h) // scale
+            if not own(*box):
+                continue
             out["count"] += 1
             if len(out["words"]) < 250:
-                out["words"].append([tidy(text, 40), left + int(x) // scale, top + int(y) // scale,
-                                     int(w) // scale, int(h) // scale])
+                out["words"].append([tidy(text, 40), *box])
         elif word == "OCRERR":
             out["error"] = tidy(rest, 200)
     if error and not out["count"]:
@@ -1112,19 +1115,49 @@ def check_canvas(d: dict, inner: list[dict], hwnd: int) -> list[dict]:
     return out
 
 
-def read_panels(hwnd: int, scale: int = 2) -> dict:
-    """Прочитать подписи в окне распознаванием, которое встроено в Windows. Всё на этом компьютере."""
+def art_area(d: dict) -> tuple[float, float, float, float] | None:
+    """Где в окне сам рисунок (слева, сверху, справа, снизу): слова оттуда в отчёте не нужны."""
+    for c in d.get("canvas") or []:
+        if "canvas" in c:
+            x, y, w, h = c["canvas"]
+            return x, y, x + w, y + h
+    view = ((d.get("script") or {}).get("state") or {}).get("viewInfo") or {}
+    g = (view.get("activeView") or view).get("globalBounds") or {}
+    sides = [g.get(k) for k in ("left", "top", "right", "bottom")]
+    return tuple(sides) if all(isinstance(v, (int, float)) for v in sides) else None
+
+
+def read_panels(hwnd: int, art: tuple | None = None, scale: int = 2) -> dict:
+    """Прочитать подписи на панелях распознаванием, которое встроено в Windows. Всё на этом компьютере.
+    Слова с самого рисунка (art) и из чужих окон поверх в отчёт не берём."""
+    if not in_sight(hwnd):
+        return {"error": "окно чем-то закрыто"}
     x, y, w, h = box_of(hwnd)
-    x, y, w, h = max(x, x + 8), max(y, 0), w - 16, h - 8
+    x, y, w, h = x + 8, max(y, 0), w - 16, h - 8
+    mine, cell = pid_of(hwnd), 24
+
+    def cells():
+        return {(i, j) for i in range(w // cell + 1) for j in range(h // cell + 1)
+                if pid_of(top_at(x + i * cell + cell // 2, y + j * cell + cell // 2)) == mine}
+
     cols, rows = -(-w // 1200), -(-h // 1000)
     data, corners = [struct.pack("<i", cols * rows)], []
+    open_before = cells()
     for i in range(cols * rows):
         tx, ty = x + w * (i % cols) // cols, y + h * (i // cols) // rows
         tw, th = x + w * (i % cols + 1) // cols - tx, y + h * (i // cols + 1) // rows - ty
         corners.append((tx, ty))
         data += [struct.pack("<ii", tw * scale, th * scale), grab(tx, ty, tw, th, scale)]
+    clear = open_before & cells()               # что-то могло всплыть и пропасть, пока снимали
+
+    def own(wx, wy, ww, wh):
+        if art and art[0] < wx + ww / 2 < art[2] and art[1] < wy + wh / 2 < art[3]:
+            return False
+        return all((i, j) in clear for i in range((wx - x) // cell, (wx + ww - x) // cell + 1)
+                   for j in range((wy - y) // cell, (wy + wh - y) // cell + 1))
+
     lines, error = powershell(PS_OCR, b"".join(data), 60)
-    return read_ocr(lines, error, corners, scale)
+    return read_ocr(lines, error, corners, scale, own)
 
 
 # ----------------------------------------------------------------- всё вместе
@@ -1176,9 +1209,9 @@ def explore(p: dict, step=lambda s: None) -> dict:
         if d["script"].get("state", {}).get("documents"):
             d["canvas"] = part("место на холсте", lambda: check_canvas(d, inner, hwnd)) or []
             x, y, w, h = box_of(hwnd)
-            d["lines"] = part("прямые линии", lambda: long_lines(grab(x, y, w, h), w, h))
+            d["lines"] = part("прямые линии", lambda: long_lines(grab(x, y, w, h), w, h) if in_sight(hwnd) else None)
     if not strict:
-        d["ocr"] = part("подписи на экране", lambda: read_panels(hwnd))
+        d["ocr"] = part("подписи на панелях", lambda: read_panels(hwnd, art_area(d)))
     return d
 
 

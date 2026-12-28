@@ -27,6 +27,7 @@ class Canvas : Panel
         var r = Rectangle.Round(Sheet);
         e.Graphics.FillRectangle(Brushes.White, r);
         e.Graphics.FillEllipse(Brushes.IndianRed, r.X + 60, r.Y + 60, 180, 120);
+        using (var big = new Font("Segoe UI", 20)) { e.Graphics.DrawString("DRAWING WORDS", big, Brushes.Black, r.X + 40, r.Y + 220); }
     }
 }
 
@@ -74,6 +75,13 @@ static class Fake
     {
         SetProcessDPIAware();
         role = Path.GetFileNameWithoutExtension(Application.ExecutablePath).ToLowerInvariant();
+        if (role == "toast") {
+            var note = new Form { TopMost = true, StartPosition = FormStartPosition.Manual, Location = new Point(760, 330), ClientSize = new Size(190, 60),
+                                  FormBorderStyle = FormBorderStyle.None, BackColor = Color.White, Font = new Font("Segoe UI", 12), ShowInTaskbar = false };
+            Put(note, new Label(), 8, 16, 180, 30, "SECRET MESSAGE");
+            Application.Run(note);
+            return;
+        }
         var f = new Form { Text = role == "1cv8c" ? "Петрова Анна Ивановна / Зарплата ООО \"Ромашка\"" : "Кот.ai @ 90 %",
                            StartPosition = FormStartPosition.Manual, Location = new Point(10, 10), ClientSize = new Size(960, 640),
                            Font = new Font("Segoe UI", 9) };
