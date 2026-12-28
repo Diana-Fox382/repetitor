@@ -476,6 +476,7 @@ def draw(who: dict, images: list, text: str, should_stop=lambda: False, on_retry
             continue
         style, form, ask = plans[n]
         pages, box = [sheet(x, form)[0] for x in images], sheet(images[0], form)[1]
+        started = time.monotonic()
         try:
             data = _send(style, who, pages, text, ask, should_stop, on_retry)
             img = _picture(data)
@@ -492,7 +493,7 @@ def draw(who: dict, images: list, text: str, should_stop=lambda: False, on_retry
             continue
         _READY[place] = n
         out, fits = cut_out(img, form, box)
-        log.info("translator: %s %s %s sent %s got %s fits=%s", who["model"], style, ask, pages[0].size, img.size, fits)
+        log.info("translator: %s %s %s sent %s got %s fits=%s in %.0f s", who["model"], style, ask, pages[0].size, img.size, fits, time.monotonic() - started)
         usage = core.norm_usage(data.get("usage"))
         if spare:
             return Drawn(out, {k: usage.get(k, 0) + spare.usage.get(k, 0) for k in ("in", "out", "cached")}, fits, 2)
@@ -526,6 +527,7 @@ def _send(style: str, who: dict, pages: list, text: str, ask: dict, should_stop,
         error = _problem(r, data, who)
         if error is None:
             return data
+        log.info("translator: %s %s answered %s: %s", who["model"], url, r.status_code, _short(r.text, who["api_key"]))
         if r.status_code == 413 and not light:  # файл великоват для этого посредника
             (url, more), light = request(LIGHT, (90, 75, 60)), True
             continue
@@ -567,6 +569,12 @@ def _post(url: str, head: dict, more: dict) -> requests.Response:
         raise DrawError(f"Соединение с {host_name(url)} оборвалось. Проверь интернет и попробуй ещё раз.") from None
     except requests.exceptions.RequestException as e:
         raise DrawError(f"Ошибка сети: {e}") from None
+
+
+def _short(text: str, key: str = "") -> str:
+    """Ответ сервера для журнала: без картинок внутри и без ключа. По нему видно, что провайдеру не понравилось."""
+    text = re.sub(r"[A-Za-z0-9+/=]{200,}", "…", (text.replace(key, "…") if key else text)[:2_000_000])
+    return " ".join(text.split())[:600]
 
 
 def _data(r: requests.Response) -> dict:
@@ -662,6 +670,7 @@ def found_pictures(data: dict) -> tuple[list[str], str]:
 def _picture(data: dict) -> Image.Image:
     links, words = found_pictures(data)
     if not links:
+        log.info("translator: no picture in the answer: %s", _short(json.dumps(data, ensure_ascii=False)))
         raise DrawError(f"Модель ответила словами, а не картинкой: «{words[:300]}»" if words else
                         "Модель не прислала картинку. Попробуй ещё раз или выбери другую модель.", "setup" if not words else "text")
     link = links[-1]  # у моделей с черновиками готовая картинка последняя

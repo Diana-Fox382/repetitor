@@ -6,6 +6,7 @@ Gemini, отказы и упрощение запроса, перегрузка,
 import base64
 import io
 import json
+import logging
 import os
 import random
 import shutil
@@ -250,6 +251,22 @@ for name, rule, words_, fix, asked in (
     pr.rules = [rule]
     e = error_of(lambda: T.draw(WHO, [img], "x"))
     check(f"explained: {name}", isinstance(e, T.DrawError) and words_ in str(e) and e.fix == fix and len(pr.seen) == asked, f"{e} fix={getattr(e, 'fix', None)} asked={len(pr.seen)}")
+noted = []
+keeper = logging.Handler()
+keeper.emit = lambda rec: noted.append(rec.getMessage())
+logging.getLogger("tutor").addHandler(keeper)
+fresh()
+pr.rules = [refuse(418, "teapot key-draw " + "A" * 5000)]
+error_of(lambda: T.draw(WHO, [img], "x"))
+fresh()
+pr.rules = [lambda ask: (200, {"strange": "answer", "blob": "B" * 9000})]
+error_of(lambda: T.draw(WHO, [img], "x"))
+fresh()
+T.draw(WHO, [img], "x")
+logging.getLogger("tutor").removeHandler(keeper)
+said_log = "\n".join(noted)
+check("the log tells what the provider answered, without the key and pictures", "answered 418" in said_log and "teapot" in said_log and '"strange": "answer"' in said_log and "fits=True in" in said_log
+      and "key-draw" not in said_log and "AAAA" not in said_log and "BBBB" not in said_log and len(said_log) < 3000, said_log[:900])
 fresh()
 pr.rules = [refuse(529, "overloaded", times=2)]
 tries = []
