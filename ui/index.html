@@ -577,6 +577,8 @@ body.voice .act[data-act=speak]{display:grid}
 <link rel="stylesheet" href="advisor.css">
 <script src="swipe_files.js" defer></script>
 <script src="advisor.js" defer></script>
+<link rel="stylesheet" href="translator.css">
+<script src="translator.js" defer></script>
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="pomodoro.css">
 <link rel="stylesheet" href="eye.css">
@@ -616,6 +618,11 @@ body.voice .act[data-act=speak]{display:grid}
   <button class="jtitle" id="fTitle" type="button" title="К оценке в начале разговора"><b id="fName"></b><span id="fMeta"></span></button>
   <button class="btn" id="fCards" type="button" title="Окно «Что это за файл?»: оценки и другие файлы" aria-label="Окно «Что это за файл?»">🔎</button>
 </div>
+<div class="jbar" id="tbar" hidden>
+  <button class="btn" id="tBack" type="button" title="Вернуться к обычным вопросам">← Вопросы</button>
+  <button class="jtitle" id="tTitle" type="button" title="Чем рисовать: ключ, модель, качество"><b>Переводчик</b><span id="tMeta"></span></button>
+  <button class="btn" id="tSet" type="button">Настроить</button>
+</div>
 
 <main id="log">
   <div class="empty" id="empty">
@@ -654,7 +661,13 @@ body.voice .act[data-act=speak]{display:grid}
       <button class="qlink" id="qSettings" type="button">Настроить…</button>
     </div>
   </div>
+  <div class="trmode" id="trMode" role="radiogroup" aria-label="Чем отвечать на снимок">
+    <button type="button" role="radio" data-reply="picture" title="Вернуть ту же картинку с русским текстом">Картинкой</button><button type="button" role="radio" data-reply="text" title="Написать перевод словами: его можно скопировать">Текстом</button>
+  </div>
+  <div class="chips">
+  <button class="pmchip trchip" id="bTr" type="button" data-status="idle" title="Переводчик: верну снимок той же картинкой, но с русским текстом" hidden><svg class="i" viewBox="0 0 24 24"><path d="M3.6 13.4L7.4 4.2l3.8 9.2M5 10.3h4.8"/><path d="M19.8 11v9.2M19.8 11h-3.2a2.6 2.6 0 0 0 0 5.2h3.2M16.8 16.2l-3 4"/></svg><span>Переводчик</span></button>
   <button class="pmchip" id="bPomo" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 7.6c4.6-2 8.7.9 8.7 5.6 0 4.3-3.6 7.3-8.7 7.3s-8.7-3-8.7-7.3c0-4.7 4.1-7.6 8.7-5.6z"/><path d="M12 7.6V3.8M12 7.6C10.7 5.7 9 5.1 7.1 5.5M12 7.6c1.3-1.9 3-2.5 4.9-2.1"/></svg><span id="pmChip">Помодоро</span></button>
+  </div>
   </div>
   <div class="hint" id="hint"></div>
 </div>
@@ -1033,6 +1046,27 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="vStt">Распознавание речи</label>
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
 
+    <h3 class="sec" id="sTrHead">Переводчик</h3>
+    <p class="sub">Возвращает снимок той же картинкой, но с русским текстом. Перерисовывает её отдельная модель, например GPT Image или Gemini Image: модели, которые отвечают в чате, рисовать не умеют.</p>
+    <div class="f"><label for="sTrConn">Чьим ключом рисовать</label><select id="sTrConn"></select>
+      <small>В DDTokens у каждого ключа есть группа. Для картинок нужна та, в названии которой gpt-image или Banana.</small></div>
+    <div id="sTrOwn" hidden>
+      <div class="f"><label for="sTrUrl">Адрес API</label><input id="sTrUrl" placeholder="https://…/v1" spellcheck="false"></div>
+      <div class="f"><label for="sTrKey">Ключ</label><input id="sTrKey" type="password" placeholder="sk-…" spellcheck="false" autocomplete="off"></div>
+    </div>
+    <div class="f"><label for="sTrModel">Модель, которая рисует</label>
+      <div class="pick"><select id="sTrModel"></select><button class="btn" id="sTrReload" type="button">Обновить</button></div>
+      <input id="sTrId" placeholder="ID модели у провайдера" aria-label="ID модели у провайдера" spellcheck="false" hidden>
+      <small id="sTrStatus" role="status" aria-live="polite"></small></div>
+    <div class="grid2">
+      <div class="f"><label for="sTrQuality">Качество</label><select id="sTrQuality"><option value="high">лучшее</option><option value="medium">среднее</option><option value="low">простое</option><option value="auto">решит модель</option></select>
+        <small>Чем лучше, тем дольше рисуется.</small></div>
+      <div class="f"><label for="sTrPrice">Цена картинки</label><input id="sTrPrice" inputmode="decimal" placeholder="не задана" spellcheck="false">
+        <small>Из кабинета провайдера.</small></div>
+    </div>
+    <div class="f chk"><label><input type="checkbox" id="sTrParts"> Большие снимки сразу рисовать по частям</label>
+      <small>Мелкий текст выходит чётким, но вместо одной картинки модель рисует несколько, обычно от двух до шести.</small></div>
+
     <h3 class="sec">Подстраховщик</h3>
     <div class="f"><label for="sAnsCheck">Перепроверка ответов</label>
       <select id="sAnsCheck"><option value="button">Кнопка «Перепроверить» под ответами</option><option value="always">Проверять каждый ответ (дороже примерно вдвое)</option><option value="off">Не проверять и убрать кнопку</option></select>
@@ -1114,7 +1148,7 @@ function takeDraft(key){
 }
 const S = {atts: [], files: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
            editing: null, afterStop: null, maxed: false, review: null,
-           space: 'chat', journal: null, file: null,  // открыт обычный разговор, журнал оценок или разговор о файле (advisor.js)
+           space: 'chat', journal: null, file: null,  // открыт обычный разговор, журнал оценок, разговор о файле (advisor.js) или переводчик (translator.js)
            info: {hotkey_display: 'F9', hotkey_error: '', on_top: true, default_question: '',
                   voice_hotkey_display: 'F10', voice_hotkey_error: '', voice_enabled: true, voice_muted: false,
                   voice: {state: 'off'}}};
@@ -1635,6 +1669,7 @@ function cancelEdit(m){
   m.classList.remove('editing'); if (S.editing === m) S.editing = null;
 }
 function imageOnlyText(){
+  if (S.space === 'translate') return 'Переведи';
   return S.space === 'journal' ? (S.info.default_question || 'Посмотри на мой экран и подскажи.') : 'Вот';
 }
 async function submitEdit(m){
@@ -2032,7 +2067,7 @@ async function send(spoken, review){
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
   if (!text) text = files.length ? lookText(files) : imageOnlyText();
   if (S.editing) cancelEdit(S.editing);
-  if (review === undefined) review = S.review;  // кто «стоит», тот и отвечает
+  if (review === undefined) review = S.space === 'translate' ? null : S.review;  // кто «стоит», тот и отвечает
   const m = addUser(text, atts, files);
   setReviewBadge(m, review);
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
@@ -2046,7 +2081,7 @@ async function ask(body){
   const last = S.last;
   try {  // «Мой прогресс» программа собирает сама: снимки первой и последней оценки и все оценки
     const r = last.progress ? await api().progress() : await api().send(last.text, last.ids, last.review || null, ...(last.files && last.files.length ? [last.files] : []));
-    if (r && r.error) app.onError(r.error, false);
+    if (r && r.error) app.onError(r.error, false, r.fix);
     else if (r && r.turn && last.el){
       last.el.dataset.turn = r.turn;
       if (last.progress){ fillUser(last.el, r.text, r.atts || []); setReviewBadge(last.el, r.review); }
@@ -2096,7 +2131,7 @@ const app = {
     if (S.busy || input.value.trim()){ app.addAttachment(a); return; }
     nextStep(step, a);
   },
-  onError(msg, canRetry){
+  onError(msg, canRetry, fix){  // fix: переводчику не удалось нарисовать, что с этим делать (translator.js)
     if (!S.cur) startAi();
     const body = S.cur, box = document.createElement('div');
     body.parentElement.querySelector(':scope > .reasoning')?.remove();
@@ -2106,6 +2141,7 @@ const app = {
       b.onclick = () => { if (!S.busy) ask(body); };
       box.appendChild(b);
     }
+    if (fix) drawFix(box, body.closest('.msg'), fix);
     body.innerHTML = ''; body.appendChild(box); finish(); toBottom();
   },
   onStopped(){
@@ -2141,12 +2177,14 @@ const app = {
   marksShown(key, seconds){
     clearTimeout(S.marksTimer);
     $('#mchip').classList.toggle('show', !!key);
+    if (key) $('#mchip span').textContent = String(key).startsWith('tr:') ? 'Перевод сейчас на экране, поверх окна' : 'Пометки сейчас на экране, поверх окна';
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
   setInfo(info){ Object.assign(S.info, info || {});
     if (info && 'connection' in info) renderConnectionOptions();
     if (info && info.pomodoro) app.pomodoro(info.pomodoro);  // таймер живёт в pomodoro.js
     if ('eye' in S.info) app.eye(S.info.eye);  // а глазик в eye.js
+    if (info && info.translator) app.painter(info.translator);  // чем рисует переводчик (translator.js)
     if (S.info.show_reasoning === false) document.querySelectorAll('.reasoning').forEach(e => e.remove());
     applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
     document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
@@ -2283,7 +2321,7 @@ function syncEngine(){
     ? 'Запасной голос, если Fish Audio не ответит: Silero' + (m ? ' через модель ' + m : '')
     : 'Основа: диктор Silero, из которого модель делает голос';
 }
-async function openSettings(connectionsFirst = false){
+async function openSettings(connectionsFirst = false, place = ''){  // place: раздел, с которого начать
   const s = api() ? await api().get_settings() : {};
   C.supported = !!s.connection_editor;
   $('#sSavedConn').hidden = !C.supported;
@@ -2334,6 +2372,7 @@ async function openSettings(connectionsFirst = false){
   $('#sGuardModel').value = s.guard_model || ''; $('#sGuardUrl').value = s.guard_base_url || ''; $('#sGuardKey').value = s.guard_api_key || '';
   $('#sGuardPin').value = price(s.guard_price_in); $('#sGuardPout').value = price(s.guard_price_out);
   $('#sHddDir').value = s.hdd_target_dir || '';
+  fillPainter(s);
   $('#sAnsCheck').value = ['button', 'always', 'off'].indexOf(s.answer_check) >= 0 ? s.answer_check : 'button';
   $('#sAnsDetail').value = ['short', 'medium', 'full'].indexOf(s.answer_check_detail) >= 0 ? s.answer_check_detail : 'short';
   $('#sBgPick').dataset.bg = s.chat_bg || ''; $('#sPlate').value = s.plate_alpha || 90; $('#sPixHead').checked = s.pixel_headings !== false;
@@ -2345,7 +2384,8 @@ async function openSettings(connectionsFirst = false){
   renderVoiceStatus();
   $('#set').classList.add('open');
   // Сверху открываются обычные настройки; из чата можно сразу перейти к подключениям.
-  if (connectionsFirst || s.needs_setup || S.info.needs_setup){
+  if (place) $(place).scrollIntoView({block: 'start'});
+  else if (connectionsFirst || s.needs_setup || S.info.needs_setup){
     $('#sConnectionHeading').scrollIntoView({block: 'start'});
     (isOpenRouter() ? (C.hasKey ? $('#sOrSearch') : $('#sKey')) : (s.base_url ? $('#sModel') : $('#sUrl'))).focus({preventScroll: true});
   }
@@ -2431,7 +2471,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           guard_model: $('#sGuardModel').value.trim(), guard_base_url: $('#sGuardUrl').value.trim(),
                           guard_api_key: $('#sGuardKey').value.trim(), guard_price_in: $('#sGuardPin').value.trim(),
                           guard_price_out: $('#sGuardPout').value.trim(), hdd_target_dir: $('#sHddDir').value.trim(),
-                          answer_check: $('#sAnsCheck').value, answer_check_detail: $('#sAnsDetail').value}, lookForm(), voiceForm());
+                          answer_check: $('#sAnsCheck').value, answer_check_detail: $('#sAnsDetail').value}, painterForm(), lookForm(), voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -2666,7 +2706,8 @@ input.addEventListener('input', () => { autosize(); updateSend(); });
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();
-  leaveSpace(); clearChat(); toast('Начали новый разговор');
+  if (S.space !== 'translate') leaveSpace();  // в переводчике чистый лист здесь же
+  clearChat(); toast('Начали новый разговор');
 };
 function clearChat(){
   S.editing = null; S.afterStop = null; S.last = null;
@@ -2678,6 +2719,7 @@ function blankLog(){  // лента без сообщений; вверху ра
 }
 function emptyEl(){  // пустая лента: подсказка для обычного разговора, для журнала или для разговора о файле
   if (S.space === 'file') return fileEmpty();
+  if (S.space === 'translate') return trEmpty();
   if (S.space !== 'journal') return emptyTpl.cloneNode(true);
   const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty';
   const all = S.journal && S.journal.kind === 'progress_all';
@@ -2704,7 +2746,8 @@ function renderChat(chat){  // разговор из истории: вопро�
       const m = document.createElement('div'); m.className = 'msg ai'; m.dataset.turn = x.turn;
       m.innerHTML = whoHtml(review) + '<div class="body"><div class="md">' + x.html + '</div>' + costLine(x.usage) + '</div>';
       log.appendChild(m); wire(m);
-      m.appendChild(actsEl(AI_ACTS, false));
+      if (x.pictures) showPictures(m, x);
+      else m.appendChild(actsEl(AI_ACTS, false));
       if (x.check) renderCheck(m, x.check);
     }
   });
@@ -2769,9 +2812,9 @@ async function openHistory(){
     const row = document.createElement('div'); row.className = 'hitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
     row.innerHTML = '<div class="hx"><div class="ht"></div><div class="hm"></div></div>';
     row.querySelector('.ht').textContent = it.title || 'Разговор';
-    const prog = it.kind === 'file' ? 'о файлах' : {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
+    const prog = it.kind === 'file' ? 'о файлах' : it.kind === 'translate' ? 'переводчик' : {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
     row.querySelector('.hm').textContent = whenText(it.updated) + ' · ' + plural(it.count, 'сообщение', 'сообщения', 'сообщений')
-      + (it.images ? ' · ' + (it.kind === 'file' ? plural(it.images, 'картинка', 'картинки', 'картинок') : plural(it.images, 'снимок', 'снимка', 'снимков')) : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
+      + (it.images ? ' · ' + (it.kind === 'file' || it.kind === 'translate' ? plural(it.images, 'картинка', 'картинки', 'картинок') : plural(it.images, 'снимок', 'снимка', 'снимков')) : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
     const del = actsEl(['del'], false).firstChild; del.title = 'Удалить этот разговор'; row.appendChild(del);
     del.onclick = async e => {
       e.stopPropagation();
@@ -2787,6 +2830,7 @@ async function openHistory(){
       const o = await api().history_open(it.id);
       if (o && o.error){ toast(o.error, 4500); return; }
       if (o.chat.space === 'file'){ if (!o.same) enterFile(o.chat); }
+      else if (o.chat.space === 'translate'){ if (!o.same) enterTranslator(o.chat); }
       else { const elsewhere = S.space !== 'chat'; leaveSpace(); if (!o.same || elsewhere) renderChat(o.chat); }
       closeHistory();
     };
@@ -2836,9 +2880,11 @@ function enterJournal(chat){
 }
 function leaveSpace(){  // из журнала или разговора о файле: дальше обычные вопросы
   if (S.space === 'chat') return;
-  if (S.space === 'file'){ keepDraft(fileKey()); takeDraft('chat'); }  // у разговора о файле свой недописанный вопрос
+  if (S.space === 'file' || S.space === 'translate'){  // у разговора о файле и у переводчика свой недописанный вопрос
+    keepDraft(S.space === 'file' ? fileKey() : 'translate'); takeDraft('chat');
+  }
   S.space = 'chat'; S.journal = S.file = null; delete document.body.dataset.space;
-  $('#jbar').hidden = $('#fbar').hidden = true;
+  $('#jbar').hidden = $('#fbar').hidden = $('#tbar').hidden = true;
   input.placeholder = PLACEHOLDER;
   renderStanding();
 }
