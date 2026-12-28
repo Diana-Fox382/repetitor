@@ -198,6 +198,8 @@ if NODE:
     check("photoshop view", scout.photoshop_boxes(ps["viewInfo"], ps["size"])["от холста"] == [160.5, 130, 1160.5, 630.0]
           and ps["viewInfo"]["name"] == 'Кот "1"' and ps["viewInfo"]["activeView"]["strange"] == "z", str(ps["viewInfo"]))
     check("nothing was written into the programs", out["touched"] == [], str(out["touched"]))
+    check("the same document before and after", scout.untouched(ai) and scout.untouched(ps) and scout.untouched(empty)
+          and not scout.untouched({**ps, "historyAfter": 8}) and not scout.untouched({**ai, "savedAfter": True}))
 else:
     print("SKIP node не найден")
 
@@ -205,7 +207,7 @@ else:
 edges = {"слева": {"shift": 0, "jump": 300, "clear": True}, "сверху": {"shift": 1, "jump": 280, "clear": True}, "справа": {"hidden": True},
          "снизу": {"shift": -7, "jump": 200, "clear": True}}
 window = {"cls": "illustrator", "x": 0, "y": 0, "w": 1920, "h": 1032, "scale": 125, "admin": False, "hung": False, "title": "Кот.ai"}
-full = {"key": "ai", "title": "Illustrator", "version": "30.1.0.0", "window": window, "errors": [], "menu":
+full = {"key": "ai", "title": "Illustrator", "version": "30.1.0.0", "exe": "Illustrator.exe", "window": window, "errors": [], "menu":
         {"top": ["Файл", "Правка"], "commands": 412, "with_keys": 187, "sample": ["Файл > Новый (Ctrl+N)"]},
         "tree": {**plain, "ms": 3120, "cut": False}, "hits": {"points": 160, "named": 12}, "place": {"tried": 25, "same": 24},
         "script": {"ms": [210, 31, 29, 44], "state": {"documents": 1}}, "canvas": [{"how": "окно Холст", "edges": edges}],

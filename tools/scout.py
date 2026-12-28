@@ -196,6 +196,11 @@ def long_lines(px: bytes, w: int, h: int, most: int = 16) -> dict:
     return out
 
 
+def untouched(state: dict) -> bool:
+    """Остался ли документ таким же: отметка «сохранён» и число шагов в истории до и после вопросов."""
+    return all(state.get(a) == state.get(b) for a, b in (("savedBefore", "savedAfter"), ("historyBefore", "historyAfter")))
+
+
 # ----------------------------------------------------------------- отчёт
 
 def _n(n: int, one: str, few: str, many: str) -> str:
@@ -220,7 +225,7 @@ def brief(d: dict) -> list[str]:
     if d.get("why"):
         return [d["why"]]
     w = d["window"]
-    out.append(f"Окно {w['w']}×{w['h']}, масштаб экрана {w['scale']} %"
+    out.append(f"{d.get('exe', '')}, окно {w['w']}×{w['h']}, масштаб экрана {w['scale']} %"
                + (", запущена от администратора" if w.get("admin") else ""))
     tree = d.get("tree")
     if tree:
@@ -580,6 +585,7 @@ if IS_WINDOWS:
     GetWindowRect = _f(_u, "GetWindowRect", c_int, H, POINTER(wintypes.RECT))
     IsWindowVisible = _f(_u, "IsWindowVisible", c_int, H)
     IsIconic = _f(_u, "IsIconic", c_int, H)
+    IsZoomed = _f(_u, "IsZoomed", c_int, H)
     IsHungAppWindow = _f(_u, "IsHungAppWindow", c_int, H)
     GetWindowLong = _f(_u, "GetWindowLongW", c_long, H, c_int)
     GetWindowThreadProcessId = _f(_u, "GetWindowThreadProcessId", DW, H, POINTER(DW))
@@ -1110,8 +1116,10 @@ def check_canvas(d: dict, inner: list[dict], hwnd: int) -> list[dict]:
                         "box": [round(v, 1) for v in box],
                         "edges": check_box(box, (c["x"], c["y"], c["w"], c["h"]), hwnd)})
     elif isinstance(state.get("viewInfo"), dict) and isinstance(state.get("size"), list):
+        art = art_area(d)
+        area = tuple(round(v) for v in (art[0], art[1], art[2] - art[0], art[3] - art[1])) if art else box_of(hwnd)
         for how, box in photoshop_boxes(state["viewInfo"], state["size"]).items():
-            out.append({"how": how, "box": [round(v, 1) for v in box], "edges": check_box(box, box_of(hwnd), hwnd)})
+            out.append({"how": how, "box": [round(v, 1) for v in box], "edges": check_box(box, area, hwnd)})
     return out
 
 
@@ -1127,13 +1135,15 @@ def art_area(d: dict) -> tuple[float, float, float, float] | None:
     return tuple(sides) if all(isinstance(v, (int, float)) for v in sides) else None
 
 
-def read_panels(hwnd: int, art: tuple | None = None, scale: int = 2) -> dict:
+def read_panels(hwnd: int, art: tuple | None = None) -> dict:
     """Прочитать подписи на панелях распознаванием, которое встроено в Windows. Всё на этом компьютере.
     Слова с самого рисунка (art) и из чужих окон поверх в отчёт не берём."""
     if not in_sight(hwnd):
         return {"error": "окно чем-то закрыто"}
     x, y, w, h = box_of(hwnd)
-    x, y, w, h = x + 8, max(y, 0), w - 16, h - 8
+    top = 8 if IsZoomed(hwnd) else 0            # невидимая рамка Windows, у развёрнутого окна она есть и сверху
+    x, y, w, h = x + 8, y + top, w - 16, h - 8 - top
+    scale = 1 if scale_of(hwnd) >= 150 else 2   # мелкий шрифт увеличиваем, крупный и так читается
     mine, cell = pid_of(hwnd), 24
 
     def cells():
@@ -1207,6 +1217,8 @@ def explore(p: dict, step=lambda s: None) -> dict:
                            lambda: read_script(*powershell(PS_SCRIPT, ask, 45))) or {}
         d["script"]["all_ms"] = int((time.monotonic() - clock) * 1000)
         if d["script"].get("state", {}).get("documents"):
+            if not untouched(d["script"]["state"]):
+                d["errors"].append("после вопросов программа считает документ изменённым, хотя разведчик его не менял")
             d["canvas"] = part("место на холсте", lambda: check_canvas(d, inner, hwnd)) or []
             x, y, w, h = box_of(hwnd)
             d["lines"] = part("прямые линии", lambda: long_lines(grab(x, y, w, h), w, h) if in_sight(hwnd) else None)
