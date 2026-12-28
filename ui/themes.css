@@ -1107,3 +1107,9 @@ html[data-theme="sis"] .rfoot,html[data-theme="sis"] .rmode span,html[data-theme
 /* Свайпалка: пометки на карточке */
 html[data-theme="sis"] .swchip{border:var(--px) solid var(--black);font-family:var(--pix);font-size:calc(var(--px) * 8);font-weight:400}
 html[data-theme="sis"] .bgthumb{border:var(--px) solid var(--bone);box-shadow:0 0 0 var(--px) var(--black);background-color:#1c0609}
+
+/* нижняя строка настроек: поля и фон как у окна */
+html[data-theme="glass"] #setBar{--sx:18px;--sy:16px;--sr:23px;background:#231a44;border-top-color:rgba(205,185,255,.3)}
+html[data-theme^="soft"] #setBar{--sx:20px;--sy:18px;--sr:26px;border-top:0;background:var(--surface);box-shadow:0 -8px 14px -8px var(--lo)}
+html[data-theme="clay"] #setBar{--sx:20px;--sy:18px;--sr:28px;border-top:2px dashed #e0d3c1;background:var(--bg)}
+html[data-theme="sis"] #setBar{--sx:calc(var(--px) * 8);--sy:calc(var(--px) * 7);--sr:0px;border-top:var(--px) solid #000;background:var(--t-stone) 0 0/var(--tile);image-rendering:pixelated}

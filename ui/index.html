@@ -148,6 +148,15 @@ body:not(.free) .onlyfree,body.free .nofree{display:none!important}
 #lb .big figure{margin:0;cursor:zoom-out}
 
 #set,#hist,#jour,#clean{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
+/* «Сохранить» и «Закрыть» видны при любой прокрутке настроек */
+#set{padding-bottom:0;scroll-padding-bottom:76px}
+#set>.card{margin-bottom:28px}
+#setBar{--sx:16px;--sy:14px;--sr:13px;position:sticky;bottom:0;z-index:5;margin:14px calc(-1*var(--sx)) calc(-1*var(--sy));padding:10px var(--sx);flex-wrap:nowrap;
+  background:var(--panel);border-top:1px solid var(--line);border-radius:0 0 var(--sr) var(--sr)}
+.btns.vdo{justify-content:flex-start;align-items:center;margin:0 0 6px}
+.vdo .qlink{margin-left:-5px}
+.vreset{margin:-4px 0 8px -5px}
+#vPresetTop:empty,#vPresetStatus:empty{display:none}
 #set.open,#hist.open,#jour.open,#clean.open{display:flex}
 /* история разговоров */
 #hList{display:flex;flex-direction:column;gap:6px;margin:4px 0 2px}
@@ -568,6 +577,8 @@ body.voice .act[data-act=speak]{display:grid}
 <link rel="stylesheet" href="advisor.css">
 <script src="swipe_files.js" defer></script>
 <script src="advisor.js" defer></script>
+<link rel="stylesheet" href="translator.css">
+<script src="translator.js" defer></script>
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="pomodoro.css">
 <link rel="stylesheet" href="eye.css">
@@ -607,6 +618,11 @@ body.voice .act[data-act=speak]{display:grid}
   <button class="jtitle" id="fTitle" type="button" title="К оценке в начале разговора"><b id="fName"></b><span id="fMeta"></span></button>
   <button class="btn" id="fCards" type="button" title="Окно «Что это за файл?»: оценки и другие файлы" aria-label="Окно «Что это за файл?»">🔎</button>
 </div>
+<div class="jbar" id="tbar" hidden>
+  <button class="btn" id="tBack" type="button" title="Вернуться к обычным вопросам">← Вопросы</button>
+  <button class="jtitle" id="tTitle" type="button" title="Чем рисовать: ключ, модель, качество"><b>Переводчик</b><span id="tMeta"></span></button>
+  <button class="btn" id="tSet" type="button">Настроить</button>
+</div>
 
 <main id="log">
   <div class="empty" id="empty">
@@ -645,7 +661,13 @@ body.voice .act[data-act=speak]{display:grid}
       <button class="qlink" id="qSettings" type="button">Настроить…</button>
     </div>
   </div>
+  <div class="trmode" id="trMode" role="radiogroup" aria-label="Чем отвечать на снимок">
+    <button type="button" role="radio" data-reply="picture" title="Вернуть ту же картинку с русским текстом">Картинкой</button><button type="button" role="radio" data-reply="text" title="Написать перевод словами: его можно скопировать">Текстом</button>
+  </div>
+  <div class="chips">
+  <button class="pmchip trchip" id="bTr" type="button" data-status="idle" title="Переводчик: верну снимок той же картинкой, но с русским текстом" hidden><svg class="i" viewBox="0 0 24 24"><path d="M3.6 13.4L7.4 4.2l3.8 9.2M5 10.3h4.8"/><path d="M19.8 11v9.2M19.8 11h-3.2a2.6 2.6 0 0 0 0 5.2h3.2M16.8 16.2l-3 4"/></svg><span>Переводчик</span></button>
   <button class="pmchip" id="bPomo" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 7.6c4.6-2 8.7.9 8.7 5.6 0 4.3-3.6 7.3-8.7 7.3s-8.7-3-8.7-7.3c0-4.7 4.1-7.6 8.7-5.6z"/><path d="M12 7.6V3.8M12 7.6C10.7 5.7 9 5.1 7.1 5.5M12 7.6c1.3-1.9 3-2.5 4.9-2.1"/></svg><span id="pmChip">Помодоро</span></button>
+  </div>
   </div>
   <div class="hint" id="hint"></div>
 </div>
@@ -965,10 +987,8 @@ body.voice .act[data-act=speak]{display:grid}
       <div class="f"><label for="vPresetName">Название голоса</label><input id="vPresetName" maxlength="100" placeholder="Например, для уроков"></div>
       <div class="conn-buttons">
         <button type="button" class="btn" id="vPresetAdd">+ Голос</button>
-        <button type="button" class="btn" id="vPresetSave">Сохранить голос</button>
-        <button type="button" class="qlink" id="vPresetUndo">Вернуть сохранённый голос</button>
       </div>
-      <p class="sub" id="vPresetStatus" role="status" aria-live="polite"></p>
+      <p class="sub" id="vPresetTop"></p>
       <p class="sub">Голос хранится вместе с диктором и тембром. Ключ Fish Audio общий, настройки микрофона не меняются.</p>
       <section id="teacherVoices" hidden>
         <h3 class="sec">Голоса учителей</h3>
@@ -989,6 +1009,19 @@ body.voice .act[data-act=speak]{display:grid}
         <small>fish.audio, раздел Developers, API Keys. Бесплатная модель s3-pro-free, платить ничего не нужно.</small></div>
       <div class="f"><label for="vFishVoice">Голос: ссылка на его страницу на fish.audio</label><input id="vFishVoice" spellcheck="false" placeholder="https://fish.audio/m/...">
         <small>Можно вставить и просто ID голоса. Текст ответов для озвучки уходит на сервер Fish Audio.</small></div>
+      <div class="f"><label for="vFishModel">Модель: от неё зависит, похож ли голос на тот, что на сайте</label>
+        <select id="vFishModel"><option value="s3-pro-free">S3 Pro, бесплатная</option><option value="s2.1-pro-free">S2.1 Pro, бесплатная</option><option value="s3-pro">S3 Pro, платная: тратит баланс API</option><option value="s2.1-pro">S2.1 Pro, платная: тратит баланс API</option></select></div>
+    </div>
+    <div class="f"><label for="vSpk" id="vSpkLabel">Основа: диктор Silero, из которого модель делает голос</label><select id="vSpk"></select></div>
+    <div class="f"><label for="vGender">Репетитор говорит о себе</label>
+      <select id="vGender"><option value="auto">по голосу</option><option value="male">в мужском роде: «я заметил»</option><option value="female">в женском роде: «я заметила»</option><option value="none">без рода: «вижу», «покажу»</option></select>
+      <small id="vGenderHint"></small></div>
+    <div class="fishonly">
+      <div class="grid2">
+        <div class="f"><label for="vFishPitch">Высота: <b id="vFishPitchV"></b></label><input id="vFishPitch" type="range" min="-8" max="8" step="0.5"></div>
+        <div class="f"><label for="vFishSpeed">Темп: <b id="vFishSpeedV"></b></label><input id="vFishSpeed" type="range" min="0.6" max="1.5" step="0.05"></div>
+      </div>
+      <div class="vreset"><button class="qlink" id="vFishReset" type="button">Вернуть как у Fish Audio</button></div>
     </div>
     <div class="rvconly">
     <div class="f"><label for="vModel">Голос (модель RVC)</label>
@@ -1003,13 +1036,36 @@ body.voice .act[data-act=speak]{display:grid}
         <small>Больше: ближе к модели, но бывают призвуки.</small></div>
     </div>
     </div>
-    <div class="f"><label for="vSpk" id="vSpkLabel">Основа: диктор Silero, из которого модель делает голос</label><select id="vSpk"></select></div>
-    <div class="f"><label for="vGender">Репетитор говорит о себе</label>
-      <select id="vGender"><option value="auto">по голосу</option><option value="male">в мужском роде: «я заметил»</option><option value="female">в женском роде: «я заметила»</option><option value="none">без рода: «вижу», «покажу»</option></select>
-      <small id="vGenderHint"></small></div>
+    <div class="btns vdo">
+      <button class="btn fishonly" id="vFishTry" type="button">Послушать</button><button class="btn rvconly" id="vTest" type="button">Проверить голос</button>
+      <button type="button" class="btn" id="vPresetSave">Сохранить голос</button>
+      <button type="button" class="qlink" id="vPresetUndo">Вернуть сохранённый голос</button>
+    </div>
+    <p class="sub" id="vPresetStatus" role="status" aria-live="polite"></p>
+    <div class="fishonly"><p class="sub" id="vFishNote"></p></div>
     <div class="f"><label for="vStt">Распознавание речи</label>
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
-    <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="vTest">Проверить голос</button></div>
+
+    <h3 class="sec" id="sTrHead">Переводчик</h3>
+    <p class="sub">Возвращает снимок той же картинкой, но с русским текстом. Перерисовывает её отдельная модель, например GPT Image или Gemini Image: модели, которые отвечают в чате, рисовать не умеют.</p>
+    <div class="f"><label for="sTrConn">Чьим ключом рисовать</label><select id="sTrConn"></select>
+      <small>В DDTokens у каждого ключа есть группа. Для картинок нужна та, в названии которой gpt-image или Banana.</small></div>
+    <div id="sTrOwn" hidden>
+      <div class="f"><label for="sTrUrl">Адрес API</label><input id="sTrUrl" placeholder="https://…/v1" spellcheck="false"></div>
+      <div class="f"><label for="sTrKey">Ключ</label><input id="sTrKey" type="password" placeholder="sk-…" spellcheck="false" autocomplete="off"></div>
+    </div>
+    <div class="f"><label for="sTrModel">Модель, которая рисует</label>
+      <div class="pick"><select id="sTrModel"></select><button class="btn" id="sTrReload" type="button">Обновить</button></div>
+      <input id="sTrId" placeholder="ID модели у провайдера" aria-label="ID модели у провайдера" spellcheck="false" hidden>
+      <small id="sTrStatus" role="status" aria-live="polite"></small></div>
+    <div class="grid2">
+      <div class="f"><label for="sTrQuality">Качество</label><select id="sTrQuality"><option value="high">лучшее</option><option value="medium">среднее</option><option value="low">простое</option><option value="auto">решит модель</option></select>
+        <small>Чем лучше, тем дольше рисуется.</small></div>
+      <div class="f"><label for="sTrPrice">Цена картинки</label><input id="sTrPrice" inputmode="decimal" placeholder="не задана" spellcheck="false">
+        <small>Из кабинета провайдера.</small></div>
+    </div>
+    <div class="f chk"><label><input type="checkbox" id="sTrParts"> Большие снимки сразу рисовать по частям</label>
+      <small>Мелкий текст выходит чётким, но вместо одной картинки модель рисует несколько, обычно от двух до шести.</small></div>
 
     <h3 class="sec">Подстраховщик</h3>
     <div class="f"><label for="sAnsCheck">Перепроверка ответов</label>
@@ -1051,8 +1107,8 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sUpdCheck">Проверить сейчас</button></div>
     <p class="sub" id="updStatus"></p>
 
-    <div class="btns">
-      <button class="btn" id="sCheck">Проверить связь</button>
+    <div class="btns" style="justify-content:flex-start;margin-top:4px"><button class="btn" id="sCheck">Проверить связь</button></div>
+    <div class="btns" id="setBar">
       <button class="btn" id="sClose">Закрыть</button>
       <button class="btn primary" id="sSave">Сохранить</button>
     </div>
@@ -1092,7 +1148,7 @@ function takeDraft(key){
 }
 const S = {atts: [], files: [], busy: false, cur: null, raw: '', last: null, pending: null, vstate: 'idle', speaking: false,
            editing: null, afterStop: null, maxed: false, review: null,
-           space: 'chat', journal: null, file: null,  // открыт обычный разговор, журнал оценок или разговор о файле (advisor.js)
+           space: 'chat', journal: null, file: null,  // открыт обычный разговор, журнал оценок, разговор о файле (advisor.js) или переводчик (translator.js)
            info: {hotkey_display: 'F9', hotkey_error: '', on_top: true, default_question: '',
                   voice_hotkey_display: 'F10', voice_hotkey_error: '', voice_enabled: true, voice_muted: false,
                   voice: {state: 'off'}}};
@@ -1613,6 +1669,7 @@ function cancelEdit(m){
   m.classList.remove('editing'); if (S.editing === m) S.editing = null;
 }
 function imageOnlyText(){
+  if (S.space === 'translate') return 'Переведи';
   return S.space === 'journal' ? (S.info.default_question || 'Посмотри на мой экран и подскажи.') : 'Вот';
 }
 async function submitEdit(m){
@@ -2010,7 +2067,7 @@ async function send(spoken, review){
   if (!api()){ toast('Нет связи с программой: запусти её через run.bat'); return; }
   if (!text) text = files.length ? lookText(files) : imageOnlyText();
   if (S.editing) cancelEdit(S.editing);
-  if (review === undefined) review = S.review;  // кто «стоит», тот и отвечает
+  if (review === undefined) review = S.space === 'translate' ? null : S.review;  // кто «стоит», тот и отвечает
   const m = addUser(text, atts, files);
   setReviewBadge(m, review);
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
@@ -2024,7 +2081,7 @@ async function ask(body){
   const last = S.last;
   try {  // «Мой прогресс» программа собирает сама: снимки первой и последней оценки и все оценки
     const r = last.progress ? await api().progress() : await api().send(last.text, last.ids, last.review || null, ...(last.files && last.files.length ? [last.files] : []));
-    if (r && r.error) app.onError(r.error, false);
+    if (r && r.error) app.onError(r.error, false, r.fix);
     else if (r && r.turn && last.el){
       last.el.dataset.turn = r.turn;
       if (last.progress){ fillUser(last.el, r.text, r.atts || []); setReviewBadge(last.el, r.review); }
@@ -2074,7 +2131,7 @@ const app = {
     if (S.busy || input.value.trim()){ app.addAttachment(a); return; }
     nextStep(step, a);
   },
-  onError(msg, canRetry){
+  onError(msg, canRetry, fix){  // fix: переводчику не удалось нарисовать, что с этим делать (translator.js)
     if (!S.cur) startAi();
     const body = S.cur, box = document.createElement('div');
     body.parentElement.querySelector(':scope > .reasoning')?.remove();
@@ -2084,6 +2141,7 @@ const app = {
       b.onclick = () => { if (!S.busy) ask(body); };
       box.appendChild(b);
     }
+    if (fix) drawFix(box, body.closest('.msg'), fix);
     body.innerHTML = ''; body.appendChild(box); finish(); toBottom();
   },
   onStopped(){
@@ -2119,12 +2177,14 @@ const app = {
   marksShown(key, seconds){
     clearTimeout(S.marksTimer);
     $('#mchip').classList.toggle('show', !!key);
+    if (key) $('#mchip span').textContent = String(key).startsWith('tr:') ? 'Перевод сейчас на экране, поверх окна' : 'Пометки сейчас на экране, поверх окна';
     if (key && seconds > 0) S.marksTimer = setTimeout(() => $('#mchip').classList.remove('show'), seconds * 1000 + 500);
   },
   setInfo(info){ Object.assign(S.info, info || {});
     if (info && 'connection' in info) renderConnectionOptions();
     if (info && info.pomodoro) app.pomodoro(info.pomodoro);  // таймер живёт в pomodoro.js
     if ('eye' in S.info) app.eye(S.info.eye);  // а глазик в eye.js
+    if (info && info.translator) app.painter(info.translator);  // чем рисует переводчик (translator.js)
     if (S.info.show_reasoning === false) document.querySelectorAll('.reasoning').forEach(e => e.remove());
     applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
     document.body.classList.toggle('free', S.info.rate_work === false);  // свободный режим: свои тексты, звёздочки без оценки
@@ -2202,7 +2262,7 @@ function voiceStatusText(v){
   if (v.state === 'loading') return ['Загружается: ' + (v.note || '…'), false];
   if (v.state === 'error') return ['Ошибка: ' + (v.note || v.tts_error || 'голос не загрузился') + '\nПодробности в tutor.log.', true];
   const lines = [];
-  if (v.engine === 'fish' && v.fish) lines.push('Озвучка: Fish Audio, голос ' + v.fish.slice(0, 8) + '…');
+  if (v.engine === 'fish' && v.fish) lines.push('Озвучка: Fish Audio, голос ' + v.fish.slice(0, 8) + '…' + (v.fish_model ? ', модель ' + v.fish_model : ''));
   else if (v.can_speak) lines.push('Озвучка: ' + (v.rvc ? `модель ${v.rvc} (${v.rvc_gpu ? 'видеокарта' : 'процессор'})` : 'диктор Silero без модели голоса'));
   else if (v.tts_error) lines.push(v.tts_error);
   if (v.fish_error) lines.push(v.fish_error);
@@ -2214,6 +2274,10 @@ function voiceStatusText(v){
 function renderVoiceStatus(){
   const [t, bad] = voiceStatusText(S.info.voice), el = $('#vStatus');
   el.textContent = t; el.classList.toggle('bad', bad);
+  // ползунки меняют только Fish Audio: если он молчит и звучит запасной диктор, это должно быть видно рядом с ними
+  const v = S.info.voice || {}, note = $('#vFishNote');
+  note.classList.toggle('bad', !!v.fish_error);
+  note.textContent = v.fish_error || (v.engine === 'fish' && v.fish ? 'Сейчас говорит Fish Audio, модель ' + v.fish_model + '.' : 'Чтобы подстроить голос, сначала сохрани его.');
 }
 
 /* ---------- просмотр картинок ---------- */
@@ -2237,6 +2301,17 @@ function fillVoiceFiles(files, model, index){
 }
 function showRate(){ const r = $('#vRate'); $('#vRateV').textContent = Number(r.value).toFixed(2);
   r.style.setProperty('--p', (100 * (r.value - r.min) / ((r.max - r.min) || 1)) + '%'); }
+function showFishTune(){
+  const p = $('#vFishPitch'), s = $('#vFishSpeed'), n = Number(p.value), ru = v => String(Math.abs(v)).replace('.', ',');
+  $('#vFishPitchV').textContent = n ? (n < 0 ? 'ниже на ' : 'выше на ') + ru(n) : 'обычная';
+  $('#vFishSpeedV').textContent = Number(s.value) === 1 ? 'обычный' : ru(Number(s.value)) + '×';
+  for (const r of [p, s]) r.style.setProperty('--p', (100 * (r.value - r.min) / (r.max - r.min)) + '%');
+}
+function fillFishTune(f){
+  const sel = $('#vFishModel'), model = f.fish_model || 's3-pro-free';
+  if (![...sel.options].some(o => o.value === model)){ const o = document.createElement('option'); o.value = o.textContent = model; sel.appendChild(o); }
+  sel.value = sel.dataset.saved = model; $('#vFishPitch').value = f.fish_pitch ?? 0; $('#vFishSpeed').value = f.fish_speed ?? 1; showFishTune();
+}
 function syncEngine(){
   const fish = $('#vEngine').value === 'fish';
   document.querySelectorAll('.fishonly').forEach(e => e.style.display = fish ? '' : 'none');
@@ -2246,7 +2321,7 @@ function syncEngine(){
     ? 'Запасной голос, если Fish Audio не ответит: Silero' + (m ? ' через модель ' + m : '')
     : 'Основа: диктор Silero, из которого модель делает голос';
 }
-async function openSettings(connectionsFirst = false){
+async function openSettings(connectionsFirst = false, place = ''){  // place: раздел, с которого начать
   const s = api() ? await api().get_settings() : {};
   C.supported = !!s.connection_editor;
   $('#sSavedConn').hidden = !C.supported;
@@ -2276,10 +2351,10 @@ async function openSettings(connectionsFirst = false){
   fillSelect($('#vSpk'), speakers, s.tts_speaker || 'aidar', null, k => SPEAKER_NAMES[k] || k);
   $('#vStt').value = s.stt_model || 'auto';
   $('#vEngine').value = s.tts_engine === 'fish' ? 'fish' : 'silero';
-  $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || '';
+  $('#vFishKey').value = s.fish_api_key || ''; $('#vFishVoice').value = s.fish_voice || ''; fillFishTune(s);
   $('#vGender').value = ['male', 'female', 'none'].indexOf(s.voice_gender) >= 0 ? s.voice_gender : 'auto';
   setVoicePresets(s.voice_presets);
-  $('#vPresetStatus').textContent = '';
+  voicePresetNotice('');
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
   $('#sHist').checked = s.history !== false;
@@ -2297,6 +2372,7 @@ async function openSettings(connectionsFirst = false){
   $('#sGuardModel').value = s.guard_model || ''; $('#sGuardUrl').value = s.guard_base_url || ''; $('#sGuardKey').value = s.guard_api_key || '';
   $('#sGuardPin').value = price(s.guard_price_in); $('#sGuardPout').value = price(s.guard_price_out);
   $('#sHddDir').value = s.hdd_target_dir || '';
+  fillPainter(s);
   $('#sAnsCheck').value = ['button', 'always', 'off'].indexOf(s.answer_check) >= 0 ? s.answer_check : 'button';
   $('#sAnsDetail').value = ['short', 'medium', 'full'].indexOf(s.answer_check_detail) >= 0 ? s.answer_check_detail : 'short';
   $('#sBgPick').dataset.bg = s.chat_bg || ''; $('#sPlate').value = s.plate_alpha || 90; $('#sPixHead').checked = s.pixel_headings !== false;
@@ -2308,7 +2384,8 @@ async function openSettings(connectionsFirst = false){
   renderVoiceStatus();
   $('#set').classList.add('open');
   // Сверху открываются обычные настройки; из чата можно сразу перейти к подключениям.
-  if (connectionsFirst || s.needs_setup || S.info.needs_setup){
+  if (place) $(place).scrollIntoView({block: 'start'});
+  else if (connectionsFirst || s.needs_setup || S.info.needs_setup){
     $('#sConnectionHeading').scrollIntoView({block: 'start'});
     (isOpenRouter() ? (C.hasKey ? $('#sOrSearch') : $('#sKey')) : (s.base_url ? $('#sModel') : $('#sUrl'))).focus({preventScroll: true});
   }
@@ -2375,6 +2452,7 @@ const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vH
   rvc_index: $('#vIndex').value, rvc_pitch: parseInt($('#vPitch').value || '0', 10) || 0,
   rvc_index_rate: Number($('#vRate').value), tts_speaker: $('#vSpk').value, stt_model: $('#vStt').value,
   tts_engine: $('#vEngine').value, fish_api_key: $('#vFishKey').value.trim(), fish_voice: $('#vFishVoice').value.trim(),
+  fish_model: $('#vFishModel').value, fish_pitch: Number($('#vFishPitch').value), fish_speed: Number($('#vFishSpeed').value),
   mic_silence_ms: parseInt($('#vSilence').value, 10) || 2000, voice_gender: $('#vGender').value});
 const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $('#sUrl').value.trim(), api_key: $('#sKey').value.trim(),
                           model: $('#sModel').value.trim(), use_saved_key: C.supported ? C.profile : '',
@@ -2393,7 +2471,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           guard_model: $('#sGuardModel').value.trim(), guard_base_url: $('#sGuardUrl').value.trim(),
                           guard_api_key: $('#sGuardKey').value.trim(), guard_price_in: $('#sGuardPin').value.trim(),
                           guard_price_out: $('#sGuardPout').value.trim(), hdd_target_dir: $('#sHddDir').value.trim(),
-                          answer_check: $('#sAnsCheck').value, answer_check_detail: $('#sAnsDetail').value}, lookForm(), voiceForm());
+                          answer_check: $('#sAnsCheck').value, answer_check_detail: $('#sAnsDetail').value}, painterForm(), lookForm(), voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -2427,8 +2505,12 @@ $('#sCheck').onclick = async () => {
 };
 $('#sSave').onclick = async () => {
   if (!api()) return;
-  if (VP.pending || VP.newVoice || VP.nameDirty){ voicePresetNotice('Сначала нажми «Сохранить голос» или «Вернуть сохранённый голос».'); return; }
-  if (C.supported && (!(await saveConnection()) || C.dirty)) return;
+  // кнопка видна отовсюду, а нужное поле может быть далеко: причину говорим и рядом с ней
+  const refuse = (text, el) => { toast(text, 5000); if (el) el.innerHTML = '<span class="bad">' + esc(text) + '</span>'; };
+  if (VP.pending || VP.newVoice || VP.nameDirty){
+    const why = 'Сначала нажми «Сохранить голос» или «Вернуть сохранённый голос».'; voicePresetNotice(why); refuse(why); return;
+  }
+  if (C.supported && (!(await saveConnection()) || C.dirty)){ refuse($('#sConnStatus').textContent || 'Подключение ещё не сохранено.'); return; }
   const d = formData();
   d.chat_memory_enabled = $('#sChatMemory').checked;
   d.chat_memory_text = $('#sChatMemoryText').value;
@@ -2436,10 +2518,10 @@ $('#sSave').onclick = async () => {
     // Подключение уже сохранено отдельно. Не перезаписываем его устаревшими полями формы.
     ['api_format', 'base_url', 'api_key', 'model', 'price_in', 'price_out', 'price_currency', 'use_saved_key'].forEach(k => delete d[k]);
   } else if (!d.base_url || !d.api_key || !d.model){
-    $('#chk').innerHTML = '<span class="bad">Заполни адрес, ключ и модель.</span>'; return;
+    refuse('Заполни адрес, ключ и модель.', $('#chk')); return;
   }
   const r = await api().save_settings(d);
-  if (r && r.error){ $('#chk').innerHTML = '<span class="bad">' + esc(r.error) + '</span>'; return; }
+  if (r && r.error){ refuse(r.error, $('#chk')); return; }
   if (r.chat) leaveSpace();  // вернулись к вопросам своего раздела
   if (r.program && r.program !== S.info.program){ keepDraft(S.info.program); takeDraft(r.program); S.pending = null; }
   app.setInfo(r); closeSettings(); toast(r.restart_note ? 'Сохранено. ' + r.restart_note : 'Сохранено', r.restart_note ? 4500 : 2600);
@@ -2452,6 +2534,16 @@ $('#sChatMemoryClear').onclick = () => {
 $('#sClose').onclick = closeSettings;
 $('#bSet').onclick = () => { if ($('#set').classList.contains('open')) closeSettings(); else openSettings(); };
 $('#vRate').oninput = showRate;
+$('#vFishPitch').oninput = $('#vFishSpeed').oninput = showFishTune;
+async function tryFish(){  // слушать можно до сохранения: меняется только обработка, на сервер уходит одна фраза
+  const v = S.info.voice || {}, id = (($('#vFishVoice').value.match(/[0-9a-f]{32}/i) || [''])[0]).toLowerCase(), sel = $('#vFishModel');
+  if (v.fish && id !== v.fish || sel.value !== sel.dataset.saved){ toast('Голос или модель поменялись: сначала сохрани, потом послушаем', 5000); return; }
+  if (v.state === 'loading') toast('Голос ещё загружается, сейчас скажу', 3500);
+  const r = api() && await api().fish_try(Number($('#vFishPitch').value), Number($('#vFishSpeed').value));
+  if (r && r.error) toast(r.error, 5000);
+}
+$('#vFishTry').onclick = tryFish;
+$('#vFishReset').onclick = () => { $('#vFishPitch').value = 0; $('#vFishSpeed').value = 1; showFishTune(); voicePresetChanged(); };
 $('#vEngine').onchange = () => { syncEngine(); syncGender(); };
 ['#vGender', '#vSpk', '#vModel', '#vOn'].forEach(s => $(s).addEventListener('change', syncGender));
 $('#sTheme').onchange = () => { applyTheme($('#sTheme').value); syncLook(); };
@@ -2493,7 +2585,7 @@ $('#vTest').onclick = async () => {
 
 // Голоса влияют только на озвучку; черновик нового голоса не меняет сохранённый.
 const VP = {data: null, newVoice: false, nameDirty: false, dirty: false, pending: false};
-function voicePresetNotice(text){ $('#vPresetStatus').textContent = text; }
+function voicePresetNotice(text){ $('#vPresetStatus').textContent = $('#vPresetTop').textContent = text; }  // у списка голосов и у кнопки «Сохранить голос»
 function renderVoicePresetPick(){
   const d = VP.data;
   if (!d) return;
@@ -2502,7 +2594,7 @@ function renderVoicePresetPick(){
 }
 function setVoicePresets(data){
   VP.data = data || null; VP.newVoice = VP.dirty = VP.nameDirty = false;
-  $('#vPresetPanel').hidden = !data;
+  $('#vPresetPanel').hidden = $('#vPresetSave').hidden = $('#vPresetUndo').hidden = !data;
   $('#teacherVoiceStatus').textContent = '';
   renderTeacherVoices();
   if (!data) return;
@@ -2539,7 +2631,7 @@ $('#teacherVoices').onchange = async event => {
   }
 };
 function updateVoicePresetButtons(){
-  const fields = ['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender',
+  const fields = ['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vFishModel','vFishPitch','vFishSpeed','vGender',
                   'vPreset','vPresetName','vPresetAdd','vPresetSave','vPresetUndo','vModelAdd','vIndexAdd',
                   'vTeacherStrict','vTeacherSoft','vTeacherLoving','vTeacherFan'];
   fields.forEach(id => { const e = $('#'+id); if (VP.pending) e.disabled = true; else if (e.dataset.vpLock) e.disabled = false;
@@ -2556,7 +2648,7 @@ function applyVoicePresetFields(fields, files, state){
   const speakers = (state && state.speakers) || Object.keys(SPEAKER_NAMES);
   fillSelect($('#vSpk'), speakers, fields.tts_speaker || 'aidar', null, k => SPEAKER_NAMES[k] || k);
   $('#vEngine').value = fields.tts_engine === 'fish' ? 'fish' : 'silero';
-  $('#vFishVoice').value = fields.fish_voice || '';
+  $('#vFishVoice').value = fields.fish_voice || ''; fillFishTune(fields);
   $('#vGender').value = ['male','female','none'].includes(fields.voice_gender) ? fields.voice_gender : 'auto';
   showRate(); syncEngine(); syncGender();
 }
@@ -2593,14 +2685,14 @@ $('#vPresetSave').onclick = () => {
   const label = $('#vPresetName').value.trim();
   if (!label){ voicePresetNotice('Введи название голоса.'); $('#vPresetName').focus(); return; }
   const edit = voiceForm();
-  const data = Object.fromEntries(['tts_engine','fish_voice','tts_speaker','rvc_model','rvc_index','rvc_pitch','rvc_index_rate','voice_gender'].map(k => [k, edit[k]]));
+  const data = Object.fromEntries(['tts_engine','fish_voice','fish_model','fish_pitch','fish_speed','tts_speaker','rvc_model','rvc_index','rvc_pitch','rvc_index_rate','voice_gender'].map(k => [k, edit[k]]));
   if (edit.tts_engine === 'fish') data.fish_api_key = edit.fish_api_key;
   const ident = VP.newVoice ? '' : VP.data.active;
   void voicePresetOperation(() => api().voice_preset_save(ident, label, data), 'save');
 };
 $('#vPresetUndo').onclick = () => voicePresetOperation(() => api().get_settings(), 'undo');
 $('#vPresetName').oninput = () => { VP.nameDirty = true; voicePresetChanged(); };
-['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vGender'].forEach(id => {
+['vEngine','vModel','vIndex','vPitch','vRate','vSpk','vFishVoice','vFishKey','vFishModel','vFishPitch','vFishSpeed','vGender'].forEach(id => {
   const e = $('#'+id);
   e.addEventListener('input', voicePresetChanged); e.addEventListener('change', voicePresetChanged);
 });
@@ -2614,7 +2706,8 @@ input.addEventListener('input', () => { autosize(); updateSend(); });
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();
-  leaveSpace(); clearChat(); toast('Начали новый разговор');
+  if (S.space !== 'translate') leaveSpace();  // в переводчике чистый лист здесь же
+  clearChat(); toast('Начали новый разговор');
 };
 function clearChat(){
   S.editing = null; S.afterStop = null; S.last = null;
@@ -2626,6 +2719,7 @@ function blankLog(){  // лента без сообщений; вверху ра
 }
 function emptyEl(){  // пустая лента: подсказка для обычного разговора, для журнала или для разговора о файле
   if (S.space === 'file') return fileEmpty();
+  if (S.space === 'translate') return trEmpty();
   if (S.space !== 'journal') return emptyTpl.cloneNode(true);
   const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty';
   const all = S.journal && S.journal.kind === 'progress_all';
@@ -2652,7 +2746,8 @@ function renderChat(chat){  // разговор из истории: вопро�
       const m = document.createElement('div'); m.className = 'msg ai'; m.dataset.turn = x.turn;
       m.innerHTML = whoHtml(review) + '<div class="body"><div class="md">' + x.html + '</div>' + costLine(x.usage) + '</div>';
       log.appendChild(m); wire(m);
-      m.appendChild(actsEl(AI_ACTS, false));
+      if (x.pictures) showPictures(m, x);
+      else m.appendChild(actsEl(AI_ACTS, false));
       if (x.check) renderCheck(m, x.check);
     }
   });
@@ -2717,9 +2812,9 @@ async function openHistory(){
     const row = document.createElement('div'); row.className = 'hitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
     row.innerHTML = '<div class="hx"><div class="ht"></div><div class="hm"></div></div>';
     row.querySelector('.ht').textContent = it.title || 'Разговор';
-    const prog = it.kind === 'file' ? 'о файлах' : {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
+    const prog = it.kind === 'file' ? 'о файлах' : it.kind === 'translate' ? 'переводчик' : {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
     row.querySelector('.hm').textContent = whenText(it.updated) + ' · ' + plural(it.count, 'сообщение', 'сообщения', 'сообщений')
-      + (it.images ? ' · ' + (it.kind === 'file' ? plural(it.images, 'картинка', 'картинки', 'картинок') : plural(it.images, 'снимок', 'снимка', 'снимков')) : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
+      + (it.images ? ' · ' + (it.kind === 'file' || it.kind === 'translate' ? plural(it.images, 'картинка', 'картинки', 'картинок') : plural(it.images, 'снимок', 'снимка', 'снимков')) : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
     const del = actsEl(['del'], false).firstChild; del.title = 'Удалить этот разговор'; row.appendChild(del);
     del.onclick = async e => {
       e.stopPropagation();
@@ -2735,6 +2830,7 @@ async function openHistory(){
       const o = await api().history_open(it.id);
       if (o && o.error){ toast(o.error, 4500); return; }
       if (o.chat.space === 'file'){ if (!o.same) enterFile(o.chat); }
+      else if (o.chat.space === 'translate'){ if (!o.same) enterTranslator(o.chat); }
       else { const elsewhere = S.space !== 'chat'; leaveSpace(); if (!o.same || elsewhere) renderChat(o.chat); }
       closeHistory();
     };
@@ -2784,9 +2880,11 @@ function enterJournal(chat){
 }
 function leaveSpace(){  // из журнала или разговора о файле: дальше обычные вопросы
   if (S.space === 'chat') return;
-  if (S.space === 'file'){ keepDraft(fileKey()); takeDraft('chat'); }  // у разговора о файле свой недописанный вопрос
+  if (S.space === 'file' || S.space === 'translate'){  // у разговора о файле и у переводчика свой недописанный вопрос
+    keepDraft(S.space === 'file' ? fileKey() : 'translate'); takeDraft('chat');
+  }
   S.space = 'chat'; S.journal = S.file = null; delete document.body.dataset.space;
-  $('#jbar').hidden = $('#fbar').hidden = true;
+  $('#jbar').hidden = $('#fbar').hidden = $('#tbar').hidden = true;
   input.placeholder = PLACEHOLDER;
   renderStanding();
 }

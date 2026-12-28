@@ -337,6 +337,15 @@ check("the same phrase is said aloud, numbers in words", wait_for(lambda: fv.sai
 api._cfg.update(review_mode="", friendly=True)
 ev = ring()
 check("the warm mode has its own words", ev[0][1]["text"] in [x.format(m="7 минут") for x in pm.PHRASES["short"]["warm"]], ev)
+PET = ("умни", "солн", "зайк", "моя хорош")
+api._cfg.update(review_mode="loving", friendly=False)
+ev = ring()
+check("tenderness is off: no pet names even from the loving teacher", ev[0][1]["text"] in [x.format(m="7 минут") for x in pm.PHRASES["short"]["soft"]], ev)
+check("…in any role and for any event", not [x for r in (None, "strict", "soft", "loving", "fan") for e in pm.PHRASES.values()
+      for x in e[pm.speaker(r, False)] if any(w in x.lower() for w in PET)])
+check("tenderness is on: the loving teacher speaks as before, the strict one stays strict", pm.speaker("loving", True) == "loving" and pm.speaker("strict", True) == "strict"
+      and pm.speaker(None, True) == "warm" and pm.speaker(None, False) == "")
+api._cfg["review_mode"] = ""
 api._cfg["friendly"] = False
 
 

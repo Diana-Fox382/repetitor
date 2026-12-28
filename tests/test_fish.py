@@ -129,9 +129,29 @@ check("request: bearer key + free model", r["auth"] == "Bearer secret-key" and r
 check("request: body", r["body"]["reference_id"] == ID and r["body"]["format"] == "wav"
       and r["body"]["sample_rate"] == 44100 and r["body"]["text"] == "Привет, это проверка." and "prosody" not in r["body"])
 check("audio resampled to 44.1 kHz", abs(len(a) - int(24000 * 0.3 * 2.1) * 44100 / 24000) < 50, str(len(a)))
-f.speed = 1.3
-f.synth("Быстрее.")
-check("speed -> prosody", REQS[-1]["body"].get("prosody") == {"speed": 1.3})
+
+
+def hz(x, sr=44100):   # высота чистого тона
+    x = x[len(x) // 5:-len(x) // 5]
+    return sr * float(np.argmax(np.abs(np.fft.rfft(x * np.hanning(len(x)), 1 << 18)))) / (1 << 18)
+
+
+tone = (0.3 * np.sin(2 * np.pi * 220 * np.arange(44100 * 2) / 44100)).astype(np.float32)
+for pitch, speed in ((0, 0.8), (0, 1.3), (-4, 1), (5, 1), (-3.5, 0.85), (-12, 2), (12, 0.5)):
+    y = voice.tune(tone, 44100, pitch, speed)
+    level = np.sqrt(np.mean(y[4000:-4000] ** 2)) / np.sqrt(np.mean(tone ** 2))
+    jump = np.abs(np.diff(y[4000:-4000])).max() / (0.3 * 2 * np.pi * 220 * 2 ** (pitch / 12) / 44100)
+    check(f"tune {pitch:+} semitones, speed {speed}: pitch and length are independent, no clicks", abs(hz(y) / (220 * 2 ** (pitch / 12)) - 1) < 0.01
+          and abs(len(y) / (len(tone) / speed) - 1) < 0.02 and 0.9 < level < 1.1 and jump < 1.3, (hz(y), len(y), level, jump))
+check("no tuning: the sound is untouched", np.array_equal(voice.tune(tone, 44100, 0, 1), tone) and len(voice.tune(tone[:100], 44100, 0, 1.4)) == 100
+      and len(voice.tune(np.zeros(0, np.float32), 44100, 3, 1.4)) == 0 and np.array_equal(voice.tune(tone, 44100, "x", None), tone))
+f.speed, f.pitch = 1.3, -5
+n = len(f.raw("Быстрее и ниже."))
+y = f.synth("Быстрее и ниже.")
+check("speed and pitch are made here: free models refuse any other speed", "prosody" not in REQS[-1]["body"] and abs(len(y) / (n / 1.3) - 1) < 0.02 and abs(hz(y) / (220 * 2 ** (-5 / 12)) - 1) < 0.02, (len(y), n, hz(y)))
+n = len(REQS)
+a, b = f.sample("Проба.", -5, 1), f.sample("Проба.", 0, 0.8)
+check("a sample with other settings does not ask the server again", len(REQS) == n + 1 and hz(a) < hz(b) and len(b) > len(a))
 for code, word in ((401, "ключ"), (402, "оплату"), (429, "лимит"), (503, "перегружен"), (500, "500")):
     MODE["status"] = code
     try:
@@ -159,7 +179,7 @@ try:
     paid.synth("x")
     check("paid model: no fallback", False)
 except voice.FishError as e:
-    check("paid model: no fallback", len(REQS) == n + 1 and "оплату" in str(e), str(e))
+    check("paid model: no fallback, and it is said that the balance is empty", len(REQS) == n + 1 and "платная" in str(e) and "балансе" in str(e), str(e))
 both = voice.FishTTS("k", ID, url=URL)
 n = len(REQS)
 try:
@@ -239,7 +259,18 @@ s = eng.status()
 check("status shows fish", s["engine"] == "fish" and s["fish"] == ID and s["can_speak"] and not s["fish_error"], json.dumps(s, ensure_ascii=False))
 eng.say("Привет.")
 check("speech goes through fish (44.1 kHz)", wait_for(lambda: out_log) and out_log[-1] == 44100, str(out_log))
+out_log.clear()
+n = len(REQS)
+check("trying a pitch: said by fish, nothing is saved", eng.try_fish("Проба высоты.", -3, 0.9) and wait_for(lambda: out_log) and out_log[-1] == 44100
+      and eng.fish.pitch == 0 and eng.cfg["fish_pitch"] == 0 and len(REQS) == n + 1)
+eng.apply(dict(cfg, fish_pitch=-2.5, fish_speed=0.9))
+check("saved pitch and speed work at once, without connecting again", not eng.loading() and (eng.fish.pitch, eng.fish.speed) == (-2.5, 0.9) and len(REQS) == n + 1)
+eng.apply(cfg)
 MODE["status"] = 503
+wait_for(lambda: not eng.speaking)
+out_log.clear()
+eng.try_fish("Другая проба.", 1, 1)
+check("a failed sample is silent: the spare voice is not what is being tuned", wait_for(lambda: eng.fish_error) and not out_log and "перегружен" in eng.fish_error, str(out_log))
 out_log.clear()
 n = len(REQS)
 eng.say("Сервер упал.")
@@ -282,6 +313,17 @@ saved = json.loads((WORK / "config.json").read_text("utf-8"))
 check("persisted with id only", saved["tts_engine"] == "fish" and saved["fish_voice"] == ID)
 gs = api.get_settings()
 check("get_settings returns fish fields", gs["tts_engine"] == "fish" and gs["fish_voice"] == ID and gs["fish_api_key"] == "abc")
+r = api.save_settings({"fish_model": "s2.1-pro-free", "fish_pitch": -3.5, "fish_speed": "0.85"})
+check("model, pitch and speed are kept", [api._cfg[k] for k in ("fish_model", "fish_pitch", "fish_speed")] == ["s2.1-pro-free", -3.5, 0.85] and api.get_settings()["fish_pitch"] == -3.5, str(r))
+api.save_settings({"fish_model": "<b>", "fish_pitch": 99, "fish_speed": "x"})
+check("nonsense is not saved", [api._cfg[k] for k in ("fish_model", "fish_pitch", "fish_speed")] == ["s3-pro-free", 12, 1.0])
+import voice_presets  # noqa: E402
+
+old = voice_presets.load(dict(core.DEFAULTS, fish_speed=0.8, fish_model="s2.1-pro-free", active_voice_preset="a",
+                              voice_presets=[{"id": "a", "name": "А"}, {"id": "b", "name": "Б", "fish_voice": ID}, {"id": "c", "name": "В", "fish_speed": 1.2}]))
+check("voices saved before: the common speed and model stay with them", [(p["fish_speed"], p["fish_model"], p["fish_pitch"]) for p in old["voice_presets"]]
+      == [(0.8, "s2.1-pro-free", 0.0), (0.8, "s2.1-pro-free", 0.0), (1.2, "s2.1-pro-free", 0.0)], old["voice_presets"])
+check("no voice yet: trying says what to do", "error" in api.fish_try(0, 1))
 r = api.save_settings({"tts_engine": "weird"})
 check("unknown engine -> silero", api._cfg["tts_engine"] == "silero", str(r))
 

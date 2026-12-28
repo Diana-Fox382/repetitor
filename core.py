@@ -342,6 +342,14 @@ DEFAULTS: dict = {
     "guard_api_key": "",
     "guard_price_in": 0,
     "guard_price_out": 0,
+    "translator_reply": "picture",   # переводчик: чем отвечать на снимок: picture (та же картинка на русском) или text (словами)
+    "translator_connection": "",     # переводчик: чьим ключом рисовать: номер сохранённого подключения, own (свой ключ), пусто: найти самому
+    "translator_model": "",          # переводчик: модель, которая рисует (пусто: найти самому)
+    "translator_base_url": "",       # переводчик: свой адрес и ключ, если translator_connection это own
+    "translator_api_key": "",
+    "translator_quality": "high",    # переводчик: качество рисунка: high, medium, low, auto (как решит модель)
+    "translator_price": 0,           # переводчик: цена одной картинки, 0: не задана
+    "translator_parts": False,       # переводчик: большие снимки сразу рисовать по частям, чтобы мелкий текст остался чётким
     "hdd_target_dir": "",            # переселение: куда советовать ставить программы на HDD (пусто: самый свободный HDD)
     "mover_pins": {},                # переселение: её отметки у программ («нужна на SSD», «можно на HDD»)
     "disk_types": {},                # переселение: тип дисков, поправленный руками, например {"D:": "HDD"}
@@ -386,7 +394,8 @@ DEFAULTS: dict = {
     "fish_api_key": "",              # ключ API Fish Audio
     "fish_voice": "",                # ID голоса (из ссылки fish.audio/m/<id>)
     "fish_model": "s3-pro-free",     # бесплатная модель Fish Audio
-    "fish_speed": 1.0,               # скорость речи Fish Audio, 0.5-2
+    "fish_speed": 1.0,               # темп речи Fish Audio, 0.5-2
+    "fish_pitch": 0.0,               # высота голоса Fish Audio, полутоны, от -12 до 12
     "voice_gender": "auto",          # как репетитор говорит о себе: auto (по голосу), male, female, none
 }
 
@@ -539,6 +548,15 @@ def make_image_rec(img: Image.Image, label: str, max_side: int = 1568,
                     media_type, img.width, img.height, label)
 
 
+def open_data_url(data_url: str) -> Image.Image:
+    m = re.match(r"data:image/[\w.+-]+;base64,(.*)", data_url or "", re.S)
+    if not m:
+        raise ValueError("это не похоже на картинку")
+    img = Image.open(io.BytesIO(base64.b64decode(m.group(1))))
+    img.load()
+    return img
+
+
 class ImageStore:
     """Хранит картинки текущего сеанса: файлы для интерфейса и base64 для модели."""
 
@@ -556,12 +574,7 @@ class ImageStore:
         return rec
 
     def add_data_url(self, data_url: str, label: str) -> ImageRec:
-        m = re.match(r"data:image/[\w.+-]+;base64,(.*)", data_url or "", re.S)
-        if not m:
-            raise ValueError("это не похоже на картинку")
-        img = Image.open(io.BytesIO(base64.b64decode(m.group(1))))
-        img.load()
-        return self.add(img, label)
+        return self.add(open_data_url(data_url), label)
 
     def get(self, id_: str) -> ImageRec | None:
         with self._lock:
@@ -589,7 +602,8 @@ class Turn:
     kind: str = ""                 # особый вопрос: "progress" (мой прогресс в работе) или "progress_all"
     check: dict | None = None      # перепроверка ответа подстраховщиком: вердикт, замечания, как правильно
     files: list[dict] = field(default_factory=list)  # приложенные файлы: id, name, type, size, text, note (contents.read)
-    data: dict | None = None       # для карточки вверху разговора о файле (kind "file"): о чём он и какая была оценка
+    data: dict | None = None       # карточка вверху разговора о файле (kind "file"): о чём он и какая была оценка. В переводчике:
+                                   # у вопроса reply (ответить картинкой или текстом), у ответа pictures (что из чего нарисовано)
 
 
 START_KINDS = ("file", "advice")   # начало разговора о файле: досье и оценка. Модель видит их всегда, сколько бы ни говорили

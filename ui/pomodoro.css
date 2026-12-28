@@ -9,9 +9,10 @@
 
 /* строка под полем: слева модель, справа таймер */
 .under{position:relative}
-.under:has(>.pmchip:not([hidden])){min-height:26px;margin-top:5px}
-.under:has(>.pmchip:not([hidden])) #qConnectionToggle{max-width:calc(100% - 112px)}
-.pmchip{position:absolute;right:0;display:inline-flex;align-items:center;gap:5px;height:23px;top:0;padding:0 9px 0 6px;border:1px solid transparent;border-radius:999px;
+.chips{position:absolute;right:0;top:0;display:flex;gap:2px}
+.under:has(.pmchip:not([hidden])){min-height:26px;margin-top:5px}
+.under:has(.pmchip:not([hidden])) #qConnectionToggle{max-width:calc(100% - 112px)}
+.pmchip{display:inline-flex;align-items:center;gap:5px;height:23px;padding:0 9px 0 6px;border:1px solid transparent;border-radius:999px;
   background:none;color:var(--muted);font-size:12px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pmchip[hidden]{display:none}
 .pmchip svg.i{width:15px;height:15px}

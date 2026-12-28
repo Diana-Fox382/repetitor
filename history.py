@@ -58,6 +58,8 @@ def make_title(turns: list, default_questions=()) -> str:
         q = next((_plain(t.text) for t in turns if t.role == "user" and not t.kind), "")
         return _cut(str((first.data or {}).get("title") or "Файл") + (": " + q if q else ""))
     q = _plain(first.text)
+    if (first.data or {}).get("reply"):  # переводчик: что переводили
+        return _cut("Перевод: " + (first.images[0].label if first.images else q))
     generic = (not q or (bool(first.images) and q == core.IMAGE_ONLY_CAPTION)
                or q in {_plain(d) for d in default_questions if d}
                or q.startswith(core.RATE_PHRASE) or "Оцени мою работу" in q)

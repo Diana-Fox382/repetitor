@@ -386,6 +386,17 @@ RRRRRRRD
 .RRRRRD.
 ..DDDD.."""
 
+# облачко с буквой «Я» на кнопке переводчика
+GLYPH = """
+.BBBBBB.
+BBKKKKBB
+BBKBBKBB
+BBBKKKBB
+BBKBBKBB
+BBKBBKBB
+.BBBBBB.
+..B....."""
+
 K = "#0b0304"
 
 
@@ -417,6 +428,7 @@ def variables() -> dict[str, str]:
     v["--t-slot"] = tile("#120406", [("#0c0204", 30), ("#18060a", 26)], 13)
     v["--wire"] = uri(svg_of(grid(WIRE), "#b3a27a"))
     v["--i-tomato"] = frame(TOMATO, {"G": "#9fb46a", "R": "#d9304a", "L": "#ff9aa6", "D": "#8e0f1b"})
+    v["--i-glyph"] = frame(GLYPH, {"B": "#e6d8b5", "K": "#8e0f1b"})
     return v
 
 

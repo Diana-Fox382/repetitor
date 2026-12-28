@@ -154,6 +154,8 @@ api._voice_holds = lambda live: tutor.Api._voice_holds(api, live)
 api._view_watch, api._own = None, lambda: None
 api._make_watch = lambda rec, snap, base: tutor.Api._make_watch(api, rec, snap, base)
 api._stop_watch = lambda: tutor.Api._stop_watch(api)
+api._keep_watch = lambda watch, text: tutor.Api._keep_watch(api, watch, text)
+api._where_now, api._view_moved = tutor.Api._where_now, tutor.Api._view_moved
 tutor.wincapture.IS_WINDOWS = False      # окно не проверяем: под Linux его нет
 res = tutor.Api.show_marks(api, keys[0])
 check("show_marks draws and shows", res == {"ok": True, "seconds": 20.0} and shown
@@ -656,6 +658,22 @@ time.sleep(0.2)
 check("live: window moved mid-animation -> whole picture at the new place", win._anim is None
       and fu.painted[-1][:2] == (lw6.final[1] + 40, lw6.final[2] + 30), str(fu.painted[-1]))
 fu.target = tgt
+# перевод страницы закрыл бы собой репетитора: картинка встаёт под его окно и остаётся там
+placed, real_place = [], getattr(fu, "SetWindowPos", None)
+fu.SetWindowPos = lambda hwnd, after, *a: placed.append(after) or 1
+win.show(img3, x3, y3, 555, tgt, 0, under=777)
+time.sleep(0.2)
+fu.msgs.append(ov.WM_TIMER)
+time.sleep(0.2)
+check("a picture under the program's window: placed there and kept there", placed[:2] == [777, 777] and ov.HWND_TOPMOST not in placed, str(placed))
+placed.clear()
+win.show(img3, x3, y3, 555, tgt, 0)
+time.sleep(0.2)
+fu.msgs.append(ov.WM_TIMER)
+time.sleep(0.2)
+check("usual marks are above everything, as before", placed == [ov.HWND_TOPMOST], str(placed))
+if real_place:
+    fu.SetWindowPos = real_place
 win.hide(wait=True)
 fu.alive = False
 
