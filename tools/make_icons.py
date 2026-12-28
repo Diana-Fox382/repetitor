@@ -2,7 +2,7 @@
 Отдельный черепок темы «Special for sis» собирает tools/pixel_art.py.
 
 Запуск: python tools/make_icons.py [исходный_png]
-Без аргумента ICO строятся из сохранённого файла ui/img/repetitor-logo.png.
+Без аргумента ICO строятся из сохранённого файла ui/img/repetitor-logo.png (его и бабочку собирает butterfly.py).
 С исходным PNG сначала создаётся копия 512×512 для шапки и вкладки.
 """
 from __future__ import annotations

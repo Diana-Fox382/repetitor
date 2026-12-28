@@ -1,10 +1,13 @@
-"""Глазик: Репетитор, свёрнутый в маленький значок поверх остальных окон.
+"""Репетитор, свёрнутый в маленький значок поверх остальных окон: бабочка, а в теме «Special for sis» черепок.
 
-Щелчок открывает окно, глазик можно перетащить куда удобно, правая кнопка показывает меню. Пока идёт помидор, под ним
-время, а когда звенит, рядом появляется облачко с теми же кнопками, что и в окне. В теме «Special for sis» это черепок.
+Щелчок открывает окно, значок можно перетащить куда удобно, правая кнопка показывает меню. Пока идёт помидор, под ним
+время, а когда звенит, рядом появляется облачко с теми же кнопками, что и в окне.
 
-Mind решает, что глазик делает и как выглядит в каждый миг. О Windows он не знает: часы и мышь ему передают.
-EyeWindow это настоящее окно для него. Сам рисунок целиком в eye_art.py.
+Бабочка сидит смирно, чтобы не отвлекать: медленно взмахивает крыльями раз в полминуты, а пока идёт помидор, только если
+навести на неё мышь. Часто машет, лишь когда летит: из шапки на своё место, вслед за мышью и когда звенит.
+
+Mind решает, что значок делает и как выглядит в каждый миг. О Windows он не знает: часы и мышь ему передают.
+EyeWindow это настоящее окно для него. Сам рисунок целиком в eye_art.py. Логотипом раньше был глаз, отсюда имена.
 """
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import eye_art as art
 import overlay
@@ -29,19 +32,31 @@ FRAME = 1 / 60
 TICK_MS = 10            # будильник Windows ходит шагами около 16 мс: просим меньше, чтобы не терять каждый второй кадр
 RING_FOR = 6.5          # столько звенит без остановки
 RING_AGAIN = 20.0       # а потом коротко напоминает о себе раз в столько секунд
-NEAR = 230.0            # ближе этого он замечает мышь (в точках)
-FLIGHT = .46            # столько секунд он летит из шапки окна на своё место
-BLINK = .31             # столько моргает
 GRAB = 6.0              # сдвиг мыши, с которого это перетаскивание, а не щелчок: перо на планшете дрожит
-SIDE, BELOW = 45.0, 74.0  # ближе к краю экрана середину глазика не ставим; снизу место для времени
+SIDE, BELOW = 45.0, 74.0  # ближе к краю экрана середину значка не ставим; снизу место для времени
+FLUTTER = .27           # столько длится один взмах в полёте
 
-# настроение -> как закрывается веко: (через сколько секунд, насколько закрыто)
-LIDS = {
-    "awake": ((.26, -.06), (.5, 0.0)),
-    "paused": ((.4, .3),),
-    "asleep": ((.55, .56), (1.05, .36), (2.2, 1.0)),    # клюёт носом и засыпает: перерыв
-    "peeking": ((.3, .42),),                            # спит, но мышь рядом: приоткрыл посмотреть
-}
+
+@dataclass(frozen=True)
+class Nature:
+    """Повадки. Ключ в rests это настроение: сколько секунд между взмахами (или морганиями), пусто: не шевелится."""
+    lids: dict              # настроение -> как складываются крылья или закрываются глаза: (через сколько секунд, насколько)
+    stir: float             # сколько длится взмах или моргание
+    rests: dict
+    flight: float           # сколько секунд летит из шапки окна на своё место
+    near: float             # ближе этого замечает мышь (в точках)
+
+
+BUTTERFLY = Nature(
+    lids={"awake": ((.7, 0.0),), "paused": ((.8, .5),),
+          "asleep": ((.8, .6), (1.4, .42), (2.8, .94)),     # клюёт носом и засыпает: перерыв
+          "peeking": ((.5, .45),)},                         # спит, но мышь рядом: приоткрыла крылья
+    stir=2.0, rests={"awake": (22, 45), "asleep": (18, 36)}, flight=1.0, near=150.0)
+SKULL = Nature(
+    lids={"awake": ((.26, -.06), (.5, 0.0)), "paused": ((.4, .3),), "asleep": ((.55, .56), (1.05, .36), (2.2, 1.0)),
+          "peeking": ((.3, .42),)},
+    stir=.31, rests={"awake": (3.2, 8), "working": (14, 30), "peeking": (3.2, 8)}, flight=.46, near=230.0)
+NEVER = 1e9
 
 
 def clamp(v: float, lo: float, hi: float) -> float:
@@ -59,9 +74,9 @@ class Mind:
     def __init__(self, act, areas, home: tuple | None = None, rng=random):
         self.act, self.areas, self.rng = act, areas, rng
         self.home = home                # куда его поставила она; None: ещё не двигала
-        self.at = (0.0, 0.0)            # середина глазика в пикселях экрана
+        self.at = (0.0, 0.0)            # середина значка в пикселях экрана
         self.work = (0, 0, 1280, 720)
-        self.theme, self.paint = "classic", None
+        self.theme, self.nature, self.paint = "classic", BUTTERFLY, None
         self.still = False              # в Windows выключена анимация: без движений
         self.timer: dict | None = None  # состояние помидора и когда оно пришло
         self.timer_at = 0.0
@@ -69,10 +84,12 @@ class Mind:
 
     def _reset(self, now: float) -> None:
         self.mood = "awake"
-        self.path = [(now, 0.0)]        # веко: точки во времени
+        self.path = [(now, 0.0)]        # крылья или глаза: точки во времени
         self.look = (0.0, 0.0)
         self.zoom, self.tilt, self.spin, self.rush = 1.0, 0.0, 0.0, 0.0
-        self.blink_at, self.next_blink = -9.0, now + 2.2
+        self.air, self.beats = 0.0, 0.0     # насколько она сейчас в полёте и сколько взмахов сделала
+        self.stir_at, self.next_stir, self.stir_as = -99.0, now + 2.2, "awake"
+        self.touched = False            # мышь уже была на ней: на каждый заход один взмах
         self.shown, self.start = now, None
         self.ring_at, self.ring_for = None, RING_FOR
         self.talk: dict | None = None
@@ -88,12 +105,15 @@ class Mind:
                start: tuple | None = None, still: bool = False) -> None:
         """Показаться. near: точка на мониторе, где было окно. start: (x, y, размер) логотипа в шапке: оттуда он прилетит."""
         self.theme, self.still = theme if theme in art.THEMES else "classic", still
+        self.nature = SKULL if self.theme == "sis" else BUTTERFLY
         self._reset(now)
+        if self.nature is BUTTERFLY:    # прилетела, намахалась: следующий взмах нескоро
+            self.next_stir = now + self.rng.uniform(*BUTTERFLY.rests["awake"])
         self.place(near)
         self.pos, self.start = self.at, start
         self.set_timer(now, timer)
         self.mood = self._mood()        # уже спит, если перерыв
-        self.path = [(now, LIDS[self.mood][-1][1])]
+        self.path = [(now, self.nature.lids[self.mood][-1][1])]
 
     def place(self, near: tuple | None = None) -> None:
         """Встать на своё место: на том мониторе, где оставили, и не за краем."""
@@ -200,7 +220,7 @@ class Mind:
             self.over = ""
 
     def cancel(self) -> None:
-        """Мышь отобрали посреди нажатия: глазик остаётся там, где он сейчас."""
+        """Мышь отобрали посреди нажатия: значок остаётся там, где он сейчас."""
         if self.moved:
             self.home = self.at
             self.place()
@@ -230,15 +250,48 @@ class Mind:
         t = self.timer or {}
         return t.get("status") == "run" and t.get("phase") == "focus" and self.ring_at is None
 
-    def _blink(self, now: float) -> float:
-        if now >= self.next_blink:
-            self.blink_at = now
-            again = self.rng.random() < .16 and not self._working()     # иногда моргает дважды подряд
-            self.next_blink = now + (.36 if again else self.rng.uniform(*((14, 30) if self._working() else (3.2, 8))))
-        u = now - self.blink_at
-        if u < .085:
-            return art.smooth(u / .085)
-        return 1.0 if u < .115 else 1 - art.smooth((u - .115) / .19)
+    def _rest(self) -> tuple | None:
+        """Сколько секунд сидеть до следующего взмаха или моргания. None: не шевелиться."""
+        if self.still or (self.ring_at is not None and self.nature is BUTTERFLY):
+            return None
+        if self.mood == "awake" and self._working():
+            return self.nature.rests.get("working")
+        return self.nature.rests.get(self.mood)
+
+    def _stir(self, now: float) -> tuple:
+        """(насколько сейчас закрыты глаза или сложены крылья из-за моргания или взмаха, от 0 до 1; идёт ли он)."""
+        rest = self._rest()
+        touch = bool(self.over in ("eye", "pill") and not self.down)
+        if self.nature is BUTTERFLY and touch and not self.touched and self.mood == "awake" and not self.still \
+                and now - self.stir_at > self.nature.stir + .6:
+            self.next_stir = now        # навели мышь: здоровается, даже если идёт помидор
+            rest = rest or (NEVER, NEVER)
+        self.touched = touch
+        if rest is None:
+            self.next_stir = NEVER
+        elif self.next_stir == NEVER:
+            self.next_stir = now + self.rng.uniform(*rest)
+        if now >= self.next_stir:
+            self.stir_at, self.stir_as = now, self.mood
+            again = self.rng.random() < .16 and self.nature is SKULL and not self._working()    # иногда моргает дважды подряд
+            self.next_stir = NEVER if rest[0] == NEVER else now + (.36 if again else self.rng.uniform(*rest))
+        u, long = now - self.stir_at, self.nature.stir
+        if u >= long:
+            return 0.0, False
+        if self.nature is SKULL:
+            return art.smooth(u / .085) if u < .085 else 1.0 if u < .115 else 1 - art.smooth((u - .115) / .19), True
+        return math.sin(math.pi * (u / long) ** .85) ** 2, True     # складывает чуть быстрее, чем раскрывает
+
+    def _fly(self, now: float, dt: float) -> bool:
+        """В полёте крылья машут часто, а когда она села, взмахи затихают. True: ещё машет."""
+        if self.nature is SKULL or self.still:
+            return False
+        flying = self.moved or now - self.shown < self.nature.flight * .82
+        self.air += (float(flying) - self.air) * (1 - math.exp(-(16 if flying else 4.5) * dt))
+        self.beats += dt / FLUTTER * (.45 + .55 * self.air)
+        if not flying and self.air < .03:
+            self.air = self.beats = 0.0
+        return self.air > 0
 
     def _ringing(self, now: float) -> tuple:
         """(секунда движения или None, через сколько начнётся следующее)."""
@@ -255,7 +308,7 @@ class Mind:
         return (u - RING_AGAIN, None) if u >= RING_AGAIN else (None, RING_AGAIN - u)
 
     def _clock(self, now: float) -> tuple:
-        """(время под глазиком, через сколько оно сменится)."""
+        """(время под значком, через сколько оно сменится)."""
         t = self.timer
         if not t or t["status"] == "idle":
             return None, None
@@ -274,7 +327,7 @@ class Mind:
             return None, False
         if t["until"] and now >= t["until"]:
             self.hush(t["until"])
-        show = art.smooth((now - max(t["at"], self.shown + FLIGHT) - .12) / .2)     # сначала пусть прилетит
+        show = art.smooth((now - max(t["at"], self.shown + self.nature.flight) - .12) / .2)     # сначала пусть прилетит
         if t["gone"] is not None:
             show = min(show, 1 - (now - t["gone"]) / .13)
             if show <= 0:
@@ -286,20 +339,20 @@ class Mind:
         bubble = art.Bubble(t["text"], t["buttons"], kind, hover=self.over, down=self.down)
         s, (left, top, right, bottom), (x, y) = self.paint.s, self.work, self.at
         w, h = self.paint.bubble_size(bubble)
-        need = w + (art.THEMES[self.theme]["tile"] / 2 + art.NEAR + 6) * s
+        need = w + (self.paint.half + art.NEAR + 6) * s
         side = -1 if x - left >= need and (x > (left + right) / 2 or right - x < need) else 1
         up = clamp(0, (y + h / 2 - bottom) / s + 8, max((y + h / 2 - bottom) / s + 8, (y - h / 2 - top) / s - 8))
         return replace(bubble, side=side, up=round(up), show=round(show, 2)), show < 1
 
     def _gaze(self, dt: float, cursor: tuple | None) -> bool:
-        """Перевести взгляд на мышь, если она рядом. True: взгляд ещё движется."""
+        """Повернуться к мыши, если она рядом: черепок смотрит, бабочка чуть наклоняется. True: ещё поворачивается."""
         if self.over and cursor and not self.down:
             self.over = self.zone(*cursor)      # мышь могла уйти молча
         aim, self.seen = (0.0, 0.0), False
         if cursor and self.mood in ("awake", "peeking"):
             dx, dy = (cursor[0] - self.at[0]) / self.paint.s, (cursor[1] - self.at[1]) / self.paint.s
             far = math.hypot(dx, dy)
-            if self.over or self.down or (far < NEAR and not self._working()):
+            if self.over or self.down or (far < self.nature.near and not self._working()):
                 self.seen = True
                 k = min(1.0, far / 80) / max(far, 1)
                 aim = (dx * k, dy * k)
@@ -326,40 +379,55 @@ class Mind:
         return self.zoom != want or self.moved or self.tilt != 0
 
     def _arrive(self, now: float, pose: art.Pose) -> tuple:
-        """Первые полсекунды: прилетает из шапки окна или выскакивает на месте. (поза, место, летит ли ещё)."""
-        u, (x, y) = now - self.shown, self.at
-        if self.still or self.moved or u >= FLIGHT:
+        """Прилетает из шапки окна или появляется на месте. (поза, место, летит ли ещё)."""
+        u, (x, y), long = now - self.shown, self.at, self.nature.flight
+        if self.still or self.moved or u >= long:
             return pose, self.at, False
-        if self.start:
-            p = 1 - (1 - u / FLIGHT) ** 3
+        if self.start and self.nature is BUTTERFLY:     # вспорхнула, полетела по дуге и мягко села
+            p, s = art.smooth(u / long), self.paint.s
+            x0, y0, size = self.start
+            way, up = x - x0, math.sin(math.pi * p)
+            x, y = x0 + way * p, y0 + (y - y0) * p - (30 * up + 7 * math.sin(math.tau * u / .36) * up) * s
+            k = size / (self.paint.logo * s) * (1 - p) + p
+            pose = replace(pose, angle=pose.angle + clamp(way / (9 * s), -15, 15) * up)
+        elif self.start:
+            p = 1 - (1 - u / long) ** 3
             x0, y0, size = self.start
             x, y = x0 + (x - x0) * p, y0 + (y - y0) * p - 26 * self.paint.s * math.sin(math.pi * p)
-            k = size / (art.HALF * 2 * self.paint.s) * (1 - p) + p
+            k = size / (self.paint.logo * self.paint.s) * (1 - p) + p
         else:
             p = min(1.0, u / .36)
             k = max(.2, 1 + 2.4 * (p - 1) ** 3 + 1.4 * (p - 1) ** 2)
-        return replace(pose, sx=pose.sx * k, sy=pose.sy * k, alpha=min(1.0, u / .09)), (x, y), True
+        # из шапки бабочка вылетает сразу видимой: в этот миг она лежит ровно на логотипе
+        seen = 1.0 if self.start and self.nature is BUTTERFLY else min(1.0, u / .09)
+        return replace(pose, sx=pose.sx * k, sy=pose.sy * k, alpha=seen), (x, y), True
 
     def step(self, now: float, cursor: tuple | None = None) -> tuple:
         """(следующий кадр или None, если ничего не изменилось; через сколько секунд позвать снова)."""
         dt, self.last = clamp(now - self.last, .001, 1 / 25), now
         mood = self._mood()
         if mood != self.mood:
-            self.path = [(now, self._lid(now))] + [(now + t, v) for t, v in LIDS[mood]]
+            self.path = [(now, self._lid(now))] + [(now + t, v) for t, v in self.nature.lids[mood]]
             self.mood = mood
+            if self.nature is BUTTERFLY and self.next_stir != NEVER:    # только что устроилась: пусть посидит
+                self.next_stir = NEVER
         beat, wait_ring = self._ringing(now)
         lid, busy = self._lid(now), now < self.path[-1][0]
-        blinks = mood in ("awake", "peeking") and not self.still
-        if blinks and beat is None:
-            lid = max(lid, self._blink(now))
-            busy = busy or now - self.blink_at < BLINK
-        dozing = mood == "asleep" and not busy and self.theme == "sis"      # над черепком «z z»
-        busy = any((busy, self._gaze(dt, cursor), self._sway(dt)))
+        stir, stirs = self._stir(now) if beat is None else (0.0, False)
+        dozing = mood == "asleep" and not busy and self.nature is SKULL     # над черепком «z z»
+        busy = any((busy, stirs, self._gaze(dt, cursor), self._sway(dt), self._fly(now, dt)))
 
         if beat is not None and not self.still:
             pose, busy = art.ring(self.theme, beat), True
             pose = replace(pose, angle=pose.angle + self.tilt)
+        elif self.nature is BUTTERFLY:
+            if stirs:       # во сне только чуть приоткрывает крылья
+                lid = lid - .22 * stir if self.stir_as == "asleep" else max(lid, stir)
+            lid += (.85 * art.flutter(self.beats, 1) - lid) * self.air
+            pose = art.Pose(lid=art.level(lid) / art.LEVELS, angle=self.tilt + self.look[0] * 5,
+                            dx=round(self.look[0] * 2, 1), dy=round(self.look[1] * 2, 1), sx=self.zoom, sy=self.zoom)
         else:
+            lid = max(lid, stir)
             pose = art.Pose(lid=lid, look=self.look, angle=self.tilt, pivot=-1.0 if self.tilt else 0.0, sx=self.zoom,
                             sy=self.zoom, eyes=int(self.seen or self.moved), jaw=int(self.moved),
                             snore=int(now) % 3 if dozing else 0)
@@ -377,11 +445,11 @@ class Mind:
         if busy or flies or moves:
             return frame, FRAME
         waits = [w for w in (wait_clock, wait_ring) if w is not None]
-        if blinks:
-            waits.append(self.next_blink - now)
+        if self.next_stir != NEVER:
+            waits.append(self.next_stir - now)
         if self.talk and self.talk["until"]:
             waits.append(self.talk["until"] - now)
-        if cursor and blinks and not self._working():
+        if cursor and mood in ("awake", "peeking") and not self.still and not self._working():
             waits.append(.1)                    # присматривает за мышью
         return frame, max(FRAME, min(waits, default=1.0))
 
@@ -447,7 +515,7 @@ def covers(window: tuple, screen: tuple) -> bool:
 
 class EyeWindow(overlay.LayeredWindow):
     """on_action(имя) зовётся в своём потоке: open, start, toggle, next, more, stop, quit, moved."""
-    CLASS, NAME = "RepetitorEye", "Глазик репетитора"
+    CLASS, NAME = "RepetitorEye", "Значок репетитора"
 
     def __init__(self, on_action, home: tuple | None = None):
         super().__init__()
@@ -468,7 +536,7 @@ class EyeWindow(overlay.LayeredWindow):
 
     # ---------- снаружи
     def show(self, theme: str, timer: dict | None, near: tuple | None = None, start: tuple | None = None) -> bool:
-        """Показать глазик. False: не вышло, тогда окно прятать нельзя."""
+        """Показать значок. False: не вышло, тогда окно прятать нельзя."""
         if not self.available:
             return False
         self._start()
@@ -506,7 +574,7 @@ class EyeWindow(overlay.LayeredWindow):
 
     @contextmanager
     def unseen(self, rect: tuple):
-        """На время снимка для нейросети глазика на экране как будто нет. На снимках, которые она делает сама
+        """На время снимка для нейросети значка на экране как будто нет. На снимках, которые она делает сама
         (Win+Shift+S, запись экрана), он остаётся."""
         shown = self.visible and not self._veiled
         m = self.mind
@@ -577,7 +645,7 @@ class EyeWindow(overlay.LayeredWindow):
         self._draw()
 
     def _veil(self) -> None:
-        """Поверх фильма или игры на весь экран глазик нужен, только если идёт таймер."""
+        """Поверх фильма или игры на весь экран значок нужен, только если идёт таймер."""
         hide = (self.mind.timer or {}).get("status", "idle") == "idle" and self._film()
         if hide != self._veiled:
             self._veiled = hide

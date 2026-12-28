@@ -1,4 +1,4 @@
-"""Глазик со стороны окна: логотип в шапке это кнопка во всех темах, за него окно по-прежнему перетаскивают,
+"""Значок вместо окна со стороны страницы: логотип в шапке это кнопка во всех темах, за него окно по-прежнему перетаскивают,
 галочка автозапуска в настройках показывает то, что записано в Windows."""
 import os
 import shutil
@@ -87,11 +87,11 @@ with sync_playwright() as p:
           return {b: [b.left, b.top, b.width, b.height], l: [l.left, l.top, l.width, l.height], next: next.left, bottom: top.bottom, hit: hit.id, title: document.querySelector('#bEye').title}; }""")
         same = theme == "sis" or all(abs(a - c) < 1 for a, c in zip(r["b"], r["l"]))
         ok = (same and r["b"][0] + r["b"][2] <= r["next"] + .5 and r["b"][2] >= 40 and r["b"][1] + r["b"][3] <= r["bottom"] and r["hit"] == "bEye"
-              and r["title"] == ("Свернуть в черепок" if theme == "sis" else "Свернуть в глазик"))
+              and r["title"] == ("Свернуть в черепок" if theme == "sis" else "Свернуть в бабочку"))
         if not ok:
             check(f"{theme}: the button lies on the logo", False, str(r))
         pg.close()
-    check("all themes at 380 px: the button lies on the logo, says eye or skull", True)
+    check("all themes at 380 px: the button lies on the logo, says butterfly or skull", True)
 
     # настройки
     pg = page()
@@ -103,12 +103,12 @@ with sync_playwright() as p:
     pg.wait_for_function("document.querySelector('#toast').textContent.includes('Готово')")
     check("switched on at once, without Save", pg.evaluate("ASKED") == [None, True] and pg.is_checked("#sAuto"))
     text = "() => document.querySelector('#sAuto').closest('.f').innerText.replace(/\\s+/g, ' ')"
-    check("the text speaks about the eye", "только глазик" in pg.evaluate(text) and "по глазу в шапке" in pg.evaluate(text), pg.evaluate(text))
+    check("the text speaks about the butterfly", all(x in pg.evaluate(text) for x in ("только бабочка", "Щёлкни по ней", "по бабочке в шапке")), pg.evaluate(text))
     pg.locator("#sAuto").scroll_into_view_if_needed()
     pg.wait_for_timeout(200)
     pg.screenshot(path=str(OUT / "ui_eye.png"))
     pg.select_option("#sTheme", "sis")
-    check("another theme is tried on: the text speaks about the skull", "только черепок" in pg.evaluate(text) and "по черепку в шапке" in pg.evaluate(text))
+    check("another theme is tried on: the text speaks about the skull", all(x in pg.evaluate(text) for x in ("только черепок", "Щёлкни по нему", "по черепку в шапке")))
     pg.uncheck("#sAuto")
     pg.wait_for_function("document.querySelector('#toast').textContent.includes('сам не запустится')")
     check("switched off", pg.evaluate("ASKED").pop() is False and not pg.is_checked("#sAuto"))

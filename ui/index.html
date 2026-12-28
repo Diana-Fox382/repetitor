@@ -42,7 +42,7 @@ html body .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thumbs{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 0 6px}
 .thumbs img{display:block;height:74px;max-width:190px;object-fit:cover;border-radius:9px;border:1px solid var(--line);cursor:zoom-in}
 .who{font-size:12px;color:var(--muted);margin:0 0 4px;display:flex;align-items:center;gap:6px}
-.who .app-logo{width:16px;height:16px}
+.who .app-logo{width:20px;height:20px;margin:-2px 0}
 
 .md{overflow-wrap:anywhere}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
@@ -585,7 +585,7 @@ body.voice .act[data-act=speak]{display:grid}
 </head>
 <body>
 <div class="top">
-  <div class="brand"><img class="app-logo" src="img/repetitor-logo.png" alt=""><span>Репетитор</span><button class="eyebtn" id="bEye" type="button" title="Свернуть в глазик" aria-label="Свернуть в глазик" hidden></button></div>
+  <div class="brand"><img class="app-logo" src="img/repetitor-logo.png" alt=""><span>Репетитор</span><button class="eyebtn" id="bEye" type="button" title="Свернуть в бабочку" aria-label="Свернуть в бабочку" hidden></button></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
   <button class="ib" id="bJour" title="Журналы оценок: у каждой работы свой" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.2"/><path d="M8.6 3.5v17"/><path d="M11.2 15.2l2.2-2.6 1.8 1.6 2.3-3.4"/></svg></button>
   <button class="ib" id="bClean" title="Уборка диска" hidden><svg class="i" viewBox="0 0 24 24"><path d="M16.2 3.2l-4.3 7.6"/><path d="M8.2 11h7.4l1.6 9.4H6.6z"/><path d="M10.4 14.6v5.6M13.4 14.6v5.6"/></svg></button>
@@ -965,7 +965,7 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="sFrame"><option value="custom">Своя шапка в цветах темы</option><option value="system">Обычная рамка Windows</option></select>
       <small>Поменяется, когда репетитор запустится заново.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sAuto"> Запускать вместе с Windows</label>
-      <small>После включения компьютера появится только <span data-eye="глазик|черепок">глазик</span> поверх остальных окон. Щёлкни по нему, и откроется Репетитор. Свернуть обратно: щелчок по <span data-eye="глазу|черепку">глазу</span> в шапке. Меняется сразу, без кнопки «Сохранить».</small>
+      <small>После включения компьютера появится только <span data-eye="бабочка|черепок">бабочка</span> поверх остальных окон. Щёлкни по <span data-eye="ней|нему">ней</span>, и откроется Репетитор. Свернуть обратно: щелчок по <span data-eye="бабочке|черепку">бабочке</span> в шапке. Меняется сразу, без кнопки «Сохранить».</small>
       <small id="sAutoNote"></small></div>
     <div id="chk"></div>
 
@@ -2183,7 +2183,7 @@ const app = {
   setInfo(info){ Object.assign(S.info, info || {});
     if (info && 'connection' in info) renderConnectionOptions();
     if (info && info.pomodoro) app.pomodoro(info.pomodoro);  // таймер живёт в pomodoro.js
-    if ('eye' in S.info) app.eye(S.info.eye);  // а глазик в eye.js
+    if ('eye' in S.info) app.eye(S.info.eye);  // а значок в eye.js
     if (info && info.translator) app.painter(info.translator);  // чем рисует переводчик (translator.js)
     if (S.info.show_reasoning === false) document.querySelectorAll('.reasoning').forEach(e => e.remove());
     applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
@@ -4454,5 +4454,6 @@ applyHint(); renderVoice(); updateSend(); autosize();
 </script>
 <script src="pomodoro.js"></script>
 <script src="eye.js"></script>
+<script src="butterfly.js"></script>
 </body>
 </html>

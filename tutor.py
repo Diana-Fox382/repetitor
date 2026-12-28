@@ -242,12 +242,12 @@ class Api:
         self._icon_theme = None     # в цветах какой темы сейчас значок окна
         self._maxed = False         # такое окно развёрнуто на весь экран своей кнопкой
         self._normal_rect = None    # где оно было до этого
-        # глазик: окно спрятано, вместо него маленький значок поверх остальных окон (eye.py)
+        # окно спрятано, вместо него маленький значок поверх остальных окон: бабочка или черепок (eye.py)
         self._eye = eye.EyeWindow(self._eye_action, load_eye_place())
         self._folded = False
         self._fold_lock = threading.RLock()
-        self._voice_asleep = False  # запустились глазиком: модели голоса ещё не грузили
-        self._pomo_text = ""        # чем закончился последний помидор: эту фразу повторит глазик
+        self._voice_asleep = False  # запустились значком: модели голоса ещё не грузили
+        self._pomo_text = ""        # чем закончился последний помидор: эту фразу повторит значок
 
     # ------------------------------------------------------------ открытый разговор
     @property
@@ -1989,7 +1989,7 @@ class Api:
             "space": self._space,
             "show_cost": bool(self._cfg.get("show_cost", True)),
             "frameless": self._frame_custom,
-            "eye": self._eye.available,  # логотип в шапке сворачивает окно в глазик
+            "eye": self._eye.available,  # логотип в шапке сворачивает окно в значок
             "maxed": self._maxed,
             "chat_bg": self._chat_bg(),
             "plate_alpha": _clamp(self._cfg.get("plate_alpha", 90), 30, 100, 90, int),
@@ -3476,7 +3476,7 @@ class Api:
         # пока она диктует вопрос, не звеним: звонок попал бы в микрофон
         sound = rang and state["opts"]["sound"] and not self._listening
         folded = self._folded
-        if folded:  # окна нет: звенит и отвечает сам глазик
+        if folded:  # окна нет: звенит и отвечает сам значок
             self._eye.timer(state)
             if rang:
                 self._eye.ring(state, text)
@@ -4193,15 +4193,15 @@ class Api:
             log.exception("close")
         return True
 
-    # ------------------------------------------------------------ глазик (сам значок в eye.py, рисунок в eye_art.py)
+    # ------------------------------------------------------------ значок вместо окна (как он себя ведёт, в eye.py, рисунок в eye_art.py)
 
     def _theme(self) -> str:
         name = self._chrome_theme or self._cfg.get("theme", "classic")
         return name if name in THEMES else "classic"
 
     def eye_fold(self, logo: dict | None = None) -> bool:
-        """Щелчок по логотипу в шапке: окно прячется, остаётся глазик. logo: где логотип на странице, {x, y, size}
-        в пикселях экрана от её угла. Глазик появится ровно на нём и перелетит на своё место."""
+        """Щелчок по логотипу в шапке: окно прячется, остаётся значок. logo: где логотип на странице, {x, y, size}
+        в пикселях экрана от её угла. Значок появится ровно на нём и перелетит на своё место."""
         with self._fold_lock:
             if self._folded or self._mouse_running:
                 return self._folded
@@ -4220,7 +4220,7 @@ class Api:
         return True
 
     def _start_folded(self) -> None:
-        """Запустились вместе с Windows: окно создано спрятанным, показываем глазик. Если он не появился,
+        """Запустились вместе с Windows: окно создано спрятанным, показываем значок. Если он не появился,
         открываем окно, иначе программы не было бы видно совсем."""
         if self._show_eye():
             self._pomo.start()  # помидор, который шёл до перезапуска, продолжается, даже если страница ещё грузится
@@ -4232,16 +4232,16 @@ class Api:
         if not self._eye.show(self._theme(), state, near, start):
             log.warning("the eye did not appear")
             return False
-        if state["status"] == "ring":  # звонок ещё ждёт ответа: кнопки нужны и глазику
+        if state["status"] == "ring":  # звонок ещё ждёт ответа: кнопки нужны и значку
             self._eye.ring(state, self._pomo_text or self._pomo_phrase(state))
-        elif not read_state().get("hint"):  # в самый первый раз глазик рассказывает, что с ним делать
+        elif not read_state().get("hint"):  # в самый первый раз значок рассказывает, что с ним делать
             save_state(hint=True)
             self._eye.say("Я здесь. Щёлкни, и откроется окно. А ещё меня можно перетащить, куда удобно.",
                           (("ok", "Понятно"),), 20)
         return True
 
     def _open_window(self) -> None:
-        """Показать окно и вывести его вперёд. Глазик, если был, прячется."""
+        """Показать окно и вывести его вперёд. Значок, если был, прячется."""
         with self._fold_lock:
             folded, self._folded = self._folded, False
             try:
@@ -4259,14 +4259,14 @@ class Api:
         self._wake_voice()
 
     def _wake_voice(self) -> None:
-        """Загрузить модели голоса, если их отложили при запуске глазиком."""
+        """Загрузить модели голоса, если их отложили при запуске значком."""
         with self._fold_lock:
             asleep, self._voice_asleep = self._voice_asleep, False
             if asleep and self._voice:
                 self._voice.start()
 
     def _eye_action(self, name: str) -> None:
-        """Нажали на глазик, на кнопку в его облачке или выбрали пункт меню."""
+        """Нажали на значок, на кнопку в его облачке или выбрали пункт меню."""
         try:
             if name == "open":
                 self._open_window()
@@ -4461,7 +4461,7 @@ def _turn_id(value) -> int | None:
 
 
 def read_state() -> dict:
-    """state.json: где стояло окно (rect), где глазик (eye), показана ли подсказка про него (hint).
+    """state.json: где стояло окно (rect), где значок (eye), показана ли подсказка про него (hint).
     Старую запись (x, y от pywebview) не читаем: из-за путаницы pywebview с масштабом окно по
     ней могло оказаться за краем мониторов."""
     try:
@@ -4494,7 +4494,7 @@ def load_window_state() -> tuple | None:
 
 
 def load_eye_place() -> tuple | None:
-    """Куда она поставила глазик."""
+    """Куда она поставила значок."""
     p = read_state().get("eye")
     return tuple(p) if isinstance(p, list) and len(p) == 2 and all(type(v) is int for v in p) else None
 
@@ -4549,7 +4549,7 @@ def ask_args(argv: list[str]) -> list[str] | None:
     return [a for a in argv[argv.index("--ask") + 1:] if a.strip()]
 
 
-EYE_ARG = "--eye"  # запуск вместе с Windows (autostart.py): сразу глазиком, без окна
+EYE_ARG = "--eye"  # запуск вместе с Windows (autostart.py): сразу значком, без окна
 AUTOPLAY_ARG = "--autoplay-policy=no-user-gesture-required"
 
 
@@ -4586,7 +4586,7 @@ def main() -> None:
     # своя шапка вместо белой системной; в config.json "window_frame": "system" вернёт обычную рамку
     api._frame_custom = wincapture.IS_WINDOWS and api._cfg.get("window_frame") != "system"
     api._icon_theme = theme
-    # глазиком: окно создаётся спрятанным, а модели голоса подождут, чтобы не тормозить включение компьютера
+    # значком: окно создаётся спрятанным, а модели голоса подождут, чтобы не тормозить включение компьютера
     api._folded = as_eye and api._eye.available
     api._voice_asleep = api._folded and api._pomo.state()["status"] == "idle"
     window = webview.create_window(
