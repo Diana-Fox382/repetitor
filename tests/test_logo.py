@@ -44,4 +44,4 @@ with Image.open(ROOT / "ui/img/sis-logo.png") as im:
 html = (ROOT / "ui" / "index.html").read_text("utf-8")
 assert re.search(r'<link id="appFavicon" rel="icon"[^>]+img/repetitor-logo\.png', html)
 assert html.count('<img class="app-logo"') == 3
-print("PASS common eye and sister skull, nine Windows sizes, transparency and favicon")
+print("PASS common butterfly and sister skull, nine Windows sizes, transparency and favicon")

@@ -23,8 +23,9 @@ with sync_playwright() as pw:
             p.set_viewport_size({"width":width,"height":780})
             for selector in (".brand img.app-logo",".who img.app-logo"):
                 img=p.locator(selector).first
-                target = 48 if selector.startswith(".brand") else 16
+                target = 48 if selector.startswith(".brand") else 20
                 if theme == "sis":
+                    target = 48 if target == 48 else 16
                     expect(img).to_be_hidden()
                     assert img.evaluate("""(e, target)=>{
                         const s = getComputedStyle(e.parentElement, "::before");
@@ -52,4 +53,4 @@ with sync_playwright() as pw:
     assert not p.locator(".brand b,.who b").count()
     assert not errors,errors
     b.close()
-print("PASS eye and sister skull switch in all themes, six widths, no cropped controls")
+print("PASS butterfly and sister skull switch in all themes, six widths, no cropped controls")
