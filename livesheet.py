@@ -127,6 +127,7 @@ class LiveSheet:
         self._last = None                     # что видели в прошлый раз: ничего не поменялось, и сравнивать незачем
         self.hidden: set[int] = set()
         self.done = False                     # перевод готов целиком
+        self._runs = False
 
     # ---------------------------------------------------------------- что нарисовано
     def picture(self) -> Image.Image:
@@ -148,12 +149,16 @@ class LiveSheet:
     def tell(self, text: str) -> None:
         """Надпись о том, что сейчас происходит, поверх листа."""
         with self._lock:
+            if self._stop.is_set():
+                return
             self._text = text
             self._show()
 
     def paint(self, painter, final: bool = False) -> None:
         """На листе прибавилось. Пока перевод печатается, перерисовываем не чаще четырёх раз в секунду."""
         with self._lock:
+            if self._stop.is_set():
+                return
             self._painter = painter
             self._learn()
             if final:
@@ -190,12 +195,14 @@ class LiveSheet:
         """Посмотреть на страницу и спрятать или вернуть надписи. Возвращает, видна ли хоть одна."""
         if not self._plates:
             return not self.done
-        seen = self.look()
-        if seen is None or seen[0].size != self.base.size:             # сейчас не посмотреть: оставляем как есть
+        seen, base = self.look(), self.base
+        if seen is None or base is None or seen[0].size != base.size:  # сейчас не посмотреть: оставляем как есть
             return True
         img, under, who = seen
         img = img.convert("L")
         with self._lock:
+            if self._stop.is_set():
+                return True
             owners = {n: tuple(who(x, y) for x, y in p.points) for n, p in self._plates.items()} if who else {}
             same = img.tobytes(), under, owners
             if same != self._last:
@@ -238,12 +245,27 @@ class LiveSheet:
 
     # ---------------------------------------------------------------- поток
     def start(self) -> None:
+        self._runs = True
         threading.Thread(target=self._loop, daemon=True, name="livesheet").start()
 
     def stop(self) -> None:
         self._stop.set()
+        if not self._runs:
+            self._let_go()
+
+    def _let_go(self) -> None:
+        """Лист больше не нужен. Большие картинки отпускаем сразу: сборщик мусора добрался бы до них нескоро."""
+        with self._lock:
+            self._stop.set()
+            self._painter, self._plates, self._last, self.base = None, {}, None, None
 
     def _loop(self) -> None:
+        try:
+            self._watch()
+        finally:
+            self._let_go()
+
+    def _watch(self) -> None:
         touched, waited = None, 0.0
         while not self._stop.wait(ACTIVE / 2):
             now = self.idle()
@@ -256,7 +278,7 @@ class LiveSheet:
                     alive = self.check()
             except Exception:
                 log.exception("live sheet")
-                return
+                self.look, alive = (lambda: None), True                # посмотреть не вышло: пусть перевод просто лежит, пока его не уберут
             if alive:
                 self._empty = 0.0
             elif not self._empty:
