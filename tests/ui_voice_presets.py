@@ -145,6 +145,10 @@ with tempfile.TemporaryDirectory(prefix="rep-voices-") as tmp, sync_playwright()
                 assert cfg["voice_hotkey"] == "F11"
             def status(self):
                 return {"state": self.state, "can_listen": True}
+            def wake(self, what="speak"):
+                return True
+            def close(self):
+                pass
             def can_speak(self):
                 return self.state == "ready"
             def loading(self):

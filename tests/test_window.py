@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import types
 from pathlib import Path
 
@@ -542,8 +543,15 @@ try:
     check("restore by the button", r == {"max": False} and fu.log[-1] == ("pos", 77, 10, 20, 480, 800, wf.SWP_NOZORDER | wf.SWP_NOACTIVATE),
           str(fu.log))
     fu.log.clear()
-    check("resize starts at the edge", tutor.Api.win_resize(fa, "e") == {"ok": True} and fu.log[-1][3] == 11, str(fu.log))
+    fu.inmove, fu.moves = False, [(500, 400), (530, 400)]
+    r, end = tutor.Api.win_resize(fa, "e"), time.monotonic() + .25
+    while len([x for x in fu.log if x[0] == "pos"]) < 1 and time.monotonic() < end:
+        time.sleep(.005)
+    check("resize starts at once and by hand: a window without the system frame is never resized by Windows itself", r == {"ok": True}
+          and not [x for x in fu.log if x[0] == "post"] and [x for x in fu.log if x[0] == "pos"], str(fu.log))
     fu.down = False
+    time.sleep(.05)
+    fu.inmove, fu.moves = True, None
     check("drag after the button was released does nothing", tutor.Api.win_drag(fa) == {"ok": False, "max": False})
 
     # запасной путь: Windows не начала двигать окно, оно едет за мышью само

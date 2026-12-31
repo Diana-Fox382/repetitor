@@ -69,7 +69,7 @@ THEME_CHROME = {
 }
 # фон окна, пока страница ещё грузится: без вспышки чужого цвета
 WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4", "sis": "#1a0508"}
-VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
+VOICE_SETTING_KEYS = ("voice_enabled", "voice_keep", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
                       "tts_engine", "fish_api_key", "fish_voice", "fish_model", "fish_speed", "fish_pitch", "mic_silence_ms", "voice_gender")
 FISH_PHRASE = "Привет! Вот так теперь звучит мой голос. Подвинь высоту и темп, если что-то режет слух, и послушай ещё раз."
@@ -128,6 +128,7 @@ try:
     import viewwatch
     import voice
     import voice_presets
+    import voicehost
     import webview
     import winframe
     from PIL import Image
@@ -250,7 +251,8 @@ class Api:
         self._eye = eye.EyeWindow(self._eye_action, load_eye_place())
         self._folded = False
         self._fold_lock = threading.RLock()
-        self._voice_asleep = False  # запустились значком: модели голоса ещё не грузили
+        self._voice_asleep = False  # запустились значком: голос ждёт, пока откроют окно
+        self._voice_waits = 0       # сколько готовых фраз ждут, пока голос загрузится
         self._pomo_text = ""        # чем закончился последний помидор: эту фразу повторит значок
 
     # ------------------------------------------------------------ открытый разговор
@@ -1562,11 +1564,10 @@ class Api:
             return {"error": f"Не получилось сделать снимок: {e}"}
 
     def set_on_top(self, value: bool) -> bool:
+        """Булавка: держать окно поверх остальных. Менять это можно только в потоке самого окна. Отсюда оно замирало навсегда:
+        Windows ждёт ответа от потока окна, а тот ждёт Python, который занят этим самым вызовом."""
         self._cfg["always_on_top"] = bool(value)
-        try:
-            self._window.on_top = bool(value)
-        except Exception:
-            log.exception("on_top")
+        self._on_ui(lambda: setattr(self._window, "on_top", bool(value)))
         self._save_cfg()
         return True
 
@@ -1656,7 +1657,7 @@ class Api:
                 new = connections.reset_edited_roles(self._cfg, connections.update_legacy(self._cfg, new, data or {}))
             except ValueError as e:
                 return {"error": str(e)}
-            old_program, program = core.program_of(self._cfg), core.program_of(new)
+            old, old_program, program = self._cfg, core.program_of(self._cfg), core.program_of(new)
             changed = old_program != program
             leave = changed and self._space != "chat"
             if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked()):
@@ -1702,6 +1703,7 @@ class Api:
                     cfg = cfg | getattr(self, "_runtime_voice_fields", {})
                 self._runtime_voice_fields = voice_presets.values(cfg)
                 self._voice.apply(cfg)
+            self._check_fish(old, new)
         self._chrome_theme = None
         self._apply_chrome()
         info = self._info()
@@ -1775,6 +1777,12 @@ class Api:
         threading.Thread(target=self._listen_flow, daemon=True).start()
         return {"ok": True}
 
+    def voice_soon(self) -> bool:
+        """Она начала печатать вопрос, а ответы звучат вслух: голос успеет проснуться к первой фразе."""
+        if self._voice and self._space != "translate" and self._speech_mode() != "off":
+            self._voice.wake("speak")
+        return True
+
     def stop_speaking(self) -> bool:
         with self._config_lock:
             self._voice_epoch += 1
@@ -1792,6 +1800,12 @@ class Api:
     def _voice_preset_state(self, cfg: dict) -> dict:
         return {"voice_presets": voice_presets.public(cfg), "fields": voice_presets.values(cfg),
                 "voice": self._voice_status(), "files": voice.list_voice_files()}
+
+    def _check_fish(self, old: dict, new: dict) -> None:
+        """Голос Fish Audio поменялся: подключиться сразу, чтобы ошибка в ключе или ссылке была видна в настройках. Это быстро и
+        почти без памяти, а голоса на компьютере подождут, пока понадобятся."""
+        if new.get("tts_engine") == "fish" and any(old.get(k) != new.get(k) for k in voice.FISH_KEYS):
+            self._voice.wake("speak")
 
     def _change_voice_preset(self, ident: str, name: str | None, data: dict) -> dict:
         with self._ask_lock, self._config_lock:
@@ -1826,6 +1840,7 @@ class Api:
             self._load_prompts()
             if self._voice:
                 self._activate_teacher_voice(None, refresh=True)
+                self._check_fish(old, new)
             return self._voice_preset_state(new)
 
     def teacher_voice_set(self, role: str, ident: str) -> dict:
@@ -1894,6 +1909,8 @@ class Api:
     def fish_try(self, pitch: float, speed: float) -> dict:
         """«Послушать» под ползунками Fish Audio: та же фраза с новой высотой и темпом, настройки не сохраняются."""
         end = time.monotonic() + 25
+        if self._voice:
+            self._voice.wake("speak")
         while self._voice and self._voice.loading() and time.monotonic() < end:
             time.sleep(0.1)     # голос только что сохранили, и он подключается
         with self._ask_lock:
@@ -1968,7 +1985,7 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
+            if k in ("voice_enabled", "voice_keep", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
                      "show_cost", "show_reasoning", "cleanup_tools", "pixel_headings", "translator_parts"):
                 new[k] = bool(v)
             elif k == "chat_memory_enabled":
@@ -3584,6 +3601,10 @@ class Api:
 
     def _on_pomodoro(self, event: str, state: dict) -> None:
         """Время вышло (или компьютер спал): показать в окне, позвонить, мигнуть и сказать вслух."""
+        if event == "soon":  # до звонка меньше минуты: голос успеет проснуться
+            if state["opts"]["voice"] and self._voice and self._speech_mode() != "off":
+                self._voice.wake("speak")
+            return
         rang = event in ("focus_end", "break_end")
         role = core.review_mode(self._cfg.get("review_mode"))
         text = self._pomo_text = self._pomo_phrase(state) if rang else ""
@@ -3619,11 +3640,12 @@ class Api:
         time.sleep(delay)  # сначала звонок
         v = self._voice
         with self._ask_lock:
-            # голос ещё не загружен: хватит звонка, а то пропал бы ответ, который ждёт этот голос
-            if self._speech_mode() == "off" or self._busy or self._listening or v.speaking or not v.can_speak():
+            # голоса ждёт готовый ответ: хватит звонка, а то он пропал бы
+            if self._speech_mode() == "off" or self._busy or self._listening or v.speaking or self._voice_waits:
                 return
             epoch = self._activate_teacher_voice(role)
-        end = time.monotonic() + 20  # голос учителя может ещё загружаться
+            v.wake("speak")
+        end = time.monotonic() + 20  # голос может ещё загружаться
         while epoch is not None and time.monotonic() < end:
             with self._config_lock:
                 if epoch != self._voice_epoch or self._busy or self._listening or self._cfg.get("voice_muted"):
@@ -3798,6 +3820,8 @@ class Api:
                 voice_epoch = self._activate_teacher_voice(review)
                 if voice_epoch is not None:
                     mode = self._speech_mode()
+                if mode != "off":
+                    v.wake("speak")  # проснётся, пока модель думает
                 feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
             start = filechat.start_of(turns)  # разговор о файле: досье и лист с картинками модель видит всегда
             system = (self._translator_prompts.get("text", "") if space == "translate"
@@ -3972,6 +3996,7 @@ class Api:
             else:
                 wincapture.focus_window(own)
             self._js("addAttachment", rec.public())
+            self.voice_soon()  # сейчас будет вопрос
             if self._cfg.get("auto_send"):
                 self._js("sendNow")
         except Exception as e:
@@ -4004,7 +4029,16 @@ class Api:
     def _queue_teacher_voice(self, v, epoch, sentences, *, track=False, manual=False):
         """Не задерживает вывод текста, пока грузится назначенная модель голоса."""
         pending = [s.strip() for s in sentences if s.strip()]
+        v.wake("speak")
+
         def play():
+            self._voice_waits += 1
+            try:
+                wait()
+            finally:
+                self._voice_waits -= 1
+
+        def wait():
             end = time.monotonic() + 120
             while time.monotonic() < end:
                 with self._config_lock:
@@ -4032,9 +4066,8 @@ class Api:
         if st["state"] == "missing":
             return "Голосовая часть не установлена: закрой репетитор и запусти install_voice.bat."
         if listen and not st.get("can_listen"):
-            if st["state"] == "loading" or "загружа" in str(st.get("stt", "")):
-                return "Распознавание речи ещё загружается, подожди немного."
-            return "Распознавание речи не загрузилось: " + str(st.get("stt") or st.get("note") or "")
+            v.wake("listen")
+            return "Распознавание речи не загрузилось: " + (str(st.get("stt") or st.get("note") or "") or "причина в tutor.log") + ". Пробую ещё раз."
         return ""
 
     def _on_voice_hotkey(self) -> None:
@@ -4273,16 +4306,18 @@ class Api:
         return {"ok": True}
 
     def _start_frame_drag(self, hwnd: int, edge: str | None) -> None:
-        """Двигать окно (edge=None) или менять размер: просим Windows, а если её цикл
-        перемещения почему-то не начался, окно поедет за мышью из запасного потока."""
+        """Двигать окно (edge=None) или менять размер. За шапку его тянет сама Windows, а если её цикл перемещения почему-то
+        не начался, окно поедет за мышью из запасного потока. За край окно без системной рамки она не тянет никогда, поэтому
+        там ждать её нечего: размер меняем сами и сразу."""
         start = (winframe.cursor(), winframe.window_rect(hwnd))
-        self._on_ui(lambda: winframe.begin(hwnd, edge))
+        if not edge:
+            self._on_ui(lambda: winframe.begin(hwnd))
 
         def fallback():
             try:
-                how = winframe.follow_if_needed(hwnd, edge, *start)
-                if how == "by hand":
-                    log.warning("window %s: Windows did not take over, moved by hand", "drag" if not edge else "resize " + edge)
+                how = winframe.follow_if_needed(hwnd, edge, *start, wait=0 if edge else .3)
+                if how == "by hand" and not edge:
+                    log.warning("window drag: Windows did not take over, moved by hand")
             except Exception:
                 log.exception("frame drag fallback")
         threading.Thread(target=fallback, daemon=True).start()
@@ -4345,7 +4380,17 @@ class Api:
                 return False
             self._folded = True
             self._window.hide()
+            self._page_rests(True)
         return True
+
+    def _page_rests(self, rests: bool) -> None:
+        """Окно спрятано: страница отдаёт память, которая ей пока не нужна. Окно открыли: забирает обратно."""
+        def go():
+            page = getattr(getattr(getattr(self._window, "native", None), "browser", None), "webview", None)
+            if page is not None:
+                level = type(page.CoreWebView2.MemoryUsageTargetLevel)
+                page.CoreWebView2.MemoryUsageTargetLevel = level.Low if rests else level.Normal
+        self._on_ui(go)
 
     def _start_folded(self) -> None:
         """Запустились вместе с Windows: окно создано спрятанным, показываем значок. Если он не появился,
@@ -4374,6 +4419,8 @@ class Api:
             folded, self._folded = self._folded, False
             try:
                 if self._window:
+                    if folded:
+                        self._page_rests(False)
                     if not folded or winframe.is_minimized(self._own()):
                         self._window.restore()
                     self._window.show()
@@ -4387,7 +4434,7 @@ class Api:
         self._wake_voice()
 
     def _wake_voice(self) -> None:
-        """Загрузить модели голоса, если их отложили при запуске значком."""
+        """Запустились значком, и вот окно открыли: голос, который просили держать наготове, пора загрузить."""
         with self._fold_lock:
             asleep, self._voice_asleep = self._voice_asleep, False
             if asleep and self._voice:
@@ -4404,8 +4451,6 @@ class Api:
                 save_state(eye=[round(v) for v in self._eye.mind.home])
             else:
                 state = self._pomo.act(name)
-                if state["status"] == "run" and state["opts"]["voice"]:
-                    self._wake_voice()  # к звонку голос успеет загрузиться
                 self._eye.timer(state)
                 self._js("pomodoro", state)
         except Exception:
@@ -4470,8 +4515,8 @@ class Api:
                 self._watcher = wincapture.ForegroundWatcher()
                 self._watcher.start()
             self._auto_pick_voice()
-            self._voice = voice.VoiceEngine(self._cfg, on_status=self._on_voice_status,
-                                            on_speaking=self._on_speaking, on_sentence=self._on_sentence)
+            self._voice = voicehost.VoiceHost(self._cfg, on_status=self._on_voice_status,
+                                              on_speaking=self._on_speaking, on_sentence=self._on_sentence)
             self._start_voice_hotkey()
             with self._fold_lock:
                 if not self._voice_asleep:
@@ -4507,7 +4552,8 @@ class Api:
         if self._watcher:
             self._watcher.stop()
         self._listen_stop.set()
-        self.stop_speaking()
+        if self._voice:
+            self._voice.close()
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 
 
