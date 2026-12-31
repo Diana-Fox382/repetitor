@@ -1,0 +1,19 @@
+# Временная проверка: перевод с экрана на настоящей Windows. Перед слиянием файл убирается.
+name: Перевод с экрана
+on:
+  push:
+    branches: [check/tr-windows]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env: {PYTHONUTF8: 1}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements.txt psutil
+      - run: tests/live_tr/run.ps1
+        shell: pwsh
