@@ -1,9 +1,10 @@
-"""Переводчик: снимок возвращается той же картинкой, но с русским текстом.
+"""Переводчик: разговор о языках и снимки, которые возвращаются с переводом на том же месте.
 
-Перерисовывает его модель, которая умеет править картинки (GPT Image, Gemini Image). Модели для разговора этого не
-умеют, поэтому у переводчика своя. Здесь всё, что не зависит от окна: какие модели рисуют и на каком из сохранённых
-ключей они есть, в каком виде отправить картинку, как достать из ответа готовую и вернуть ей форму снимка.
-Сам разговор, история и кнопки в tutor.py.
+Снимок можно вернуть двумя способами. Быстро: слова переводит обычная модель, а рисует их поверх снимка сама программа
+(screentext.py). Картинкой: снимок заново рисует модель, которая умеет править картинки (GPT Image, Gemini Image). Модели
+для разговора этого не умеют, поэтому для рисования нужна отдельная. Здесь всё, что не зависит от окна: какие модели
+рисуют и какие лучше переводят словами, на каком из сохранённых ключей они есть, в каком виде отправить картинку, как
+достать из ответа готовую и вернуть ей форму снимка. Сам разговор, история и кнопки в tutor.py.
 """
 from __future__ import annotations
 
@@ -31,10 +32,17 @@ import core
 log = logging.getLogger("tutor")
 
 OWN = "own"                                  # свой ключ переводчика, а не одно из сохранённых подключений
-REPLIES = ("picture", "text")                # чем отвечать на снимок: картинкой или текстом
+REPLIES = ("fast", "picture", "text")        # чем отвечать на снимок: словами поверх него, новой картинкой или текстом
+LANGS = {  # на какой язык переводим: код -> (на какой, на каком)
+    "ru": ("русский", "русском"), "en": ("английский", "английском"), "uk": ("украинский", "украинском"), "de": ("немецкий", "немецком"),
+    "fr": ("французский", "французском"), "es": ("испанский", "испанском"), "it": ("итальянский", "итальянском"), "pt": ("португальский", "португальском"),
+    "pl": ("польский", "польском"), "cs": ("чешский", "чешском"), "tr": ("турецкий", "турецком"), "zh": ("китайский", "китайском"),
+    "ja": ("японский", "японском"), "ko": ("корейский", "корейском"),
+}
 QUALITIES = ("high", "medium", "low", "auto")
 CAPTION = "Переведи"                         # вопрос, если прислали только картинку
-DONE = "Готово: та же картинка с русским текстом."  # так ответ картинкой выглядит в истории и для модели, которая отвечает текстом
+SCREEN = "Переведи на экране"                # вопрос, если место выбрали прямо на экране
+DONE = "Готово: та же картинка с переводом."  # так ответ картинкой выглядит в истории и для модели, которая отвечает текстом
 AT_ONCE = 3                                  # столько картинок рисуется одновременно
 READ_SECONDS = 600                           # с лучшим качеством одна картинка бывает дольше трёх минут
 SIDE, PIXELS = 12_000, 16_000_000            # снимок хранится крупным: по уменьшенному мелкий текст не разобрать, а страницы бывают длинными
@@ -87,13 +95,14 @@ def api_url(base_url: str, path: str) -> str:
     return core.endpoint_url(base, "openai")[:-len("/chat/completions")] + path
 
 
-def models(conn: dict) -> list[str]:
-    """Модели этого ключа, которые умеют рисовать, лучшие первыми. Спросить список ничего не стоит."""
+def models(conn: dict, words: bool = False) -> list[str]:
+    """Модели этого ключа, которые умеют рисовать, лучшие первыми. words: наоборот, те, что переводят словами. Спросить
+    список ничего не стоит."""
     key = str(conn.get("api_key") or "")
     if not re.fullmatch(r"[!-~]{1,512}", key):
         raise ValueError("Вставь ключ без пробелов.")
     router = connections.openrouter_url(conn.get("base_url", ""))
-    url = connections.OPENROUTER_URL + "/images/models" if router else api_url(conn.get("base_url", ""), "/models")
+    url = connections.OPENROUTER_URL + "/images/models" if router and not words else api_url(conn.get("base_url", ""), "/models")
     try:
         with requests.get(url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"}, timeout=(6, 12),
                           allow_redirects=False, stream=True) as r:
@@ -111,6 +120,11 @@ def models(conn: dict) -> list[str]:
     found = {}
     for it in (data.get("data") if isinstance(data, dict) else None) or []:
         if not isinstance(it, dict) or not isinstance(it.get("id"), str) or not 0 < len(it["id"]) <= 200:
+            continue
+        if words:
+            score = words_score(it["id"])
+            if score:
+                found[it["id"]] = -score[0], it["id"]
             continue
         sees = (it.get("architecture") or {}).get("input_modalities") if isinstance(it.get("architecture"), dict) else None
         rank = painter_rank(it["id"], it.get("supported_endpoint_types") or ())
@@ -149,6 +163,80 @@ def painter(cfg: dict) -> dict | None:
     return c | {"model": model, "quality": quality if quality in QUALITIES else QUALITIES[0]} if c and model else None
 
 
+# --------------------------------------------------------------------------
+# Кто переводит словами
+# --------------------------------------------------------------------------
+
+# Оценка семейства для перевода и тонкой работы со словами (игра слов, цитаты, тон), для какой версии она дана, сколько
+# прибавляет следующая версия и дорогая ли модель. По сравнениям осени и декабря 2026 года: lingo.dev (русский язык),
+# RUVDS (перевод рассказа с каламбуром), литературный тест dev.to, соревнование по игре слов JOKER.
+_WORDS = (
+    (r"gpt.*\bastra\b", 101, 6.2, True), (r"gpt.*\bsol\b", 100, 6.2, False), (r"gpt.*\bterra\b", 96, 6.2, False),
+    (r"gemini.*\b(?:carbon|neon)\b", 93, 4.0, False), (r"gemini.*\bflash\b", 92, 3.8, False), (r"gemini.*\bpro\b", 84, 3.1, False),
+    (r"claude.*\bfable\b", 88, 5.2, True), (r"claude.*\bopus\b", 87, 5.5, True), (r"claude.*\bsonnet\b", 84, 5.6, False),
+    (r"^gpt-?\d", 86, 5.5, False), (r"\bglm\b", 85, 5.3, False), (r"\bdeepseek\b", 81, 4.0, False), (r"\bqwen", 78, 3.5, False),
+)
+_NOT_WORDS = re.compile(r"embed|image|imagen|vision-?only|audio|tts|realtime|transcri|whisper|moderat|rerank|video|veo|sora|codex|search|computer|guard|ocr|banana", re.I)
+
+
+def words_score(model: str) -> tuple[float, bool] | None:
+    """Насколько хорошо модель переводит: (оценка, дорогая ли она). None: о такой модели ничего не известно."""
+    m = str(model or "").lower().rsplit("/", 1)[-1]
+    if _NOT_WORDS.search(m):
+        return None
+    number = re.search(r"(?<![\d.])(\d{1,2})(?:[.-](\d))?(?![\d])", m)
+    version = float(f"{number[1]}.{number[2] or 0}") if number else 0.0
+    for pattern, score, known, dear in _WORDS:
+        if re.search(pattern, m) and version:
+            score += max(-40.0, min(12.0, (version - known) * 10))
+            return score - (10 if re.search(r"\b(?:mini|nano|lite|small|tiny)\b", m) else 0), dear
+    return None
+
+
+def speaker(cfg: dict) -> dict:
+    """Настройки для модели, которая переводит словами: своя, если она выбрана, иначе та же, что в обычном чате."""
+    out, model = dict(cfg), str(cfg.get("translator_words_model") or "").strip()
+    who = cfg.get("translator_words_connection") or cfg.get("active_profile")
+    p = next((p for p in cfg.get("connection_profiles") or [] if p["id"] == who), None)
+    if model and p and p.get("base_url") and p.get("api_key"):
+        known = next((m for m in p.get("models") or [] if m.get("model") == model), {})
+        out |= {k: p[k] for k in connections.PROVIDER_FIELDS} | {"model": model}
+        out |= {k: known.get(k, d) for k, d in (("price_in", 0), ("price_out", 0), ("price_cached", -1.0))}
+        out["price_currency"] = known.get("price_currency") or cfg.get("price_currency") or "₽"
+    return out
+
+
+def words_search(cfg: dict, most: int = 12) -> list[dict]:
+    """Модели на сохранённых ключах, которые хорошо переводят, лучшие первыми: {connection, name, model, dear}."""
+    conns, seen = [], set()
+    for c in saved(cfg):
+        if (c["base_url"], c["api_key"]) not in seen:
+            seen.add((c["base_url"], c["api_key"]))
+            conns.append(c)
+
+    def look(c: dict) -> list[str]:
+        try:
+            return models(c, words=True)
+        except ValueError as e:
+            log.info("translator words: %s: %s", host_name(c["base_url"]), e)
+        except Exception:
+            log.exception("translator words")
+        return []
+    if not conns:
+        return []
+    with ThreadPoolExecutor(6) as pool:
+        lists = list(pool.map(look, conns))
+    found = [(-words_score(m)[0], i, m) for i, names in enumerate(lists) for m in names]
+    return [{"connection": conns[i]["id"], "name": conns[i]["name"], "model": m, "dear": words_score(m)[1]} for _, i, m in sorted(found)[:most]]
+
+
+def advice(cfg: dict, found: list[dict]) -> dict | None:
+    """Стоит ли предложить другую модель для переводов: лучшая из недорогих, если она заметно сильнее нынешней."""
+    best = next((x for x in found if not x["dear"]), None)
+    now = words_score(speaker(cfg).get("model", ""))
+    return best if best and best["model"] != speaker(cfg).get("model") and words_score(best["model"])[0] >= (now[0] if now else 60) + 4 else None
+
+
 def search(cfg: dict) -> dict | None:
     """Найти среди сохранённых ключей тот, на котором есть модель для картинок, и лучшую из них."""
     conns, seen = [], set()
@@ -184,22 +272,37 @@ def foreign(text: str) -> bool:
     return len(letters) >= 12 and sum("\u0400" <= c <= "\u04ff" for c in letters) < len(letters) * .3
 
 
-def reply_kind(text: str, fresh: bool, earlier: bool, mode: str) -> str:
+def reply_kind(text: str, fresh: bool, earlier: str, mode: str) -> str:
     """Чем отвечать. Новый снимок (fresh): как выбрано под полем ввода. Без снимка вопрос и вставленный текст ждут слов, а
-    просьба вроде «кнопку назови иначе» правит последнюю картинку, если она была (earlier)."""
-    if mode != "picture":
+    просьба вроде «кнопку назови иначе» правит последнюю картинку. earlier: чем была эта картинка (fast, picture или "")."""
+    if mode not in ("picture", "fast"):
         return "text"
     if fresh:
-        return "picture"
-    return "text" if not earlier or "?" in text or len(text) > 300 or foreign(text) else "picture"
+        return mode
+    return earlier if earlier and edits(text) else "text"
+
+
+# похоже на просьбу поправить картинку: «кнопку назови Готово», «сделай на ты», «имена не трогай»
+_EDIT = re.compile(r"кнопк|надпис|назов|назыв|картинк|снимк|перевед|переводи|перевод|заголов|подпис|меню|шрифт|букв|строк|слов[оа]|имен|названи|сделай|замени|исправь|поправь|убери|оставь|верни|"
+                   r"не трогай|мельче|крупнее|короче|на ты\b|на вы\b|вместо", re.I)
+# а это уже разговор: другой язык, свой текст после двоеточия, вопрос о слове
+_TALK = re.compile(r"\?|:\s*\S.{9,}|\bна (?:русск|англ|немец|франц|испан|итал|япон|китай|корей|польск|украин|турец|чешск|португ|друг)|что значит|как сказать|объясни|расскажи|пример|слово «", re.I | re.S)
+
+
+def edits(text: str) -> bool:
+    """Просьба поправить картинку, которая уже переведена, а не новый вопрос или текст для перевода. Если непонятно, это
+    разговор: лишний раз перерисовывать картинку дорого."""
+    return len(text) <= 300 and not foreign(text) and bool(_EDIT.search(text)) and not _TALK.search(text)
 
 
 @dataclass
 class Job:
-    """Что рисовать: оригиналы, пожелания, а если это правка, то прошлый перевод каждого оригинала: (картинка, сколько было частей)."""
+    """Что рисовать: оригиналы, пожелания, чем отвечать (fast, picture), а если это правка, то прошлый перевод каждого
+    оригинала: (картинка, сколько было частей)."""
     originals: list
     wishes: list[str]
     before: dict = field(default_factory=dict)
+    kind: str = "picture"
 
 
 def job(turns: list) -> Job | None:
@@ -208,8 +311,9 @@ def job(turns: list) -> Job | None:
     first = next((i for i in range(len(users) - 1, -1, -1) if users[i].images), None)
     if first is None:
         return None
-    asked = [t for t in users[first:] if (t.data or {}).get("reply") == "picture"]
-    out = Job(list(users[first].images), [t.text.strip() for t in asked if t.text.strip() not in ("", CAPTION)])
+    asked = [t for t in users[first:] if (t.data or {}).get("reply") in ("picture", "fast")]
+    out = Job(list(users[first].images), [t.text.strip() for t in asked if t.text.strip() not in ("", CAPTION, SCREEN)])
+    out.kind = (asked[-1].data or {}).get("reply") if asked else ""
     if first < len(users) - 1:
         for t in turns:
             for p in (t.data or {}).get("pictures") or []:
@@ -219,8 +323,45 @@ def job(turns: list) -> Job | None:
     return out
 
 
+def language(cfg: dict) -> str:
+    code = cfg.get("translator_lang")
+    return code if code in LANGS else "ru"
+
+
+def worded(sections: dict, code: str) -> dict:
+    """Инструкции с выбранным языком."""
+    to, on = LANGS[code]
+    return {k: v.replace("{язык}", to).replace("{языке}", on) for k, v in sections.items()}
+
+
+def with_book(base: str, sections: dict, words: str = "", novel: dict | None = None, tail=(), learn: bool = False, remember: bool = False) -> str:
+    """Инструкция, к которой приложены словарик и новелла. words: слова строчками (glossary.rules). novel: {name, about}. tail:
+    последние реплики с переводом. learn: пусть записывает новые имена. remember: пусть записывает поправленные слова."""
+    out = [base]
+    if novel:
+        about = f"О чём она и кто с кем говорит: {novel['about'].strip()}" if novel.get("about", "").strip() else ""
+        out.append(sections.get("novel", "").replace("{имя}", novel["name"]).replace("{рассказ}", about).strip())
+    if words:
+        out.append(sections.get("words", "").replace("{слова}", words))
+    if tail:
+        out.append(sections.get("before", "").replace("{реплики}", "\n".join(f"{a} → {b}" for a, b in tail)))
+    out += [sections.get(name, "") for name, needed in (("learn", learn), ("remember", remember)) if needed]
+    return "\n\n".join(x for x in out if x.strip())
+
+
+def material(text: str) -> bool:
+    """Это текст, который прислали перевести, а не вопрос или просьба."""
+    return foreign(text) and len(text) >= 24 or len(text) >= 240
+
+
+def pairs_text(pairs, most: int = 6000) -> str:
+    """Перевод словами: так его видит модель, если потом спросить о нём, и так он лежит в истории."""
+    out = "\n".join(f"{p[0].replace(chr(10), ' ')} → {p[1].replace(chr(10), ' ')}" for p in pairs)
+    return out if len(out) <= most else out[:most].rsplit("\n", 1)[0] + "\n…"
+
+
 def instruction(sections: dict, wishes: list[str], again: bool = False, part: bool = False) -> str:
-    """Просьба к модели, которая рисует (разделы translator_prompt.txt)."""
+    """Просьба к модели, которая рисует (разделы translator_prompt.txt). Словарик и новелла уже приложены к разделу picture."""
     said = [sections.get(name, "") for name, needed in (("picture", True), ("part", part), ("again", again)) if needed]
     if wishes:
         said.append(sections.get("wishes", "") + "\n" + "\n".join("- " + w for w in wishes))
@@ -279,6 +420,7 @@ def for_words(turns: list, last: int) -> list:
             _LIGHT[r.id] = [replace(core.make_image_rec(x, r.label + (f", часть {i} из {len(pieces)}" if boxes else ""), TEXT_SIDE, TEXT_PIXELS), url=r.url)
                             for i, x in enumerate(pieces, 1)]
         return _LIGHT[r.id]
+    turns = [replace(t, images=[]) if t.role == "user" and (t.data or {}).get("reply") == "fast" else t for t in turns]  # его слова уже есть в ответе
     turns = core.merge_runs(turns)
     shown = [i for i, t in enumerate(turns) if t.role == "user" and t.images][-last:]
     return [replace(t, images=[x for r in t.images for x in light(r)]) if i in shown else t for i, t in enumerate(turns)]

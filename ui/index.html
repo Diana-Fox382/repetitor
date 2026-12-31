@@ -42,7 +42,7 @@ html body .brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thumbs{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 0 6px}
 .thumbs img{display:block;height:74px;max-width:190px;object-fit:cover;border-radius:9px;border:1px solid var(--line);cursor:zoom-in}
 .who{font-size:12px;color:var(--muted);margin:0 0 4px;display:flex;align-items:center;gap:6px}
-.who .app-logo{width:16px;height:16px}
+.who .app-logo{width:20px;height:20px;margin:-2px 0}
 
 .md{overflow-wrap:anywhere}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
@@ -65,6 +65,9 @@ figure{margin:12px 0}
 .diagram img,.diagram svg{display:block;width:100%;height:auto}
 .annot{border-radius:11px;overflow:hidden;border:1px solid var(--line);background:#111;cursor:zoom-in}
 .annot svg{display:block;width:100%;height:auto}
+.annot.looking{position:relative}  /* второй взгляд ещё идёт: пометки бледные, место может поправиться */
+.annot.looking .marks{opacity:.35}
+.annot.looking::after{content:"Сверяю место…";position:absolute;left:8px;bottom:8px;padding:3px 9px;border-radius:8px;background:rgba(18,16,22,.78);color:#fff;font-size:12px;line-height:1.4}
 .annot .marks *{vector-effect:non-scaling-stroke}
 .annot .marks{filter:drop-shadow(0 0 1px rgba(255,255,255,.95))}  /* тонкий белый кант, как поверх экрана */
 /* живые пометки: появляются по очереди, как поверх экрана (время и порядок ставит liveMarks) */
@@ -579,13 +582,14 @@ body.voice .act[data-act=speak]{display:grid}
 <script src="advisor.js" defer></script>
 <link rel="stylesheet" href="translator.css">
 <script src="translator.js" defer></script>
+<script src="glossary.js" defer></script>
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="pomodoro.css">
 <link rel="stylesheet" href="eye.css">
 </head>
 <body>
 <div class="top">
-  <div class="brand"><img class="app-logo" src="img/repetitor-logo.png" alt=""><span>Репетитор</span><button class="eyebtn" id="bEye" type="button" title="Свернуть в глазик" aria-label="Свернуть в глазик" hidden></button></div>
+  <div class="brand"><img class="app-logo" src="img/repetitor-logo.png" alt=""><span>Репетитор</span><button class="eyebtn" id="bEye" type="button" title="Свернуть в бабочку" aria-label="Свернуть в бабочку" hidden></button></div>
   <button class="ib" id="bVoice" title="Озвучка ответов"></button>
   <button class="ib" id="bJour" title="Журналы оценок: у каждой работы свой" hidden><svg class="i" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.2"/><path d="M8.6 3.5v17"/><path d="M11.2 15.2l2.2-2.6 1.8 1.6 2.3-3.4"/></svg></button>
   <button class="ib" id="bClean" title="Уборка диска" hidden><svg class="i" viewBox="0 0 24 24"><path d="M16.2 3.2l-4.3 7.6"/><path d="M8.2 11h7.4l1.6 9.4H6.6z"/><path d="M10.4 14.6v5.6M13.4 14.6v5.6"/></svg></button>
@@ -620,8 +624,9 @@ body.voice .act[data-act=speak]{display:grid}
 </div>
 <div class="jbar" id="tbar" hidden>
   <button class="btn" id="tBack" type="button" title="Вернуться к обычным вопросам">← Вопросы</button>
-  <button class="jtitle" id="tTitle" type="button" title="Чем рисовать: ключ, модель, качество"><b>Переводчик</b><span id="tMeta"></span></button>
-  <button class="btn" id="tSet" type="button">Настроить</button>
+  <button class="jtitle" id="tTitle" type="button" title="Какой моделью переводить и чем рисовать"><b>Переводчик</b><span id="tMeta"></span></button>
+  <button class="btn" id="tDict" type="button" title="Как переводить имена, названия и другие слова, и режим новеллы"><svg class="i" viewBox="0 0 24 24"><path d="M12 6.8C10.4 5.4 8 5 4.5 5v12.6c3.5 0 5.9.4 7.5 1.8 1.6-1.4 4-1.8 7.5-1.8V5C16 5 13.6 5.4 12 6.8z"/><path d="M12 6.8v12.6"/></svg><span>Словарик</span></button>
+  <button class="btn" id="tSet" type="button" title="Какой моделью переводить и чем рисовать"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg><span>Настроить</span></button>
 </div>
 
 <main id="log">
@@ -644,6 +649,12 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="mchip cdue" id="qchip"><span id="qText"></span><button id="qBin" type="button">В Корзину</button><button id="qLook" type="button">Посмотреть</button><button id="qLater" type="button" title="Напомнить позже">Позже</button></div>
   <div class="mchip upd" id="uchip"><span id="uText"></span><button id="uNotes" type="button">Что нового</button><button id="uGo" type="button">Обновить</button><button id="uLater" type="button" title="Скрыть до следующего запуска">✕</button></div>
   <div class="mchip pmask" id="pmAsk" role="status"><span id="pmAskText"></span><button id="pmAskStop" type="button" title="Закончить" aria-label="Закончить">✕</button><div><button class="btn primary" id="pmAskGo" type="button"></button><button id="pmAskMore" type="button">Ещё 5 минут</button></div></div>
+  <div class="mchip trsetup" id="trSetup" role="status"><span id="trSetupText"></span><div class="trbar" id="trSetupBar" hidden><i></i></div><div class="trsetdo" id="trSetupDo"></div></div>
+  <div class="trbook" id="trBook" hidden><span>Новелла</span><button id="trBookName" type="button" title="Герои, слова и что было раньше"></button><button id="trBookOut" type="button" title="Вернуться к обычному переводу" aria-label="Выключить новеллу">✕</button></div>
+  <div class="trscreen" id="trScreen">
+    <button class="onscreen" id="trRegion" type="button" title="Выделить место на экране: перевод ляжет прямо поверх него"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 8.5v-4h4M15.5 4.5h4v4M19.5 15.5v4h-4M8.5 19.5h-4v-4"/><path d="M8.8 12h6.4M12 8.8v6.4"/></svg>Область</button><button class="onscreen" id="trWhole" type="button" title="Перевести весь экран, на котором открыта программа"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11.5" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg>Весь экран</button>
+    <label class="trlang" title="На какой язык переводить снимки и экран. В чате можно попросить любой другой"><span>на</span> <select id="trLang" aria-label="На какой язык переводить"></select></label>
+  </div>
   <div class="row">
     <button class="ib" id="bClip" title="Приложить файл: нейросеть прочитает его подробно"><svg class="i" viewBox="0 0 24 24"><path d="M19.6 11.4l-7.9 7.9a4.9 4.9 0 0 1-7-7l8.4-8.3a3.3 3.3 0 0 1 4.7 4.7l-8.3 8.2a1.7 1.7 0 0 1-2.4-2.4l7.5-7.4"/></svg></button>
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
@@ -662,10 +673,10 @@ body.voice .act[data-act=speak]{display:grid}
     </div>
   </div>
   <div class="trmode" id="trMode" role="radiogroup" aria-label="Чем отвечать на снимок">
-    <button type="button" role="radio" data-reply="picture" title="Вернуть ту же картинку с русским текстом">Картинкой</button><button type="button" role="radio" data-reply="text" title="Написать перевод словами: его можно скопировать">Текстом</button>
+    <button type="button" role="radio" data-reply="fast" title="Перевод ляжет поверх снимка на те же места. Несколько секунд и недорого">Быстро</button><button type="button" role="radio" data-reply="picture" title="Модель заново нарисует картинку с переводом. Красиво, но дольше и дороже">Картинкой</button><button type="button" role="radio" data-reply="text" title="Написать перевод словами: его можно скопировать">Текстом</button>
   </div>
   <div class="chips">
-  <button class="pmchip trchip" id="bTr" type="button" data-status="idle" title="Переводчик: верну снимок той же картинкой, но с русским текстом" hidden><svg class="i" viewBox="0 0 24 24"><path d="M3.6 13.4L7.4 4.2l3.8 9.2M5 10.3h4.8"/><path d="M19.8 11v9.2M19.8 11h-3.2a2.6 2.6 0 0 0 0 5.2h3.2M16.8 16.2l-3 4"/></svg><span>Переводчик</span></button>
+  <button class="pmchip trchip" id="bTr" type="button" data-status="idle" title="Переводчик: разговор на любом языке, снимки и перевод прямо на экране" hidden><svg class="i" viewBox="0 0 24 24"><path d="M3.6 13.4L7.4 4.2l3.8 9.2M5 10.3h4.8"/><path d="M19.8 11v9.2M19.8 11h-3.2a2.6 2.6 0 0 0 0 5.2h3.2M16.8 16.2l-3 4"/></svg><span>Переводчик</span></button>
   <button class="pmchip" id="bPomo" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 7.6c4.6-2 8.7.9 8.7 5.6 0 4.3-3.6 7.3-8.7 7.3s-8.7-3-8.7-7.3c0-4.7 4.1-7.6 8.7-5.6z"/><path d="M12 7.6V3.8M12 7.6C10.7 5.7 9 5.1 7.1 5.5M12 7.6c1.3-1.9 3-2.5 4.9-2.1"/></svg><span id="pmChip">Помодоро</span></button>
   </div>
   </div>
@@ -722,6 +733,35 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="btns">
       <button class="btn" id="hClear" type="button">Удалить все</button>
       <button class="btn primary" id="hClose" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="dict" role="dialog" aria-label="Словарик переводчика">
+  <div class="card">
+    <h3>Словарик</h3>
+    <p class="sub">Как переводить имена, названия и любые другие слова. Оставь перевод пустым, и слово не будет переводиться: Unity останется Unity, а имя запишется так, как звучит.</p>
+    <div class="ctabs" role="tablist"><button class="ctab" type="button" role="tab" data-dict="all">Всегда</button><button class="ctab" type="button" role="tab" data-dict="novel">Новелла</button></div>
+    <div class="f" id="dPick" hidden><label for="dBook">Сейчас перевожу</label>
+      <div class="pick"><select id="dBook"></select><button class="btn" id="dNew" type="button">Новая…</button></div>
+      <div class="pick" id="dNaming" hidden><input id="dNewName" maxlength="80" placeholder="Как она называется" spellcheck="false"><button class="btn primary" id="dMake" type="button">Начать</button></div></div>
+    <p class="sub" id="dHint"></p>
+    <div id="dNovel" hidden>
+      <div class="f"><label for="dName">Название</label><input id="dName" maxlength="80" spellcheck="false"></div>
+      <div class="f"><label for="dAbout">О чём она и кто с кем говорит</label>
+        <textarea id="dAbout" rows="3" maxlength="2000" placeholder="Например: тёплая сказка, все на «ты». Молочко: кошка, о себе говорит в женском роде и любит шутить."></textarea></div>
+      <div class="f chk"><label><input type="checkbox" id="dLearn"> Новые имена записываются сами</label>
+        <small>Чтобы героя всегда звали одинаково. Записалось не так: щёлкни по слову и поправь, твоё уже не изменится.</small></div>
+      <p class="sub dtail"><span id="dTail"></span> <button class="qlink" id="dForget" type="button" hidden>Забыть их</button></p>
+    </div>
+    <div id="dWords" hidden>
+      <div class="f dform"><input id="dFrom" maxlength="160" placeholder="Слово в оригинале" aria-label="Слово в оригинале" spellcheck="false"><input id="dTo" maxlength="160" placeholder="Перевод или пусто" aria-label="Перевод" spellcheck="false">
+        <input id="dNote" maxlength="200" placeholder="Кто или что это" aria-label="Заметка: кто или что это" spellcheck="false"><span class="dgo"><button class="btn primary" id="dAdd" type="button">Добавить</button><button class="btn" id="dUndo" type="button" hidden>Отмена</button></span></div>
+      <div id="dList"></div>
+    </div>
+    <div class="btns">
+      <button class="btn" id="dDrop" type="button" hidden>Удалить новеллу</button>
+      <button class="btn primary" id="dClose" type="button">Закрыть</button>
     </div>
   </div>
 </div>
@@ -941,6 +981,9 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="sAnim">Как появляются пометки</label>
       <select id="sAnim"><option value="live">Живо: по очереди, линии рисуются</option><option value="calm">Спокойно: плавно проявляются</option><option value="off">Сразу, без анимации</option></select>
       <small>Живые пометки идут по номерам: линии прорисовываются, номера выскакивают. На экране пункты ждут голоса: он говорит «первое», и появляется пункт 1. В пошаговом показе вокруг цели расходятся волны.</small></div>
+    <div class="f"><label for="sLook">Второй взгляд на пометки</label>
+      <select id="sLook"><option value="auto">Для мелких мест (по умолчанию)</option><option value="always">Для всех пометок</option><option value="off">Выключен</option></select>
+      <small>Модель ещё раз смотрит на помеченное место крупно, и пометка встаёт точнее. Это один небольшой запрос на ответ с пометками, его цена входит в цену ответа.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sHist"> Сохранять разговоры в историю</label>
       <small>Разговоры со снимками лежат у тебя на компьютере, в папке history. Если открыть репетитор в течение трёх часов, разговор продолжится; старые открываются кнопкой с часами вверху.</small></div>
 
@@ -965,13 +1008,15 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="sFrame"><option value="custom">Своя шапка в цветах темы</option><option value="system">Обычная рамка Windows</option></select>
       <small>Поменяется, когда репетитор запустится заново.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sAuto"> Запускать вместе с Windows</label>
-      <small>После включения компьютера появится только <span data-eye="глазик|черепок">глазик</span> поверх остальных окон. Щёлкни по нему, и откроется Репетитор. Свернуть обратно: щелчок по <span data-eye="глазу|черепку">глазу</span> в шапке. Меняется сразу, без кнопки «Сохранить».</small>
+      <small>После включения компьютера появится только <span data-eye="бабочка|черепок">бабочка</span> поверх остальных окон. Щёлкни по <span data-eye="ней|нему">ней</span>, и откроется Репетитор. Свернуть обратно: щелчок по <span data-eye="бабочке|черепку">бабочке</span> в шапке. Меняется сразу, без кнопки «Сохранить».</small>
       <small id="sAutoNote"></small></div>
     <div id="chk"></div>
 
     <h3 class="sec">Голос</h3>
     <p class="sub" id="vStatus"></p>
     <div class="f chk"><label><input type="checkbox" id="vOn"> Включить голос</label></div>
+    <div class="f chk"><label><input type="checkbox" id="vKeep"> Держать голос наготове</label>
+      <small>Без галочки он просыпается, когда нужен, и после десяти минут тишины освобождает память. С Fish Audio это секунда, а голос на компьютере и распознавание речи загружаются до полминуты. С галочкой ждать не надо, но несколько гигабайт памяти заняты всё время.</small></div>
     <div class="grid2">
       <div class="f"><label for="vHot">Клавиша голосового ввода</label><input id="vHot" placeholder="F10" spellcheck="false">
         <small>Без снимка экрана. Для снимка отдельная клавиша: <span data-hotkey>F9</span>.</small></div>
@@ -1047,7 +1092,14 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
 
     <h3 class="sec" id="sTrHead">Переводчик</h3>
-    <p class="sub">Возвращает снимок той же картинкой, но с русским текстом. Перерисовывает её отдельная модель, например GPT Image или Gemini Image: модели, которые отвечают в чате, рисовать не умеют.</p>
+    <div class="f"><label for="sTrWords">Модель, которая переводит</label>
+      <div class="pick"><select id="sTrWords"></select><button class="btn" id="sTrFind" type="button">Подобрать</button></div>
+      <input id="sTrWordsId" placeholder="ID модели у провайдера" aria-label="ID модели, которая переводит" spellcheck="false" hidden>
+      <small id="sTrWordsStatus" role="status" aria-live="polite"></small></div>
+    <div class="f"><label for="sTrHot">Клавиша «Перевести место на экране»</label><input id="sTrHot" placeholder="Shift+F9" spellcheck="false">
+      <small id="sTrHotNote">Нажми её в любой программе и выдели место мышкой: перевод ляжет поверх него. Пробел: то же место, что в прошлый раз, Enter: весь экран, Esc: убрать.</small></div>
+    <h4 class="sub2">Ответ картинкой</h4>
+    <p class="sub">Если выбрать «Картинкой», снимок с переводом заново нарисует отдельная модель, например GPT Image или Gemini Image: модели, которые отвечают в чате, рисовать не умеют. Для «Быстро» и «Текстом» это не нужно.</p>
     <div class="f"><label for="sTrConn">Чьим ключом рисовать</label><select id="sTrConn"></select>
       <small>В DDTokens у каждого ключа есть группа. Для картинок нужна та, в названии которой gpt-image или Banana.</small></div>
     <div id="sTrOwn" hidden>
@@ -1830,6 +1882,7 @@ function preview(raw){
     .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*?```/gi, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ схема готова\n' : '\n✎ пометки готовы\n')
     .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*$/i, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ рисую схему…\n' : '\n✎ рисую пометки…\n')
     .replace(/```[ \t]*file[^\n]*\n[\s\S]*?(```|$)/gi, m => S.space === 'file' ? '\n✎ хочу заглянуть в файл\n' : m)
+    .replace(/^[ \t]*[-*]?[ \t]*\[[+*]\][^\n]*$/gm, m => S.space === 'translate' ? '' : m)  // строчки для словарика (glossary.js)
     .replace(/`{1,3}[A-Za-z]*$/, '')
     .replace(/^\s+/, '');
 }
@@ -2117,7 +2170,10 @@ const app = {
     if (extra && extra.journal && S.space === 'journal') setJournal(extra.journal);  // сколько теперь оценок
     if (!S.cur) return;
     S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '') + costLine(usage);
-    wire(S.cur); liveMarks(S.cur);
+    wire(S.cur);
+    if (extra && extra.words) wordsNote(S.cur.closest('.msg'), extra.words);
+    if (extra && extra.looking) S.cur.querySelectorAll('figure.annot').forEach(f => f.classList.add('looking'));
+    else liveMarks(S.cur);
     const m = S.cur.closest('.msg');
     if (m && turn){
       m.dataset.turn = turn;
@@ -2126,6 +2182,23 @@ const app = {
     const cur = S.cur;  // ждём только шаг из последнего ответа
     document.querySelectorAll('.ainext').forEach(c => { if (!cur.contains(c)) c.classList.add('old'); });
     finish(); toBottom();
+  },
+  marksSettled(turn, figures, usage, final){  // второй взгляд: пометки встают на место. final: больше не поправятся
+    const m = document.querySelector('.msg[data-turn="' + turn + '"]');
+    if (!m) return;
+    m.querySelectorAll('figure.annot').forEach((f, i) => {
+      const box = document.createElement('div'); box.innerHTML = figures[i] || '';
+      const fresh = box.querySelector('figure.annot svg'), old = f.querySelector('svg');
+      if (fresh && old){
+        old.setAttribute('viewBox', fresh.getAttribute('viewBox'));
+        old.querySelector('.marks').replaceWith(fresh.querySelector('.marks'));
+        if (box.firstChild.dataset.screen) f.dataset.screen = box.firstChild.dataset.screen;
+      }
+      f.classList.toggle('looking', !final);
+    });
+    const cost = m.querySelector('.cost');
+    if (cost && usage) cost.outerHTML = costLine(usage);
+    if (final) liveMarks(m);
   },
   nextShot(a, step){  // F9 во время пошагового показа: снимок сразу уходит с «что дальше?»
     if (S.busy || input.value.trim()){ app.addAttachment(a); return; }
@@ -2183,7 +2256,7 @@ const app = {
   setInfo(info){ Object.assign(S.info, info || {});
     if (info && 'connection' in info) renderConnectionOptions();
     if (info && info.pomodoro) app.pomodoro(info.pomodoro);  // таймер живёт в pomodoro.js
-    if ('eye' in S.info) app.eye(S.info.eye);  // а глазик в eye.js
+    if ('eye' in S.info) app.eye(S.info.eye);  // а значок в eye.js
     if (info && info.translator) app.painter(info.translator);  // чем рисует переводчик (translator.js)
     if (S.info.show_reasoning === false) document.querySelectorAll('.reasoning').forEach(e => e.remove());
     applyTheme(S.info.theme); applyLook(S.info); $('#bPin').classList.toggle('on', !!S.info.on_top);
@@ -2218,6 +2291,7 @@ function applyHint(){
   const hk = S.info.hotkey_display || 'F9', vhk = S.info.voice_hotkey_display || 'F10';
   document.querySelectorAll('[data-hotkey]').forEach(e => e.textContent = hk);
   document.querySelectorAll('[data-vhotkey]').forEach(e => e.textContent = vhk);
+  document.querySelectorAll('[data-shotkey]').forEach(e => e.textContent = typeof trKey === 'function' ? trKey() : 'Shift+F9');
   document.body.classList.toggle('voice', voiceOn());
   const h = $('#hint'), v = S.info.voice || {};
   if (S.info.hotkey_error){ h.className = 'hint warn'; h.textContent = S.info.hotkey_error; return; }
@@ -2246,7 +2320,7 @@ function renderVoice(){
   const bar = $('#vbar'), txt = $('#vtxt'), btn = $('#vbtn');
   bar.className = 'vbar';
   if (S.vstate === 'listening'){ bar.classList.add('show', 'listening'); txt.textContent = 'Слушаю, говори. Замолчишь, и я отправлю вопрос.'; btn.textContent = 'Готово'; btn.style.display = ''; }
-  else if (S.vstate === 'recognizing'){ bar.classList.add('show', 'recognizing'); txt.textContent = 'Разбираю, что ты сказала…'; btn.style.display = 'none'; }
+  else if (S.vstate === 'recognizing'){ bar.classList.add('show', 'recognizing'); txt.textContent = v.state === 'loading' ? 'Вопрос записан. Просыпаюсь, чтобы его разобрать…' : 'Разбираю, что ты сказала…'; btn.style.display = 'none'; }
   else if (S.speaking){ bar.classList.add('show'); txt.textContent = 'Отвечаю голосом'; btn.textContent = 'Тише'; btn.style.display = ''; }
 }
 function voiceStatusText(v){
@@ -2260,6 +2334,7 @@ function voiceStatusText(v){
       '\nЕсли голос уже ставился в другую папку, скопируй новые файлы туда, а эту копию удали.', true];
   }
   if (v.state === 'loading') return ['Загружается: ' + (v.note || '…'), false];
+  if (v.state === 'sleep') return ['Голос спит и не занимает память. Проснётся сам, когда ты спросишь голосом или понадобится что-то сказать.' + (v.note ? '\nВ прошлый раз ' + v.note + '.' : '') + (v.fish_error ? '\n' + v.fish_error : ''), !!(v.note || v.fish_error)];
   if (v.state === 'error') return ['Ошибка: ' + (v.note || v.tts_error || 'голос не загрузился') + '\nПодробности в tutor.log.', true];
   const lines = [];
   if (v.engine === 'fish' && v.fish) lines.push('Озвучка: Fish Audio, голос ' + v.fish.slice(0, 8) + '…' + (v.fish_model ? ', модель ' + v.fish_model : ''));
@@ -2342,7 +2417,7 @@ async function openSettings(connectionsFirst = false, place = ''){  // place: р
   $('#sFrame').value = s.window_frame === 'system' ? 'system' : 'custom';
   updateSettingsState(s);
   $('#updStatus').textContent = '';
-  $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
+  $('#vOn').checked = s.voice_enabled !== false; $('#vKeep').checked = s.voice_keep === true; $('#vHot').value = s.voice_hotkey || 'F10';
   $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
   setSilence(s.mic_silence_ms);
   fillVoiceFiles(s.files, s.rvc_model || '', s.rvc_index || '');
@@ -2357,6 +2432,7 @@ async function openSettings(connectionsFirst = false, place = ''){  // place: р
   voicePresetNotice('');
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
+  $('#sLook').value = ['auto', 'always', 'off'].indexOf(s.second_look) >= 0 ? s.second_look : 'auto';
   $('#sHist').checked = s.history !== false;
   $('#sChatMemory').checked = s.chat_memory_enabled === true;
   $('#sChatMemoryText').value = s.chat_memory_text || '';
@@ -2447,7 +2523,7 @@ async function closeSettings(){
   $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info);
 }
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
-const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
+const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_keep: $('#vKeep').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
   voice_reply: $('#vReply').value, voice_auto_send: $('#vAuto').checked, rvc_model: $('#vModel').value,
   rvc_index: $('#vIndex').value, rvc_pitch: parseInt($('#vPitch').value || '0', 10) || 0,
   rvc_index_rate: Number($('#vRate').value), tts_speaker: $('#vSpk').value, stt_model: $('#vStt').value,
@@ -2460,7 +2536,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
                           capture: $('#sCapture').value, window_frame: $('#sFrame').value,
-                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value,
+                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value, second_look: $('#sLook').value,
                           history: $('#sHist').checked, price_in: $('#sPriceIn').value.trim(),
                           price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽',
                           show_cost: $('#sShowCost').checked, show_reasoning: $('#sReasoning').checked, cleanup_tools: $('#sClean').checked,
@@ -2478,6 +2554,7 @@ function checkHtml(r){
   if (r.image_ok) h += '\n<span class="ok">✓ Картинки видит.</span> На вопрос про круг: «' + esc(r.image) + '»';
   else if (r.error) h += '\n<span class="bad">✕ ' + esc(r.error) + '</span>';
   else h += '\n<span class="bad">? Похоже, картинки модель не видит</span> (ответ: «' + esc(r.image) + '»). Попробуй другую модель или другой формат API.';
+  if (r.aim) h += '\n<span class="ok">✓ Глазомер проверен.</span> ' + esc(r.aim);
   return h;
 }
 function roleCheckHtml(r){  // у советчика и подстраховщика могут быть свои модель и ключ: проверяем каждого
@@ -2499,7 +2576,7 @@ $('#sRoleCheck').onclick = async () => {
 };
 $('#sCheck').onclick = async () => {
   if (!api()) return;
-  const btn = $('#sCheck'); btn.disabled = true; $('#chk').textContent = 'Проверяю, это займёт несколько секунд…';
+  const btn = $('#sCheck'); btn.disabled = true; $('#chk').textContent = 'Проверяю связь и глазомер модели: насколько точно она показывает место. Это займёт до минуты…';
   try { $('#chk').innerHTML = checkHtml(await api().check(formData())); }
   finally { btn.disabled = false; }
 };
@@ -2538,7 +2615,7 @@ $('#vFishPitch').oninput = $('#vFishSpeed').oninput = showFishTune;
 async function tryFish(){  // слушать можно до сохранения: меняется только обработка, на сервер уходит одна фраза
   const v = S.info.voice || {}, id = (($('#vFishVoice').value.match(/[0-9a-f]{32}/i) || [''])[0]).toLowerCase(), sel = $('#vFishModel');
   if (v.fish && id !== v.fish || sel.value !== sel.dataset.saved){ toast('Голос или модель поменялись: сначала сохрани, потом послушаем', 5000); return; }
-  if (v.state === 'loading') toast('Голос ещё загружается, сейчас скажу', 3500);
+  if (v.state === 'loading' || v.state === 'sleep') toast('Голос просыпается, сейчас скажу', 3500);
   const r = api() && await api().fish_try(Number($('#vFishPitch').value), Number($('#vFishSpeed').value));
   if (r && r.error) toast(r.error, 5000);
 }
@@ -2702,7 +2779,13 @@ sendBtn.onclick = () => send();
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); if (!S.busy) send(); }
 });
-input.addEventListener('input', () => { autosize(); updateSend(); });
+input.addEventListener('input', () => { autosize(); updateSend(); voiceSoon(); });
+function voiceSoon(){  // печатает вопрос, а ответ прозвучит вслух: пусть голос просыпается заранее
+  const i = S.info, now = performance.now();
+  if ((i.voice || {}).state !== 'sleep' || !i.voice_enabled || i.voice_muted || i.voice_reply === 'off' || S.space === 'translate' || input.value.trim().length < 3 || now - (S.woken || -1e9) < 30000) return;
+  S.woken = now;
+  if (api() && api().voice_soon) api().voice_soon();
+}
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();
@@ -2748,6 +2831,7 @@ function renderChat(chat){  // разговор из истории: вопро�
       log.appendChild(m); wire(m);
       if (x.pictures) showPictures(m, x);
       else m.appendChild(actsEl(AI_ACTS, false));
+      if (x.words) wordsNote(m, x.words);
       if (x.check) renderCheck(m, x.check);
     }
   });
@@ -2772,7 +2856,7 @@ function fmtMoney(x, cur){
 }
 function costLine(u){  // сколько стоил ответ, тихой строчкой под ним
   if (!u || S.info.show_cost === false || !((u.in || 0) + (u.out || 0))) return '';
-  const tip = 'На входе ' + fmtInt(u.in) + (u.cached ? ' (из кэша ' + fmtInt(u.cached) + ')' : '') + ', на выходе ' + fmtInt(u.out) + ' токенов';
+  const tip = 'На входе ' + fmtInt(u.in) + (u.cached ? ' (из кэша ' + fmtInt(u.cached) + ')' : '') + ', на выходе ' + fmtInt(u.out) + ' токенов' + (u.looks ? ', вместе со вторым взглядом на пометки' : '');
   return '<div class="cost" title="' + esc(tip) + '">' + (u.cost != null ? '≈ ' + fmtMoney(u.cost, u.currency) + ' · ' : '')
     + fmtTokens((u.in || 0) + (u.out || 0)) + '</div>';
 }
@@ -4454,5 +4538,6 @@ applyHint(); renderVoice(); updateSend(); autosize();
 </script>
 <script src="pomodoro.js"></script>
 <script src="eye.js"></script>
+<script src="butterfly.js"></script>
 </body>
 </html>

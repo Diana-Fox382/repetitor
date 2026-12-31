@@ -101,10 +101,16 @@ class Voice:
     def say(self, text):
         self.said.append(text)
 
+    def wake(self, what="speak"):
+        return True
+
     def can_speak(self):
         return True
 
     def stop_speaking(self):
+        pass
+
+    def close(self):
         pass
 
     def apply(self, _):

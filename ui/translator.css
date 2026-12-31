@@ -9,6 +9,12 @@
 body[data-space=translate] #bTr,body[data-space=translate] #qConnection,body[data-space=translate] #bRate,
 body[data-space=translate] .act[data-act=check]{display:none}
 #tbar .btn{flex:none;padding:4px 11px;font-size:12.5px;line-height:1.5;white-space:nowrap}
+#tbar .btn svg{display:none;width:17px;height:17px;vertical-align:-4px}
+@media (max-width:520px){
+  #tDict span,#tSet span{display:none}
+  #tbar .btn svg{display:inline-block}
+  #tDict,#tSet{padding-left:9px!important;padding-right:9px!important}
+}
 #tTitle b{flex:none}
 #tMeta{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .err button+button{margin-left:8px}
@@ -21,6 +27,95 @@ body[data-space=translate] .trmode{display:flex}
 .trmode button:hover{color:var(--text)}
 .trmode [aria-checked=true]{background:var(--accent);color:var(--ink);font-weight:600}
 .trmode [aria-checked=true]:hover{color:var(--ink)}
+
+/* перевод прямо на экране: выделить место, весь экран, на какой язык */
+.trscreen{display:none;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 7px}
+body[data-space=translate] .trscreen{display:flex}
+html .trscreen .onscreen{margin:0;padding:5px 11px 5px 8px;gap:6px;white-space:nowrap}
+html .trscreen .onscreen::before{display:none}
+.trscreen .onscreen[hidden]{display:none}
+.trscreen .i{width:17px;height:17px;flex:none}
+.trlang{display:flex;align-items:center;gap:5px;margin-left:auto;font-size:12.5px;color:var(--muted);white-space:nowrap}
+.trlang select{-webkit-appearance:none;appearance:none;width:auto;max-width:132px;padding:5px 25px 5px 10px;border:1px solid var(--line);border-radius:8px;
+  background:var(--trchev,url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'><path d='M1 1.5l5 5 5-5' fill='none' stroke='%23a49ba6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>")) right 9px center/10px 7px no-repeat,var(--panel2);
+  color:var(--text);font:inherit;font-size:12.5px;line-height:18px;text-overflow:ellipsis;cursor:pointer}
+.trlang select:hover{border-color:var(--accent)}
+.trlang select option{background:var(--panel2);color:var(--text)}
+@media (max-width:430px){
+  .trscreen{gap:5px}
+  .trlang > span{display:none}
+  .trlang select{max-width:112px}
+}
+html .mchip.trsetup.show{display:grid;gap:8px;padding:10px 12px;border-radius:12px}
+.trsetdo{display:flex;flex-wrap:wrap;gap:7px}
+.trsetup .btn.primary{padding:4px 12px}
+.trbar{height:6px;border-radius:99px;background:var(--panel3);overflow:hidden}
+.trbar[hidden]{display:none}
+.trbar i{display:block;height:100%;width:0;border-radius:inherit;background:var(--accent);transition:width .3s}
+
+/* перевод словами под картинкой: каждую надпись можно поправить */
+.trpairs{display:grid;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel3);max-height:46vh;overflow:auto}
+.trpairs p{position:relative;display:grid;gap:1px;margin:0;padding-right:28px;white-space:pre-line;user-select:text}
+.trpairs p>span{font-size:12px;color:var(--muted)}
+.trpairs b{font-weight:500}
+.trpairs b[hidden]{display:none}
+.trpairs>.onscreen{justify-self:start;margin:2px 0 0}
+.trfix{position:absolute;right:-4px;top:2px;width:26px;height:26px;padding:0;display:grid;place-items:center;border:0;border-radius:8px;background:none;color:var(--muted);opacity:.55}
+.trpairs p:hover .trfix,.trfix:focus-visible{opacity:1}
+.trfix:hover{color:var(--accent)}
+.trfix .i{width:15px;height:15px}
+.tredit{display:grid;gap:7px;margin:4px 0 2px}
+.tredit textarea{width:100%;min-height:0;max-height:160px;padding:7px 10px;font-size:13.5px;line-height:1.4}
+.tredit .btn{padding:4px 12px;font-size:12.5px}
+.trkeep{display:grid;gap:6px;justify-items:start;margin-top:6px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--accent) 12%,transparent);white-space:normal;font-size:12.5px}
+.trkeep>span{color:var(--text)}
+.trkeep input{width:min(100%,220px);padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font:inherit;font-size:13px}
+.trkeepw{display:flex;flex-wrap:wrap;gap:5px}
+html .trkeepw .onscreen{margin:0;padding:3px 10px;gap:0}
+html .trkeepw .onscreen::before{display:none}
+
+/* что записалось в словарик вместе с ответом */
+.trwords{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;margin:8px 0 0;font-size:12px;color:var(--muted)}
+.trw{display:inline-flex;align-items:center;max-width:100%;border-radius:999px;background:color-mix(in srgb,var(--accent) 15%,transparent)}
+.trw button{border:0;background:none;color:var(--text);font:inherit;padding:3px 4px 3px 10px;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.trw .trwx{flex:none;padding:3px 9px 3px 4px;color:var(--muted);font-size:10.5px}
+.trw .trwx:hover{color:var(--danger,#e06c75)}
+
+/* новелла включена */
+.trbook{display:none;align-items:center;gap:7px;margin:0 0 7px;padding:4px 5px 4px 12px;border-radius:9px;background:color-mix(in srgb,var(--accent) 15%,transparent);font-size:12.5px;color:var(--muted)}
+body[data-space=translate] .trbook:not([hidden]){display:flex}
+.trbook span{flex:none}
+.trbook button{border:0;background:none;color:var(--text);font:inherit;padding:2px 7px;border-radius:7px}
+#trBookName{flex:1;min-width:0;padding-left:0;font-weight:600;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#trBookName:hover{text-decoration:underline;text-underline-offset:3px}
+#trBookOut{flex:none;color:var(--muted);font-size:11px;line-height:1.7}
+#trBookOut:hover{color:var(--text)}
+
+/* панель «Словарик» */
+#dict{position:fixed;inset:0;background:rgba(12,11,12,.78);display:none;align-items:flex-start;justify-content:center;padding:28px 12px;z-index:30;overflow:auto}
+#dict.open{display:flex}
+#dict .pick{display:flex;gap:7px}
+#dict .pick[hidden],#dict [hidden]{display:none!important}
+#dict #dNaming{margin-top:7px}
+#dict .pick select,#dict .pick input{flex:1;min-width:0}
+#dict .pick .btn{flex:none}
+#dict textarea{width:100%;min-height:74px;resize:vertical;font-size:13.5px;line-height:1.45}
+#dHint{margin-bottom:12px!important}
+.dtail{margin:-2px 0 12px!important}
+.dform{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:10px}
+.dform input{width:100%;min-width:0}
+.dgo{display:flex;gap:7px}
+.dgo .btn{flex:1;padding:6px 10px}
+#dList{display:grid;gap:4px;max-height:42vh;overflow:auto;margin:0 -4px;padding:0 4px}
+.dw{display:flex;align-items:stretch;border-radius:9px;background:var(--panel2)}
+.dw.on{outline:1.5px solid var(--accent)}
+.dwt{flex:1;min-width:0;border:0;background:none;color:var(--text);font:inherit;font-size:13px;line-height:1.4;padding:6px 4px 6px 11px;text-align:left;overflow-wrap:anywhere}
+.dwt b{font-weight:600}
+.dwt i{color:var(--muted)}
+.dwt small{display:block;color:var(--muted);font-size:11.5px}
+.dw.found .dwt b{font-weight:500}
+.dwx{flex:none;width:32px;border:0;background:none;color:var(--muted);font-size:11px}
+.dwx:hover{color:var(--danger,#e06c75)}
 
 /* готовая картинка. Оригинал лежит точно под ней: по нажатию они меняются местами */
 .trpic{margin:0 0 12px}
@@ -50,23 +145,49 @@ body[data-space=translate] .trmode{display:flex}
 .trsay b{color:var(--text);font-weight:600}
 .trsay:empty{display:none}
 
+.empty .trneed + .trneed{margin-top:0}
 .empty .trneed{margin:12px 0 16px;padding:12px;border:1px solid var(--accent);border-radius:12px;background:var(--panel2);text-align:left}
 .trneed p{margin:0 0 10px;font-size:13px;line-height:1.5;color:var(--text)}
 .trneed div{display:flex;flex-wrap:wrap;gap:8px}
 .trneed .btn{padding:6px 12px;font-size:12.5px}
 #sTrId{margin-top:6px}
 #sTrStatus:empty,#sTrId[hidden]{display:none}
-#sTrStatus.bad{color:var(--danger)}
+#sTrStatus.bad,#sTrHotNote.bad{color:var(--danger)}
+#sTrWordsId{margin-top:6px}
+#sTrWordsId[hidden]{display:none}
+.sub2{margin:18px 0 4px;font-size:13px}
 
 /* ---------- темы ---------- */
 html[data-theme="glass"] .trmode{background:rgba(255,255,255,.1)}
 html[data-theme="glass"] .trmode [aria-checked=true]{background:linear-gradient(135deg,#cdb6ff,#8a63f2);color:#1a1038}
+html[data-theme="glass"] .trlang select{border-radius:999px;border-color:rgba(255,255,255,.22);background-color:rgba(255,255,255,.08)}
+html[data-theme="glass"] .trlang select option{background:#221a40;color:#f3efff}
+html[data-theme="glass"] .mchip.trsetup.show{border-radius:20px;padding:12px 15px}
+html[data-theme="glass"] .trbar{background:rgba(255,255,255,.12)}
+html[data-theme="glass"] #dict{background:rgba(10,6,24,.62);backdrop-filter:blur(10px)}
+html[data-theme="glass"] .dw{background:rgba(255,255,255,.07);border-radius:13px}
+html[data-theme="glass"] :is(.trkeep,.trbook){border-radius:14px;background:rgba(140,110,255,.18)}
+html[data-theme="glass"] .trkeep input{border-radius:12px;border-color:rgba(255,255,255,.18);background:rgba(255,255,255,.07)}
+html[data-theme="glass"] .trpairs{border-radius:16px;border-color:rgba(255,255,255,.16);background:rgba(255,255,255,.07)}
 html[data-theme="glass"] .trfig,html[data-theme="glass"] .trshot{border-color:rgba(255,255,255,.18);border-radius:16px}
 html[data-theme="glass"] .empty .trneed{border-color:var(--edge);background:rgba(255,255,255,.07)}
 
 html[data-theme^="soft"] .trmode{background:var(--well);box-shadow:var(--in-s)}
 html[data-theme^="soft"] .trmode button{font-weight:700}
 html[data-theme^="soft"] .trmode [aria-checked=true]{background:var(--surface);box-shadow:var(--out-xs);color:var(--strong);font-weight:800}
+html[data-theme^="soft"] .trlang select{--trchev:var(--chev);border:0;border-radius:999px;padding:6px 27px 6px 13px;background-color:var(--surface);box-shadow:var(--out-xs);font-weight:600}
+html[data-theme^="soft"] .trlang select option{background:var(--opt-bg);color:var(--text)}
+html[data-theme^="soft"] .mchip.trsetup.show{border-radius:20px;padding:12px 16px 13px}
+html[data-theme^="soft"] .trbar{height:8px;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] #dict{background:var(--veil2);backdrop-filter:blur(6px)}
+html[data-theme^="soft"] .dw{background:var(--surface);border-radius:14px;box-shadow:var(--out-xs)}
+html[data-theme^="soft"] #dList{gap:8px;padding:4px 6px 8px}
+html[data-theme^="soft"] .trbook{border-radius:999px;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .trkeep{border-radius:14px;background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .trkeep input{border:0;border-radius:12px;background:var(--surface);box-shadow:var(--out-xs)}
+html[data-theme^="soft"] .trw{background:var(--well);box-shadow:var(--in-s)}
+html[data-theme^="soft"] .trpairs{border:0;border-radius:18px;background:var(--surface);box-shadow:var(--out-s)}
+html[data-theme^="soft"] .trpairs b{font-weight:600}
 html[data-theme^="soft"] :is(.trfig,.trshot){border:0;border-radius:18px;box-shadow:var(--out-s)}
 html[data-theme^="soft"] .empty .trneed{border:0;border-radius:18px;background:var(--surface);box-shadow:var(--out-s)}
 html[data-theme^="soft"] #tMeta.bad,html[data-theme="clay"] #tMeta.bad{color:#94641a}
@@ -75,6 +196,23 @@ html[data-theme="clay"] #tBack{--c:var(--teal)} html[data-theme="clay"] #tSet{--
 html[data-theme="clay"] .trmode{background:#e9dfd0}
 html[data-theme="clay"] .trmode button{color:#6b5d48;font-weight:700}
 html[data-theme="clay"] .trmode [aria-checked=true]{background:#fff6e6;color:#4a3a22;font-weight:900;box-shadow:0 2px 0 #d8c9b3}
+html[data-theme="clay"] .trlang select{--trchev:var(--chev);border:0;border-radius:999px;padding:7px 27px 7px 13px;background-color:var(--cream);box-shadow:var(--clay-in);font-weight:700}
+html[data-theme="clay"] .trlang select option{background:var(--cream);color:var(--text)}
+html[data-theme="clay"] .mchip.trsetup.show{border-radius:22px;padding:14px 18px 16px}
+html[data-theme="clay"] .trbar{height:10px;background:rgba(0,0,0,.2)}
+html[data-theme="clay"] .trbar i{background:var(--butter)}
+html[data-theme="clay"] #dict{background:rgba(32,48,99,.55);backdrop-filter:blur(4px)}
+html[data-theme="clay"] .dw{background:var(--cream);border-radius:14px;box-shadow:0 2px 0 #e2d6c6}
+html[data-theme="clay"] #dList{gap:7px;padding-bottom:6px}
+html[data-theme="clay"] :is(.trbook,.trkeep,.trw){background:#f6e3b8}
+html[data-theme="clay"] .trbook{border-radius:999px;color:#6b5d48}
+html[data-theme="clay"] :is(.trbook,.trw) button{color:#4a3a22}
+html[data-theme="clay"] .trkeep{border-radius:14px}
+html[data-theme="clay"] .trkeep>span{color:#4a3a22}
+html[data-theme="clay"] .trkeep input{border:0;border-radius:12px;background:#fffaf0;box-shadow:var(--clay-in)}
+html[data-theme="clay"] #tDict{--c:var(--plum,#8a6bb0)}
+html[data-theme="clay"] .trpairs{border:0;border-radius:18px;background:var(--cream);box-shadow:0 3px 0 #e2d6c6}
+html[data-theme="clay"] .trpairs b{font-weight:700}
 html[data-theme="clay"] :is(.trfig,.trshot){border:3px solid #fff6e6;border-radius:18px;box-shadow:0 3px 0 #e2d6c6}
 html[data-theme="clay"] .empty .trneed{border:0;border-radius:18px;background:var(--cream);box-shadow:0 3px 0 #e2d6c6}
 
@@ -82,6 +220,20 @@ html[data-theme="sis"] #bTr::before{background-image:var(--i-glyph)}
 html[data-theme="sis"] .trmode{padding:var(--px);border-radius:0;background:#0b0304;box-shadow:inset 0 0 0 var(--px) #5c111c}
 html[data-theme="sis"] .trmode button{height:calc(var(--px) * 10);padding:0 calc(var(--px) * 4);border-radius:0}
 html[data-theme="sis"] .trmode [aria-checked=true]{background:var(--bone);color:#2a070c}
+html[data-theme="sis"] .trscreen .onscreen{padding:calc(var(--px) * 2) calc(var(--px) * 4) calc(var(--px) * 2) calc(var(--px) * 3)}
+html[data-theme="sis"] .trlang select{border:var(--b2);border-image:var(--f-slot) 2 / calc(var(--px) * 2) / 0 stretch;border-radius:0;padding:calc(var(--px) * 1.5) calc(var(--px) * 13) calc(var(--px) * 1.5) calc(var(--px) * 3);
+  background:var(--c-chev) right calc(var(--px) * 3) center/calc(var(--px) * 8) calc(var(--px) * 4) no-repeat,var(--t-slot) 0 0/var(--tile) padding-box;image-rendering:pixelated}
+html[data-theme="sis"] .trlang select option{background:#1c0609;color:var(--text)}
+html[data-theme="sis"] .mchip.trsetup.show{border-radius:0}
+html[data-theme="sis"] .trbar{height:calc(var(--px) * 5);border-radius:0;background:#0b0304;box-shadow:inset 0 0 0 var(--px) #5c111c;padding:var(--px)}
+html[data-theme="sis"] .trbar i{border-radius:0;transition-timing-function:steps(6)}
+html[data-theme="sis"] #dict{background:rgba(5,1,2,.8)}
+html[data-theme="sis"] :is(.dw,.trbook,.trkeep,.trw,.trkeep input,.trfix){border-radius:0}
+html[data-theme="sis"] .dw{background:#0b0304;box-shadow:inset 0 0 0 var(--px) #3a0a12}
+html[data-theme="sis"] .dw.on{outline:none;box-shadow:inset 0 0 0 var(--px) var(--bone)}
+html[data-theme="sis"] :is(.trbook,.trkeep,.trw){background:#26060b;box-shadow:inset 0 0 0 var(--px) #5c111c}
+html[data-theme="sis"] .trkeep input{border:var(--px) solid #5c111c;background:#0b0304}
+html[data-theme="sis"] .trpairs{border:var(--px) solid #5c111c;border-radius:0;background:rgba(5,1,2,.6)}
 html[data-theme="sis"] :is(.trfig,.trshot){border:var(--px) solid var(--bone);border-radius:0;box-shadow:0 0 0 var(--px) var(--black)}
 html[data-theme="sis"] .trflip{border-radius:0;background:#0b0304;color:var(--bone-hi);box-shadow:inset 0 0 0 var(--px) var(--bone-lo)}
 html[data-theme="sis"] .trshot::after,html[data-theme="sis"] .trfig.busy::after{animation-timing-function:steps(14)}

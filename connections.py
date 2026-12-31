@@ -154,7 +154,7 @@ def public(cfg: dict) -> dict:
         "active": cfg.get("active_profile", ""),
         "profiles": [
             {"id": p["id"], "name": _caption(p), "active_model": p["active_model"],
-             "models": [{"id": m["id"], "name": m["name"] or m["model"]} for m in p["models"]]}
+             "models": [{"id": m["id"], "name": m["name"] or m["model"], "model": m["model"]} for m in p["models"]]}
             for p in cfg.get("connection_profiles", [])
         ],
     }

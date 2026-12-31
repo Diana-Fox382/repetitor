@@ -3,8 +3,8 @@
 Вопрос голосом:  микрофон -> faster-whisper -> текст.
 Ответ голосом:   Silero (русский диктор) -> RVC-модель (тембр выбранного голоса) -> динамики.
 
-Тяжёлые библиотеки (torch и компания) загружаются лениво и в фоне, поэтому
-окно репетитора открывается сразу, даже если голосовая часть не установлена.
+Тяжёлые библиотеки (torch и компания) загружаются только в отдельном процессе голоса
+(voicehost.py) и только когда нужны. Само окно берёт отсюда микрофон и мелочи.
 
 Запуск с ключом --probe-whisper используется самим модулем: проверка видеокарты
 для распознавания речи идёт в отдельном процессе, чтобы возможный сбой драйвера
@@ -25,10 +25,19 @@ import time
 from fractions import Fraction
 from pathlib import Path
 
-try:
-    import numpy as np
-except Exception:  # pragma: no cover  (без numpy голос недоступен, окно работает)
-    np = None
+
+
+class _Numpy:
+    """numpy загружается при первом обращении: окну он нужен, только когда включают микрофон."""
+
+    def __getattr__(self, name):
+        global np
+        import numpy
+        np = numpy
+        return getattr(numpy, name)
+
+
+np = _Numpy()
 
 APP_DIR = Path(__file__).resolve().parent
 VOICES_DIR = APP_DIR / "voices"
@@ -1067,7 +1076,8 @@ def _num(value, default, cast=float):
 
 
 class VoiceEngine:
-    """Голосовая часть целиком. Загружается в фоне; методы можно звать из любых потоков."""
+    """Голосовая часть целиком. Работает в своём процессе (voicehost.py), загружается в фоне и только то, что понадобилось;
+    методы можно звать из любых потоков."""
 
     def __init__(self, cfg: dict, on_status=None, on_speaking=None, on_sentence=None):
         self.cfg = voice_settings(cfg)
@@ -1094,6 +1104,7 @@ class VoiceEngine:
         self._synth_lock = threading.Lock()
         self._jobs: set[str] = set()
         self._active: set[str] = set()
+        self.need: set[str] = {"speak", "listen"}   # что от нас нужно: говорить, разбирать речь
 
     # ---------------------------------------------------------------- состояние
 
@@ -1104,7 +1115,8 @@ class VoiceEngine:
             "tts_error": self.tts_error,
             "missing": self.missing, "can_speak": self.can_speak(),
             "engine": self.cfg.get("tts_engine") or "silero",
-            "fish": self.fish.voice_id if self.fish else "", "fish_error": self.fish_error,
+            "fish": self.fish.voice_id if self.fish else "",
+            "fish_error": self.fish_error + (". Пока говорит Silero" if self.fish_error and self.tts else ""),
             "fish_model": self.fish.model if self.fish else "",
             "can_listen": self.stt is not None, "stt": self.stt_note,
             "rvc": self.rvc.model_path.name if self.rvc else "",
@@ -1129,14 +1141,35 @@ class VoiceEngine:
         if not self.cfg.get("voice_enabled", True):
             self._set("off", "голос выключен в настройках")
             return
-        if np is None:
-            self.missing = ["numpy"]
-        else:
-            self.missing = missing_packages(("all", "stt", "tts"))
+        self.missing = missing_packages(("all", "stt", "tts"))
         if self.missing:
             self._set("missing", "голос не установлен: запусти install_voice.bat")
             return
-        self._schedule({"tts", "rvc", "stt", "fish"})
+        jobs = self._parts(self.need)
+        if jobs:
+            self._schedule(jobs)
+        else:                                       # пока ничего не просили: ждём
+            self._set("ready", "")
+
+    def _parts(self, need) -> set[str]:
+        """Что загрузить, чтобы говорить (speak) и разбирать речь (listen). Диктор Silero рядом с Fish Audio только запасной:
+        его загружаем, если Fish Audio не ответит."""
+        out = set()
+        if "speak" in need:
+            out |= {"fish"} if self.cfg.get("tts_engine") == "fish" else {"tts", "rvc"}
+        if "listen" in need:
+            out.add("stt")
+        return out
+
+    def prepare(self, what: str) -> None:
+        """Понадобилось ещё и это. Загруженное и то, что уже загружается, не трогаем."""
+        self.need.add(what)
+        if self.state in ("off", "missing"):
+            return
+        ready = {"tts": self.tts, "rvc": self.tts, "stt": self.stt, "fish": self.fish}
+        jobs = {j for j in self._parts({what}) if ready[j] is None} - self._jobs - self._active
+        if jobs:
+            self._schedule(jobs)
 
     def apply(self, cfg: dict) -> None:
         self.program = str(cfg.get("program") or "illustrator")
@@ -1146,7 +1179,7 @@ class VoiceEngine:
             self.stop_speaking()
             self._set("off", "голос выключен в настройках")
             return
-        if self.state in ("off", "missing", "error") and not (self.tts or self.stt):
+        if self.state in ("off", "missing", "error") and not (self.tts or self.fish or self.stt):
             self.start()
             return
         if self.state == "off":  # голос снова включили, модели уже загружены
@@ -1156,17 +1189,18 @@ class VoiceEngine:
             self.tts.set_speaker(new.get("tts_speaker") or "aidar")
         if self.fish:
             self.fish.speed, self.fish.pitch = new.get("fish_speed"), new.get("fish_pitch")
-        if any(new.get(k) != old.get(k) for k in FISH_KEYS):
-            jobs.add("fish")
-        if any(new.get(k) != old.get(k) for k in ("rvc_model", "rvc_index", "voice_device")):
-            jobs.add("rvc")
-        elif self.rvc and any(new.get(k) != old.get(k) for k in ("rvc_pitch", "rvc_index_rate", "rvc_protect")):
-            jobs.add("rvc_conf")
-        stt_busy = "stt" in self._jobs or "stt" in self._active
-        if new.get("stt_model") != old.get("stt_model") or (self.stt is None and not stt_busy):
+        busy = self._jobs | self._active
+        if "speak" in self.need:
+            if any(new.get(k) != old.get(k) for k in FISH_KEYS):
+                jobs.add("fish")
+            if self.tts and any(new.get(k) != old.get(k) for k in ("rvc_model", "rvc_index", "voice_device")):
+                jobs.add("rvc")
+            elif self.rvc and any(new.get(k) != old.get(k) for k in ("rvc_pitch", "rvc_index_rate", "rvc_protect")):
+                jobs.add("rvc_conf")
+            if new.get("tts_engine") != "fish" and self.tts is None and "tts" not in busy:
+                jobs |= {"tts", "rvc"}
+        if "listen" in self.need and (new.get("stt_model") != old.get("stt_model") or (self.stt is None and "stt" not in busy)):
             jobs.add("stt")
-        if self.tts is None and "tts" not in self._jobs and "tts" not in self._active:
-            jobs.add("tts")
         if jobs:
             self._schedule(jobs)
         else:
@@ -1178,15 +1212,16 @@ class VoiceEngine:
 
     def _run_jobs(self) -> None:
         with self._loader_lock:
-            jobs, self._jobs = self._jobs, set()
+            jobs = set(self._jobs)
             if not jobs:
                 return
-            self._active = set(jobs)
+            self._active = jobs                      # и только потом убираем из очереди: иначе на миг казалось бы, что всё готово
+            self._jobs.difference_update(jobs)
             try:
                 self._do_jobs(jobs)
             except Exception as e:  # чтобы состояние не зависло в «загружается»
                 log.exception("voice jobs")
-                self._set("ready" if (self.tts or self.stt) else "error", f"сбой загрузки голоса: {e}")
+                self._set("ready" if (self.tts or self.fish or self.stt) else "error", f"сбой загрузки голоса: {e}")
             finally:
                 self._active = set()
                 self._set()
@@ -1195,15 +1230,7 @@ class VoiceEngine:
         prepare_environment(str(self.cfg.get("hf_endpoint") or ""))
         device = "cpu" if self.cfg.get("voice_device") == "cpu" else "auto"
         if "tts" in jobs or (self.tts is None and "rvc" in jobs):
-            self._set("loading", "загружаю голос…")
-            try:
-                tts = SileroTTS(str(self.cfg.get("tts_speaker") or "aidar"), device)
-                tts.load(lambda n: self._set(None, n))
-                self.tts, self.tts_error = tts, ""
-                self._ensure_speaker()
-            except Exception as e:
-                log.exception("tts load")
-                self.tts_error = f"озвучка не загрузилась: {e}"
+            self._load_tts(device)
         if self.tts is not None:
             if "rvc" in jobs or ("tts" in jobs and self.cfg.get("rvc_model") and self.rvc is None):
                 self._load_rvc(device)
@@ -1217,6 +1244,8 @@ class VoiceEngine:
                     self.warning = f"настройки голоса не применились: {e}"
         if "fish" in jobs:
             self._load_fish()
+            if self.fish_error:
+                self._load_spare(device)
         self._set("ready" if self.tts or self.fish or self.stt else "loading", "")
         if "stt" in jobs:
             self._load_stt()
@@ -1226,6 +1255,24 @@ class VoiceEngine:
     def _ensure_speaker(self) -> None:
         if self.speaker is None:
             self.speaker = Speaker(self._synth, on_state=self._speaking_changed, on_sentence=self._sentence_started)
+
+    def _load_tts(self, device: str) -> None:
+        self._set("loading", "загружаю голос…")
+        try:
+            tts = SileroTTS(str(self.cfg.get("tts_speaker") or "aidar"), device)
+            tts.load(lambda n: self._set(None, n))
+            self.tts, self.tts_error = tts, ""
+            self._ensure_speaker()
+        except Exception as e:
+            log.exception("tts load")
+            self.tts_error = f"озвучка не загрузилась: {e}"
+
+    def _load_spare(self, device: str) -> None:
+        """Fish Audio не отвечает: загрузить запасной голос на компьютере."""
+        if self.tts is None:
+            self._load_tts(device)
+            if self.tts is not None and self.cfg.get("rvc_model"):
+                self._load_rvc(device)
 
     def _load_fish(self) -> None:
         self.fish_error = ""
@@ -1244,7 +1291,7 @@ class VoiceEngine:
         except Exception as e:
             log.warning("fish load: %s", e)
             self.fish = None
-            self.fish_error = f"Fish Audio: {e}" + (". Пока говорит Silero" if self.tts else "")
+            self.fish_error = f"Fish Audio: {e}"
 
     def _load_rvc(self, device: str) -> None:
         name = str(self.cfg.get("rvc_model") or "")
@@ -1291,7 +1338,7 @@ class VoiceEngine:
         except Exception as e:
             log.exception("stt load")
             self.stt, self.stt_note = None, f"ошибка: {e}"
-        self._set("ready" if (self.tts or self.stt) else "error", "")
+        self._set("ready" if (self.tts or self.fish or self.stt) else "error", "")
 
     @staticmethod
     def _free_gpu_cache() -> None:
@@ -1351,9 +1398,13 @@ class VoiceEngine:
             except Exception as e:
                 log.warning("fish synth: %s", e)
                 self._fish_pause_until = time.monotonic() + 60  # минуту не дёргаем сервер
-                self.fish_error = f"Fish Audio: {e}" + (". Пока говорит Silero" if self.tts else "")
+                self.fish_error = f"Fish Audio: {e}"
                 self._set()
         if audio is None:
+            if self.tts is None:
+                with self._loader_lock:
+                    self._load_spare("cpu" if self.cfg.get("voice_device") == "cpu" else "auto")
+                    self._set("ready", "")
             with self._synth_lock:
                 tts, rvc = self.tts, self.rvc
                 if tts is None:

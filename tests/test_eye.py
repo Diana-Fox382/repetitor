@@ -1,4 +1,5 @@
-"""Глазик: рисунок, поведение на подменённых часах, окно Windows на подделке, сворачивание и запуск через tutor.Api."""
+"""Значок, в который сворачивается окно (бабочка или черепок): рисунок, поведение на подменённых часах, окно Windows на
+подделке, сворачивание и запуск через tutor.Api."""
 import array
 import ctypes
 import io
@@ -28,6 +29,7 @@ from PIL import Image, ImageChops, ImageStat  # noqa: E402
 import chime  # noqa: E402
 import eye  # noqa: E402
 import eye_art as art  # noqa: E402
+import picker  # noqa: E402,F401  до подделки Windows: ему нужны настоящие описания её функций
 
 fails = 0
 
@@ -59,20 +61,27 @@ def differ(a, b, box=None):
 
 
 # ------------------------------------------------------------------ рисунок
+def spread(im):
+    """Размах: ширина того, что видно."""
+    b = im.getchannel("A").point(lambda v: 255 if v > 60 else 0).getbbox()
+    return b[2] - b[0], (b[0] + b[2]) / 2
+
+
 logo = Image.open(WORK / "ui" / "img" / "repetitor-logo.png").convert("RGBA")
-live = art.LiveEye(200)
-still = live.draw()
-real = logo.resize((200, 200), Image.LANCZOS, box=art.CARD)
-check("at rest the eye is the logo itself", differ(still, real) < 2.5, f"{differ(still, real):.2f}")
-opening = (60, 70, 130, 130)
-shut = live.draw(1.0)
-check("closed: the iris is covered by the lid", differ(shut, still, opening) > 40, f"{differ(shut, still, opening):.1f}")
-check("closed: the rest of the card does not move", differ(shut, still, (0, 0, 200, 38)) < 1 and differ(shut, still, (0, 165, 200, 200)) < 1)
-left, right = live.draw(look=(-1, 0)), live.draw(look=(1, 0))
-check("looks aside: only the eye changes", differ(left, right, opening) > 12 and differ(left, right, (0, 0, 200, 60)) < .5)
-check("the same pose is not drawn twice", live.draw(1.0) is shut)
-seen = [differ(live.draw(k / 10, (-1, 0)), live.draw(k / 10, (1, 0)), opening) for k in range(11)]   # сколько глаза ещё видно
-check("the lid falls gradually", seen == sorted(seen, reverse=True) and seen[3] > 4 and seen[10] < .1, str([round(v, 1) for v in seen]))
+live = art.Wings((236, 200))
+still = live.draw(0)
+real = logo.resize((236, 200), Image.LANCZOS, box=(0, 256 - 200 / 236 * 256, 512, 256 + 200 / 236 * 256))
+check("at rest the butterfly is the logo itself, in the same place", differ(still, real) < 2.5, f"{differ(still, real):.2f}")
+wide = [spread(live.draw(k / 20)) for k in range(21)]
+check("the wings fold step by step, the body stays in the middle", all(a[0] > b[0] for a, b in zip(wide, wide[1:])) and wide[20][0] < .4 * wide[0][0]
+      and all(abs(c - 118) < 1.6 for _, c in wide), str(wide))
+steps = [differ(live.draw(k / art.LEVELS), live.draw((k + 1) / art.LEVELS)) for k in range(0, art.LEVELS, 5)]
+check("neighbouring positions flow into each other", max(steps) < 6, str([round(v, 1) for v in steps]))
+check("the same position is not drawn twice, tiny changes do not count", live.draw(1.0) is live.draw(1.0) and live.draw(.5) is live.draw(.501))
+check("beyond the edges it is just open or folded", live.draw(-.3) is live.draw(0) and live.draw(1.4) is live.draw(1))
+edge = Image.new("RGBA", still.size, "#ffffff")
+edge.alpha_composite(live.draw(.37))
+check("no dark rim when positions are blended", all(min(edge.getpixel((x, y))[:3]) > 250 for x, y in ((3, 100), (232, 100), (118, 6))))
 
 BTN = (("next", "Отдыхать"), ("more", "Ещё 5 минут"))
 for theme in art.THEMES:
@@ -83,7 +92,11 @@ for theme in art.THEMES:
         box = (f.x, f.y, f.x + f.image.width, f.y + f.image.height)
         inside = all(box[0] <= r[0] < r[2] <= box[2] and box[1] <= r[1] < r[3] <= box[3] for r in z.values())
         apart = z["bubble"][2] < z["eye"][0] and z["pill"][1] >= z["eye"][3] - 6 * scale
-        solid = f.image.getpixel((-f.x, -f.y))[3] == 255 and f.image.getpixel((0, 0))[3] == 0
+        solid = f.image.getpixel((-f.x, -f.y))[3] > 200 and f.image.getpixel((0, 0))[3] == 0
+        if theme != "sis":      # между усиками пусто, но Windows должна отдавать нажатия нам, а не окну под ними
+            gap = f.image.getpixel((-f.x, -f.y - round(26 * scale)))[3]
+            if not 0 < gap < 60:
+                check(f"{theme} x{scale}: a click between the wings is a click on the butterfly", False, str(gap))
         if not (set(z) == {"eye", "pill", "bubble", "next", "more"} and inside and apart and solid):
             check(f"{theme} x{scale}: eye, time and bubble do not overlap", False, str(z))
         side = p.frame(art.Pose(), None, art.Bubble("Готово.", BTN, side=1)).zones
@@ -99,9 +112,11 @@ for theme in art.THEMES:
 check("all themes at four scales: eye, time and bubble are in their places", True)
 moves = {t: art.ring(t, .3) for t in art.THEMES}
 check("every theme rings in its own way", len({(m.angle != 0, m.sx != 1, m.dy != 0, m.jaw, tuple(sorted({x[0] for x in m.fx}))) for m in moves.values()}) == 6)
+check("ringing, the butterfly flaps", all(max(art.ring(t, art.RINGS[t][0] * i / 60).lid for i in range(60)) > .4 for t in art.THEMES if t != "sis"))
 check("a ring starts and ends in the calm pose", all(
     abs(art.ring(t, 0).angle) < .01 and abs(art.ring(t, art.RINGS[t][0] - .001).angle) < .5 and
-    abs(art.ring(t, art.RINGS[t][0] - .001).sy - 1) < .03 for t in art.THEMES))
+    abs(art.ring(t, art.RINGS[t][0] - .001).sy - 1) < .03 and art.ring(t, 0).lid < .02 and art.ring(t, art.RINGS[t][0] - .001).lid < .02
+    for t in art.THEMES))
 sk = art.painter("sis", 1.0)
 faces = [sk.frame(p).image for p in (art.Pose(), art.Pose(eyes=1), art.Pose(eyes=2), art.Pose(jaw=2), art.Pose(lid=1), art.Pose(lid=1, snore=2))]
 check("skull: empty eyes, lit, flashing, open mouth, asleep are all different", len({f.tobytes() for f in faces}) == 6)
@@ -115,7 +130,7 @@ check("no lonely word on the last line", lines == ["Время вышло.", "О
 sheet = Image.new("RGB", (1180, 6 * 190), "#7b8290")
 for i, theme in enumerate(art.THEMES):
     p = art.painter(theme, 1.25)
-    for j, (pose, pill, bubble) in enumerate(((art.Pose(), art.Pill("24:13", .3), None), (art.Pose(lid=1, snore=2), art.Pill("3:07", .4, "rest"), None),
+    for j, (pose, pill, bubble) in enumerate(((art.Pose(), art.Pill("24:13", .3), None), (art.Pose(lid=.94, snore=2), art.Pill("3:07", .4, "rest"), None),
                                               (art.ring(theme, .35), art.Pill("+0:01", 1, "work", "ring", 1), None),
                                               (art.ring(theme, .8), art.Pill("+0:02", 1, "work", "ring", 0), art.Bubble("Время вышло. Отдохни 5 минут.", BTN, hover="next")))):
         f = p.frame(pose, pill, bubble)
@@ -180,51 +195,84 @@ class Play:
         return self.mind.pos[0] + (z[0] + z[2]) // 2, self.mind.pos[1] + (z[1] + z[3]) // 2
 
 
-p = Play().run(40)
-blinks = sum(1 for a, b in zip(p.poses(), p.poses()[1:]) if a.lid < .9 <= b.lid)
-check("idle: blinks now and then", 4 <= blinks <= 16, str(blinks))
-drawn = sum(1 for _, new, _, _ in p.log if new)
-check("idle: draws only when something moves", drawn < 40 * 60 * .2, f"{drawn} кадров за 40 с")
-p = Play(timer=st("run", left=1500)).run(60.05)
-calm = sum(1 for a, b in zip(p.poses(), p.poses()[1:]) if a.lid < .9 <= b.lid)
-check("pomodoro is running: blinks rarely, does not distract", 1 <= calm <= 4, str(calm))
-check("pomodoro is running: about one frame a second", sum(1 for _, new, _, _ in p.log if new) < 60 + 5 * 22 + 40)
-check("time under the eye", p.mind.key[1].text == "24:00" and p.mind.key[1].kind == "work", str(p.mind.key[1]))
+def beats(p, since=0.0, high=.8):
+    """Сколько раз сложились крылья или моргнул черепок."""
+    q = p.poses(since)
+    return sum(1 for a, b in zip(q, q[1:]) if a.lid < high <= b.lid)
+
+
+p = Play().run(300)
+check("idle: one slow flap in half a minute, not all the time", 6 <= beats(p, 102) <= 13, str(beats(p, 102)))
+check("idle: sits still nine tenths of the time", sum(1 for t, new, _, _ in p.log if new and t > 102) / 60 < 300 * .1, str(sum(1 for t, new, _, _ in p.log if new and t > 102)))
+one = [k[0].lid for t, _, _, k in p.log if t > 102 and k[0].lid > 0]
+check("a flap is slow and smooth", max(abs(a - b) for a, b in zip(one, one[1:])) < .1)
+p = Play(timer=st("run", left=1500)).run(200.05)
+check("pomodoro is running: does not stir at all", beats(p, 102, .05) == 0)
+check("pomodoro is running: one frame a second, for the clock", sum(1 for t, new, _, _ in p.log if new and t > 105) <= 200)
+check("time under the butterfly", p.mind.key[1].text == "21:40" and p.mind.key[1].kind == "work", str(p.mind.key[1]))
 p.cursor = (960, 520)
 p.run(1)
-check("pomodoro is running: does not follow the mouse passing by", p.poses()[-1].look == (0, 0))
+check("pomodoro is running: the mouse passing by does not matter", p.poses()[-1].angle == 0 and beats(p, p.t - 1, .05) == 0)
+t0 = p.t
 p.to(905, 505)
+p.run(4)
+check("but the mouse is on it: greets with one flap", beats(p, t0) == 1 and p.poses()[-1].lid == 0, str(beats(p, t0)))
+p.run(60)
+check("and is quiet again while the mouse stays", beats(p, t0) == 1)
+p.to(100, 100)
 p.run(1)
-check("but looks when the mouse is on it", p.poses()[-1].look != (0, 0))
+t0 = p.t
+p.to(905, 505)
+p.run(4)
+check("the mouse came back: greets again", beats(p, t0) == 1)
 p = Play()
-p.run(1)
+p.run(3)
 p.cursor = (1000, 560)
 p.run(1)
-look = p.poses()[-1].look
-check("idle: looks at the mouse nearby", look[0] > .5 and look[1] > .2, str(look))
+check("idle: leans to the mouse nearby", 2 < p.poses()[-1].angle < 8, str(p.poses()[-1]))
 p.cursor = (100, 100)
 p.run(1)
-check("mouse is far: looks straight", p.poses()[-1].look == (0, 0))
+check("mouse is far: sits straight", p.poses()[-1] == art.Pose())
 
 p = Play(timer=st("run", "short", 300, 300))
-p.run(.2)
-check("folded during a break: already asleep", p.poses()[-1].lid == 1)
+p.run(.05)
+check("folded during a break: already asleep", p.mind._lid(p.t) == .94)
+p.run(200)
+q = [x.lid for x in p.poses(110)]
+check("asleep: wings folded, stirs in its sleep now and then", .9 < q[-1] < 1 and .6 < min(q) < .8 and sum(1 for v in q if v > .9) > 60, f"{min(q)} {q[-1]}")
 p = Play(timer=st("run", left=1.0))
 p.run(1)
 p.mind.set_timer(p.t, st("run", "short", 300, 300))
 p.wake = p.t
-p.run(3)
-check("break: falls asleep, green time", p.poses()[-1].lid == 1 and p.mind.key[1].kind == "rest")
+p.run(4)
+check("break: falls asleep, green time", .9 < p.poses()[-1].lid < 1 and p.mind.key[1].kind == "rest")
 p.to(900, 500)
 p.run(1)
-check("asleep, the mouse is on it: opens the eye a little", .3 < p.poses()[-1].lid < .6, str(p.poses()[-1].lid))
+check("asleep, the mouse is on it: opens the wings a little", .3 < p.poses()[-1].lid < .6, str(p.poses()[-1].lid))
 p.mind.set_timer(p.t, st("pause", "focus", 700))
 p.mind.leave()
-p.wake = p.t
+p.cursor, p.wake = (0, 0), p.t
 p.run(2)
-check("pause: half-closed, the time stands still", .2 < p.poses()[-1].lid < .4 and p.mind.key[1].text == "11:40" and p.mind.key[1].status == "pause")
-p.run(30)
-check("pause: the time still stands", p.mind.key[1].text == "11:40")
+check("pause: half-folded, the time stands still", .4 < p.poses()[-1].lid < .6 and p.mind.key[1].text == "11:40" and p.mind.key[1].status == "pause")
+t0 = p.t
+p.run(120)
+check("pause: does not stir, the time still stands", p.mind.key[1].text == "11:40" and sum(1 for t, new, _, _ in p.log if new and t > t0) == 0)
+
+# черепок живёт по-старому: моргает, смотрит на мышь
+p = Play("sis").run(40)
+check("skull: blinks now and then", 4 <= beats(p, 0, .9) <= 16, str(beats(p, 0, .9)))
+check("skull: draws only when something moves", sum(1 for _, new, _, _ in p.log if new) < 40 * 60 * .2)
+p = Play("sis", timer=st("run", left=1500)).run(60.05)
+check("skull, pomodoro is running: blinks rarely", 1 <= beats(p, 0, .9) <= 4, str(beats(p, 0, .9)))
+p = Play("sis")
+p.run(1)
+p.cursor = (1000, 560)
+p.run(1)
+look = p.poses()[-1].look
+check("skull: looks at the mouse nearby", look[0] > .5 and look[1] > .2, str(look))
+p = Play("sis", timer=st("run", "short", 300, 300))
+p.run(.2)
+check("skull: asleep in a break", p.poses()[-1].lid == 1)
 
 # звонок
 for theme in art.THEMES:
@@ -234,7 +282,7 @@ for theme in art.THEMES:
     p.mind.ring(p.t, st("ring"), "Время вышло. Отдохни 5 минут.")
     p.wake = p.t
     p.run(5)
-    busy = [q for q in p.poses(start) if q != art.Pose() and (q.fx or q.angle or q.jaw)]
+    busy = [q for q in p.poses(start) if q != art.Pose() and (q.fx or q.angle or q.jaw or q.lid)]
     z = p.mind.frame.zones
     ok = len(busy) > 20 and {"next", "more"} <= set(z) and p.mind.key[1].text == "+0:04"
     p.run(12)
@@ -266,13 +314,13 @@ p.run(.5)
 p.mind.ring(p.t, st("ring", "short"), "Перерыв закончился. Продолжим?")
 p.wake = p.t
 p.run(1)
-check("ring after a break: wakes up, offers to work", p.poses()[-1].lid <= 0 and p.mind.key[2].buttons[0] == ("next", "Работать") and p.mind.key[2].kind == "rest")
+check("ring after a break: wakes up, offers to work", p.mind._mood() == "awake" and p.mind._lid(p.t) == 0 and p.mind.key[2].buttons[0] == ("next", "Работать") and p.mind.key[2].kind == "rest")
 p = Play(timer=st("run", left=1))
 p.mind.ring(p.t, st("run", "short", 300, 300), "Помидор готов. Перерыв на 5 минут.")
 p.run(2)
 check("the timer went on by itself: a phrase without buttons", p.mind.key[2] and p.mind.key[2].buttons == () and p.mind.key[1].text in ("4:58", "4:59"), str(p.mind.key[1:3]))
 p.run(9)
-check("and the phrase leaves by itself", p.mind.key[2] is None and p.poses()[-1].lid == 1)
+check("and the phrase leaves by itself", p.mind.key[2] is None and p.poses()[-1].lid > .9)
 p = Play(timer=st("ring", over=3000))
 p.mind.ring(p.t, st("ring", over=3000), "Время вышло.")
 p.run(1)
@@ -287,7 +335,7 @@ check("animation is off in Windows: a bubble and time, no motion", all(q == art.
 
 # мышь
 p = Play()
-p.run(.6)
+p.run(1.5)
 p.click(900, 500)
 check("a click opens the window", p.acts == ["open"])
 p.acts.clear()
@@ -297,7 +345,15 @@ p.acts.clear()
 p.click(905, 505, -300, 120)
 check("drag: moved, not opened", p.acts == ["moved"] and p.mind.home == (600, 620), str((p.acts, p.mind.home)))
 tilts = [q.angle for q in p.poses(p.t - .35)]
-check("drag: leans while carried, then straightens", max(map(abs, tilts)) > 3 and (p.run(2), p.poses()[-1].angle)[1] == 0, str(max(map(abs, tilts))))
+check("drag: leans while carried, then straightens", max(map(abs, tilts)) > 3 and (p.mind.leave(), setattr(p, "cursor", (0, 0)), p.run(4), p.poses()[-1].angle)[3] == 0, str(max(map(abs, tilts))))
+p.click(600, 620, 300, 0)
+flying = p.poses(p.t - .3)
+check("drag: flaps fast while carried", max(q.lid for q in flying) > .5 and min(q.lid for q in flying) < .2, str([round(q.lid, 2) for q in flying]))
+p.mind.leave()
+p.cursor = (0, 0)
+p.run(6)
+check("put down: calms down", p.poses()[-1] == art.Pose() and beats(p, p.t - 3) == 0)
+p.click(900, 620, -300, 0)
 p.click(600, 620, 1500, 900)
 check("dropped over the edge: stays on the screen", p.mind.at == (1920 - 45, 1040 - 74), str(p.mind.at))
 p.mind.press(p.t, *p.spot("eye"))
@@ -305,7 +361,7 @@ p.mind.move(p.t, 1000, 400)
 p.mind.cancel()
 check("Windows took the mouse away: stays where it was carried", p.mind.down == "" and p.acts[-1] == "moved")
 p = Play(mons=[MAIN, TABLET])
-p.run(.6)
+p.run(1.5)
 p.click(900, 500, -1700, 0)
 check("carried to a monitor with another scale: becomes bigger", p.mind.paint.s == 1.5 and p.mind.at == (-800, 500), str((p.mind.paint.s, p.mind.at)))
 
@@ -320,17 +376,22 @@ check("the monitor is back: so is the eye", p.mind.at == (-1000, 300))
 for x, y in ((60, 60), (1860, 60), (60, 950), (1860, 950), (960, 500)):
     p = Play("clay", home=(x, y))
     p.mind.say(p.t, "Ещё один помидор готов. Потянись и отдохни 5 минут.", BTN)
-    p.run(1)
+    p.run(1.5)
     f, (px, py) = p.mind.frame, p.mind.pos
     z = f.zones["bubble"]
     if not (0 <= px + z[0] and px + z[2] <= 1920 and 0 <= py + z[1] and py + z[3] <= 1040):
         check(f"bubble stays on the screen when the eye is at {x}, {y}", False, str((px, py, z)))
 check("the bubble stays on the screen from any corner", True)
-p = Play(home=(1500, 600), start=(300, 200, 48))
-p.run(1)
-way = [k[3] for _, _, _, k in p.log]
-check("flies from the logo in the header to its place", way[0] == (300, 200) and way[-1] == (1500, 600) and [x for x, _ in way] == sorted(x for x, _ in way)
-      and len(way) > 20, str(way[:4]))
+for theme in ("glass", "sis"):
+    p = Play(theme, home=(1500, 600), start=(300, 200, 48))
+    p.run(1.2)
+    way = [k[3] for _, _, _, k in p.log]
+    first = p.poses()[0]
+    check(f"{theme}: flies from the logo in the header to its place", way[0] == (300, 200) and way[-1] == (1500, 600) and [x for x, _ in way] == sorted(x for x, _ in way)
+          and len(way) > 20, str(way[:4]))
+    check(f"{theme}: starts as big as the logo", abs(first.sx * p.mind.paint.logo - 48) < .1 and p.poses()[-1].sx == 1, str(first.sx))
+    if theme != "sis":
+        check("in flight the wings beat fast, the first frame is the logo as it is", beats(p, 0, .5) >= 3 and first.lid < .05 and first.alpha == 1, str((beats(p, 0, .5), first)))
 
 check("menu without a timer", [m and m[0] for m in Play().mind.menu()] == ["open", None, "start", None, "quit"])
 check("menu while working", [m[1] for m in Play(timer=st("run", left=9)).mind.menu() if m] ==
@@ -654,10 +715,19 @@ class Voice:
     def status(self):
         return {"state": "ready" if self.started else "off", "can_speak": bool(self.started), "can_listen": bool(self.started)}
 
+    woken = 0
+
+    def wake(self, what="speak"):
+        self.woken += 1
+        return True
+
     def can_speak(self):
         return bool(self.started)
 
     def stop_speaking(self):
+        pass
+
+    def close(self):
         pass
 
 
@@ -810,18 +880,18 @@ def launch(argv, busy=False, eye_ok=True, session=None):
         fn()
 
     keep = (tutor.instance.Lock, tutor.instance.Server, tutor.instance.hand_over, tutor.webview.create_window, tutor.webview.start,
-            tutor.os._exit, tutor.voice.VoiceEngine)
+            tutor.os._exit, tutor.voicehost.VoiceHost)
     tutor.instance.Lock, tutor.instance.Server = Lock, Server
     tutor.instance.hand_over = lambda d, msg, wait=0: handed.append(msg) or True
     tutor.webview.create_window, tutor.webview.start = create_window, start
     tutor.os._exit = lambda code: None
-    tutor.voice.VoiceEngine = lambda cfg, **k: Voice()
+    tutor.voicehost.VoiceHost = lambda cfg, **k: Voice()
     try:
         tutor.main()
     finally:
         sys.argv = old
         (tutor.instance.Lock, tutor.instance.Server, tutor.instance.hand_over, tutor.webview.create_window, tutor.webview.start,
-         tutor.os._exit, tutor.voice.VoiceEngine) = keep
+         tutor.os._exit, tutor.voicehost.VoiceHost) = keep
     return handed
 
 
@@ -851,7 +921,11 @@ a._open_window()
 check("the voice loads once", a._voice.started == 1)
 launch(["--eye"])
 made["api"]._eye_action("start")
-check("a pomodoro was started from the eye: the voice loads for its phrase", made["api"]._voice.started == 1 and made["api"]._folded)
+a = made["api"]
+check("a pomodoro was started from the eye: the voice sleeps on", a._voice.started == a._voice.woken == 0 and a._folded)
+a._cfg["voice_enabled"], a._voice.started = True, 1
+a._on_pomodoro("soon", a._pomo.state())
+check("it is woken just before the ring", a._voice.woken == 1 and a._folded)
 made["api"]._pomo.act("stop")
 launch(["--eye"], session={"v": 1, "day": "", "done": 0, "work": 0, "session": {
     "status": "run", "phase": "focus", "left": 900, "total": 1500, "over": 0, "series": 0, "counted": False, "at": time.time()}})

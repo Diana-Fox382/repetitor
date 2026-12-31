@@ -499,13 +499,23 @@ class FakeVoice:
     def loading(self):
         return False
 
+    def wake(self, what="speak"):
+        self.woken.append(what)
+        return True
+
+    def close(self):
+        self.closed = True
+
+    woken, closed = [], False
+
 
 tutor.TMP_DIR.mkdir(parents=True, exist_ok=True)
 api = tutor.Api()
 win = FakeWindow()
 api._window = win
 api._on_start()
-check("real engine created on start", isinstance(api._voice, voice.VoiceEngine))
+check("the voice is there from the start, but asleep: no process, no memory", isinstance(api._voice, tutor.voicehost.VoiceHost)
+      and api._voice.status()["state"] == "sleep" and api._voice._link is None and api._voice.status()["can_listen"], str(api._voice.status()))
 check("one model in voices auto-picked", api._cfg["rvc_model"] == "ivan.pth" and api._cfg["rvc_index"] == "ivan.index",
       f'{api._cfg["rvc_model"]} {api._cfg["rvc_index"]}')
 fv = FakeVoice()
@@ -530,6 +540,7 @@ api.send("Почему круглый кончик?", [])
 wait_idle()
 sys_prompt = REQS[-1]["messages"][0]["content"]
 check("voice prompt added in short mode", "Голосовой режим" in sys_prompt)
+check("the voice is woken as soon as the question goes, once", fv.woken == ["speak"], str(fv.woken))
 check("spoken while streaming", fv.said == ["Смотри, кончик круглый из-за раунд джойн.", "Поставь майтер джойн, и он станет острым."], str(fv.said))
 done = [c for c in win.calls if "onDone" in c]
 check("chat shows text without speak block", done and "Смотри" not in done[-1] and "Подробно" in done[-1])
@@ -540,7 +551,7 @@ fv.said.clear()
 api.set_muted(True)
 api.send("Ещё вопрос", [])
 wait_idle()
-check("muted: no speech", fv.said == [])
+check("muted: no speech, and nobody is woken for it", fv.said == [] and fv.woken == ["speak"])
 check("muted: no voice prompt", "Голосовой режим" not in REQS[-1]["messages"][0]["content"])
 api.set_muted(False)
 
@@ -552,6 +563,13 @@ check("full mode speaks the text", fv.said == ["Подробно", "Выдели
 check("full mode: no voice prompt", "Голосовой режим" not in REQS[-1]["messages"][0]["content"])
 api._cfg["voice_reply"] = "short"
 
+fv.woken.clear()
+api._cfg["voice_muted"] = True
+api.voice_soon()
+api._cfg["voice_muted"] = False
+check("typing while the answers are silent: the voice sleeps on", fv.woken == [])
+api.voice_soon()
+check("typing a question: the voice wakes beforehand", fv.woken == ["speak"])
 stops = fv.stops
 api.send("Стоп", [])
 time.sleep(0.02)

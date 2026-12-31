@@ -1,13 +1,13 @@
-/* Глазик со стороны окна: щелчок по логотипу в шапке сворачивает в него окно, галочка в настройках включает запуск
-   вместе с Windows. Сам глазик рисует программа (eye.py): пока он на экране, эта страница спрятана. */
+/* Свернуть окно в значок: щелчок по логотипу в шапке, а галочка в настройках включает запуск вместе с Windows. Сам значок
+   рисует программа (eye.py): пока он на экране, эта страница спрятана. Как бабочка машет в шапке, написано в butterfly.js. */
 (() => {
 const btn = $('#bEye'), box = $('#sAuto'), note = $('#sAutoNote');
 
-/* в теме «Special for sis» это черепок. data-eye: слово для глаза | слово для черепка */
+/* в теме «Special for sis» это черепок. data-eye: слово для бабочки | слово для черепка */
 function words(theme){
   const skull = theme === 'sis' ? 1 : 0;
   document.querySelectorAll('[data-eye]').forEach(e => e.textContent = e.dataset.eye.split('|')[skull]);
-  btn.title = skull ? 'Свернуть в черепок' : 'Свернуть в глазик';
+  btn.title = skull ? 'Свернуть в черепок' : 'Свернуть в бабочку';
   btn.setAttribute('aria-label', btn.title);
 }
 $('#sTheme').addEventListener('change', () => words($('#sTheme').value));

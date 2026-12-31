@@ -56,6 +56,18 @@ def record(usage: dict | None, cfg: dict) -> dict | None:
     return rec
 
 
+def together(rec: dict | None, more: list) -> dict | None:
+    """Ответ вместе с запросами, которые помогли ему потом (второй взгляд на пометки). Сам rec не меняется."""
+    if not more:
+        return rec
+    out = dict(rec or {"in": 0, "out": 0, "cached": 0, "cost": 0.0, "currency": more[0].get("currency")})
+    for m in more:
+        for k in ("in", "out", "cached"):
+            out[k] = int(out.get(k) or 0) + int(m.get(k) or 0)
+        out["cost"] = None if out.get("cost") is None or m.get("cost") is None else round(out["cost"] + m["cost"], 6)
+    return out | {"looks": len(more)}
+
+
 class Ledger:
     """Итоги по дням: сколько токенов и денег, сколько ответов."""
 

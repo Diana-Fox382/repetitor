@@ -487,8 +487,9 @@ check("voice block «подробно»: one length line, no «главное п
       and "от четырёх до девяти" in vbd and "прямо сейчас" not in vbd)
 check("voice block without the mark adds the «подробно» line too", "все шаги по порядку" in core.voice_block("Голос", None, True))
 check("voice modes", core.VOICE_REPLIES == ("short", "detail", "full", "off"))
-for fname in ("prompt.txt", "prompt_1c.txt"):
-    check(f"{fname}: marks of one point go into <g data-n>", '<g data-n="1">' in read(fname))
+for fname in ("prompt.txt", "prompt_photoshop.txt", "prompt_1c.txt", "prompt_free.txt"):
+    check(f"{fname}: marks of one point go into <g data-n>, every mark is described", '<g data-n="1" data-what="…">' in read(fname)
+          and read(fname).count("data-what=") >= 3 and "пустое место" in read(fname))
 check("evaluation marks are grouped by their number too", "data-n" in read(core.REVIEW_COMMON))
 for fname in ("voice_prompt.txt", "voice_prompt_1c.txt"):
     check(f"{fname}: numbered marks are named «первое…», «второе…»", "«первое…», «второе…»" in read(fname))
@@ -535,6 +536,32 @@ c3.add(core.Turn("user", "раз"))
 check("turn gets its time", abs(c3.snapshot()[0].at - __import__("time").time()) < 5)
 m2 = core.merge_runs([core.Turn("user", "раз", review="fan"), core.Turn("user", "два")])
 check("merge keeps the review mode", len(m2) == 1 and m2[0].review == "fan")
+
+# картинки в памяти: только последние, остальные остаются файлами
+import copy  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+pics = Path(tempfile.mkdtemp())
+store = core.ImageStore(pics)
+made = [store.add(core.Image.new("RGB", (40 + i, 30), (i * 9, 80, 120)), f"окно {i}") for i in range(12)]
+texts = [core.base64.b64encode((pics / Path(r.url).name).read_bytes()).decode() for r in made]
+held = [i for i, r in enumerate(made) if "b64" in r.__dict__]
+check("only the latest pictures stay in memory", held == list(range(4, 12)), held)
+check("the older ones are read from their files when needed", [r.b64 for r in made] == texts and [i for i, r in enumerate(made) if "b64" in r.__dict__] == held and store.get(made[0].id) is made[0])
+check("and go to the model as before", all(texts[0] in str(core.build_messages([core.Turn("user", "что тут?", [made[0]])], f, 2)) for f in ("openai", "anthropic")))
+check("a copy of such a picture works too", copy.copy(made[0]).b64 == texts[0])
+lost = core.ImageRec("abc123", "tmp/abc123.png", "QUJD", "image/png", 1, 1, "без файла")
+store.put(lost)
+[store.put(core.ImageRec(f"d{i}", f"tmp/d{i}.png", "QUJD", "image/png", 1, 1, "x")) for i in range(9)]
+check("a picture without a file is never let go", lost.b64 == "QUJD" and "b64" in lost.__dict__)
+try:
+    made[0].nothing
+    check("other missing fields are still errors", False)
+except AttributeError:
+    check("other missing fields are still errors", True)
+shutil.rmtree(pics)
 
 print("\nfails:", fails)
 sys.exit(1 if fails else 0)
