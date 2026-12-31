@@ -334,6 +334,12 @@ def put(text: str, marks: list | None) -> str:
     return FENCE.sub(swap, text) if marks else text
 
 
+def _beyond(body: str, top: float) -> bool:
+    """Есть ли в рисунке места дальше top."""
+    ops = overlay.build_ops(core._svg_inner(body), overlay.IDENTITY)
+    return any(max(p) > top for op in ops for sub, _ in op.subpaths for p in sub)
+
+
 def correct(text: str, images: list, aim: Aim | None) -> str:
     """Ответ модели, где места пометок пересчитаны в точки снимка."""
     if aim is None or aim.rule in ("exact", "loose") or not images:
@@ -341,6 +347,8 @@ def correct(text: str, images: list, aim: Aim | None) -> str:
 
     def fix(m):
         rec = _which(m[2], images)
+        if aim.rule in ("thousand", "unit") and _beyond(m[3], 1030 if aim.rule == "thousand" else 1.5):
+            return m[0]                         # долей больше целого не бывает: в этот раз модель ответила в точках
         kx, ky = aim.factor(rec.w, rec.h)
         params = _crop(m[2], lambda x, y, w, h: (x * kx, y * ky, w * kx, h * ky))
         return f"{m[1]}{params}\n{rescale(m[3], kx, ky)}{m[4]}"

@@ -12,6 +12,7 @@
   "screen_marks": true,
   "screen_marks_seconds": 30,
   "marks_animation": "live",
+  "second_look": "auto",
   "theme": "classic",
   "window_frame": "custom",
   "friendly": false,

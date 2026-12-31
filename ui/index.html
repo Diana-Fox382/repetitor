@@ -2526,7 +2526,7 @@ $('#sRoleCheck').onclick = async () => {
 };
 $('#sCheck').onclick = async () => {
   if (!api()) return;
-  const btn = $('#sCheck'); btn.disabled = true; $('#chk').textContent = 'Проверяю, это займёт несколько секунд…';
+  const btn = $('#sCheck'); btn.disabled = true; $('#chk').textContent = 'Проверяю связь и глазомер модели: насколько точно она показывает место. Это займёт до минуты…';
   try { $('#chk').innerHTML = checkHtml(await api().check(formData())); }
   finally { btn.disabled = false; }
 };

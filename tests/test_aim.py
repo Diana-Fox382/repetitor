@@ -121,6 +121,8 @@ check("nothing to correct", aim.correct(text, [rec], aim.Aim()) == text and aim.
 tall = core.ImageRec("b", "tmp/b.png", "", "image/png", 500, 2000, "окно")
 two = aim.correct("```overlay 2\n<circle cx='500' cy='500' r='10'/>\n```", [rec, tall], aim.Aim("thousand"))
 check("the second picture has its own size", 'cx="250"' in two and 'cy="1000"' in two, two)
+mixed = "```overlay 2\n<circle cx='450' cy='1500' r='10'/>\n```"
+check("a place beyond 1000 means the model spoke in pixels this time", aim.correct(mixed, [rec, tall], aim.Aim("thousand")) == mixed)
 turned = aim.rescale('<rect x="1" y="2" width="3" height="4" transform="rotate(5)"/>', 2, 2)
 check("own transforms are kept whole", turned.startswith('<g transform="scale(2 2)">') and "rotate(5)" in turned)
 check("broken svg does not break the answer", "scale(" in aim.rescale("<circle cx=1>", 2, 2))

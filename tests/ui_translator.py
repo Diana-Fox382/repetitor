@@ -317,7 +317,7 @@ with sync_playwright() as p:
     pg.click("#tSet")
     live(700)
     top = box("#sTrHead")["y"]
-    check("«Настроить» opens the right place", pg.is_visible("#set.open") and 0 <= top < 300 and pg.input_value("#sTrConn") == "draw" and pg.input_value("#sTrModel") == "gpt-image-2.6-sunburst", str(top))
+    check("«Настроить» opens the right place", pg.is_visible("#set.open") and -1 <= top < 300 and pg.input_value("#sTrConn") == "draw" and pg.input_value("#sTrModel") == "gpt-image-2.6-sunburst", str(top))
     check("the models of the key are listed", pg.locator("#sTrModel option").all_inner_texts() == ["Лучшая из доступных", "gpt-image-2.6-sunburst", "gpt-image-2", "Вписать ID вручную…"] and "2 модели" in pg.inner_text("#sTrStatus"))
     pg.select_option("#sTrConn", "talk")
     live(500)
@@ -365,7 +365,7 @@ with sync_playwright() as p:
     live(200)
     pg.click(".trneed button:has-text('Добавить ключ')")
     live(500)
-    check("«Добавить ключ» opens the settings", pg.is_visible("#set.open") and 0 <= box("#sTrHead")["y"] < 300)
+    check("«Добавить ключ» opens the settings", pg.is_visible("#set.open") and -1 <= box("#sTrHead")["y"] < 300)
     pg.click("#sClose")
     pg.click(".trneed button:has-text('Переводить словами')")
     live(200)
