@@ -342,7 +342,13 @@ DEFAULTS: dict = {
     "guard_api_key": "",
     "guard_price_in": 0,
     "guard_price_out": 0,
-    "translator_reply": "picture",   # переводчик: чем отвечать на снимок: picture (та же картинка на русском) или text (словами)
+    "translator_reply": "fast",      # переводчик: чем отвечать на снимок: fast (перевод поверх снимка), picture (картинку заново нарисует модель) или text (словами)
+    "translator_lang": "ru",         # переводчик: на какой язык переводить (translator.LANGS)
+    "translator_words_connection": "",  # переводчик: на каком сохранённом подключении модель, которая переводит словами
+    "translator_words_model": "",    # переводчик: сама эта модель (пусто: та же, что в обычном чате)
+    "translator_words_skip": "",     # какую модель больше не советовать для перевода
+    "translator_book": "",           # новелла, которую сейчас переводим (glossary.json), пусто: обычный перевод
+    "screen_hotkey": "Shift+F9",     # выделить место на экране и перевести его
     "translator_connection": "",     # переводчик: чьим ключом рисовать: номер сохранённого подключения, own (свой ключ), пусто: найти самому
     "translator_model": "",          # переводчик: модель, которая рисует (пусто: найти самому)
     "translator_base_url": "",       # переводчик: свой адрес и ключ, если translator_connection это own
@@ -500,6 +506,7 @@ class ImageRec:
     hwnd: int | None = None       # окно, которое снимали
     win: tuple | None = None      # где было это окно целиком в момент снимка
     title: str = ""               # заголовок окна в момент снимка: поменялся, значит, вид другой
+    peek: bool = False            # Windows отдаёт верную картинку этого окна, даже если поверх него что-то лежит
 
     def public(self) -> dict:
         return {"id": self.id, "url": self.url, "w": self.w, "h": self.h, "label": self.label}

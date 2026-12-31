@@ -582,6 +582,7 @@ body.voice .act[data-act=speak]{display:grid}
 <script src="advisor.js" defer></script>
 <link rel="stylesheet" href="translator.css">
 <script src="translator.js" defer></script>
+<script src="glossary.js" defer></script>
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="pomodoro.css">
 <link rel="stylesheet" href="eye.css">
@@ -623,8 +624,9 @@ body.voice .act[data-act=speak]{display:grid}
 </div>
 <div class="jbar" id="tbar" hidden>
   <button class="btn" id="tBack" type="button" title="Вернуться к обычным вопросам">← Вопросы</button>
-  <button class="jtitle" id="tTitle" type="button" title="Чем рисовать: ключ, модель, качество"><b>Переводчик</b><span id="tMeta"></span></button>
-  <button class="btn" id="tSet" type="button">Настроить</button>
+  <button class="jtitle" id="tTitle" type="button" title="Какой моделью переводить и чем рисовать"><b>Переводчик</b><span id="tMeta"></span></button>
+  <button class="btn" id="tDict" type="button" title="Как переводить имена, названия и другие слова, и режим новеллы"><svg class="i" viewBox="0 0 24 24"><path d="M12 6.8C10.4 5.4 8 5 4.5 5v12.6c3.5 0 5.9.4 7.5 1.8 1.6-1.4 4-1.8 7.5-1.8V5C16 5 13.6 5.4 12 6.8z"/><path d="M12 6.8v12.6"/></svg><span>Словарик</span></button>
+  <button class="btn" id="tSet" type="button" title="Какой моделью переводить и чем рисовать"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg><span>Настроить</span></button>
 </div>
 
 <main id="log">
@@ -647,6 +649,12 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="mchip cdue" id="qchip"><span id="qText"></span><button id="qBin" type="button">В Корзину</button><button id="qLook" type="button">Посмотреть</button><button id="qLater" type="button" title="Напомнить позже">Позже</button></div>
   <div class="mchip upd" id="uchip"><span id="uText"></span><button id="uNotes" type="button">Что нового</button><button id="uGo" type="button">Обновить</button><button id="uLater" type="button" title="Скрыть до следующего запуска">✕</button></div>
   <div class="mchip pmask" id="pmAsk" role="status"><span id="pmAskText"></span><button id="pmAskStop" type="button" title="Закончить" aria-label="Закончить">✕</button><div><button class="btn primary" id="pmAskGo" type="button"></button><button id="pmAskMore" type="button">Ещё 5 минут</button></div></div>
+  <div class="mchip trsetup" id="trSetup" role="status"><span id="trSetupText"></span><div class="trbar" id="trSetupBar" hidden><i></i></div><div class="trsetdo" id="trSetupDo"></div></div>
+  <div class="trbook" id="trBook" hidden><span>Новелла</span><button id="trBookName" type="button" title="Герои, слова и что было раньше"></button><button id="trBookOut" type="button" title="Вернуться к обычному переводу" aria-label="Выключить новеллу">✕</button></div>
+  <div class="trscreen" id="trScreen">
+    <button class="onscreen" id="trRegion" type="button" title="Выделить место на экране: перевод ляжет прямо поверх него"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 8.5v-4h4M15.5 4.5h4v4M19.5 15.5v4h-4M8.5 19.5h-4v-4"/><path d="M8.8 12h6.4M12 8.8v6.4"/></svg>Область</button><button class="onscreen" id="trWhole" type="button" title="Перевести весь экран, на котором открыта программа"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11.5" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg>Весь экран</button>
+    <label class="trlang" title="На какой язык переводить снимки и экран. В чате можно попросить любой другой"><span>на</span> <select id="trLang" aria-label="На какой язык переводить"></select></label>
+  </div>
   <div class="row">
     <button class="ib" id="bClip" title="Приложить файл: нейросеть прочитает его подробно"><svg class="i" viewBox="0 0 24 24"><path d="M19.6 11.4l-7.9 7.9a4.9 4.9 0 0 1-7-7l8.4-8.3a3.3 3.3 0 0 1 4.7 4.7l-8.3 8.2a1.7 1.7 0 0 1-2.4-2.4l7.5-7.4"/></svg></button>
     <button class="ib" id="bSnap" title="Снимок окна, в котором ты работала"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
@@ -665,10 +673,10 @@ body.voice .act[data-act=speak]{display:grid}
     </div>
   </div>
   <div class="trmode" id="trMode" role="radiogroup" aria-label="Чем отвечать на снимок">
-    <button type="button" role="radio" data-reply="picture" title="Вернуть ту же картинку с русским текстом">Картинкой</button><button type="button" role="radio" data-reply="text" title="Написать перевод словами: его можно скопировать">Текстом</button>
+    <button type="button" role="radio" data-reply="fast" title="Перевод ляжет поверх снимка на те же места. Несколько секунд и недорого">Быстро</button><button type="button" role="radio" data-reply="picture" title="Модель заново нарисует картинку с переводом. Красиво, но дольше и дороже">Картинкой</button><button type="button" role="radio" data-reply="text" title="Написать перевод словами: его можно скопировать">Текстом</button>
   </div>
   <div class="chips">
-  <button class="pmchip trchip" id="bTr" type="button" data-status="idle" title="Переводчик: верну снимок той же картинкой, но с русским текстом" hidden><svg class="i" viewBox="0 0 24 24"><path d="M3.6 13.4L7.4 4.2l3.8 9.2M5 10.3h4.8"/><path d="M19.8 11v9.2M19.8 11h-3.2a2.6 2.6 0 0 0 0 5.2h3.2M16.8 16.2l-3 4"/></svg><span>Переводчик</span></button>
+  <button class="pmchip trchip" id="bTr" type="button" data-status="idle" title="Переводчик: разговор на любом языке, снимки и перевод прямо на экране" hidden><svg class="i" viewBox="0 0 24 24"><path d="M3.6 13.4L7.4 4.2l3.8 9.2M5 10.3h4.8"/><path d="M19.8 11v9.2M19.8 11h-3.2a2.6 2.6 0 0 0 0 5.2h3.2M16.8 16.2l-3 4"/></svg><span>Переводчик</span></button>
   <button class="pmchip" id="bPomo" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 7.6c4.6-2 8.7.9 8.7 5.6 0 4.3-3.6 7.3-8.7 7.3s-8.7-3-8.7-7.3c0-4.7 4.1-7.6 8.7-5.6z"/><path d="M12 7.6V3.8M12 7.6C10.7 5.7 9 5.1 7.1 5.5M12 7.6c1.3-1.9 3-2.5 4.9-2.1"/></svg><span id="pmChip">Помодоро</span></button>
   </div>
   </div>
@@ -725,6 +733,35 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="btns">
       <button class="btn" id="hClear" type="button">Удалить все</button>
       <button class="btn primary" id="hClose" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="dict" role="dialog" aria-label="Словарик переводчика">
+  <div class="card">
+    <h3>Словарик</h3>
+    <p class="sub">Как переводить имена, названия и любые другие слова. Оставь перевод пустым, и слово не будет переводиться: Unity останется Unity, а имя запишется так, как звучит.</p>
+    <div class="ctabs" role="tablist"><button class="ctab" type="button" role="tab" data-dict="all">Всегда</button><button class="ctab" type="button" role="tab" data-dict="novel">Новелла</button></div>
+    <div class="f" id="dPick" hidden><label for="dBook">Сейчас перевожу</label>
+      <div class="pick"><select id="dBook"></select><button class="btn" id="dNew" type="button">Новая…</button></div>
+      <div class="pick" id="dNaming" hidden><input id="dNewName" maxlength="80" placeholder="Как она называется" spellcheck="false"><button class="btn primary" id="dMake" type="button">Начать</button></div></div>
+    <p class="sub" id="dHint"></p>
+    <div id="dNovel" hidden>
+      <div class="f"><label for="dName">Название</label><input id="dName" maxlength="80" spellcheck="false"></div>
+      <div class="f"><label for="dAbout">О чём она и кто с кем говорит</label>
+        <textarea id="dAbout" rows="3" maxlength="2000" placeholder="Например: тёплая сказка, все на «ты». Молочко: кошка, о себе говорит в женском роде и любит шутить."></textarea></div>
+      <div class="f chk"><label><input type="checkbox" id="dLearn"> Новые имена записываются сами</label>
+        <small>Чтобы героя всегда звали одинаково. Записалось не так: щёлкни по слову и поправь, твоё уже не изменится.</small></div>
+      <p class="sub dtail"><span id="dTail"></span> <button class="qlink" id="dForget" type="button" hidden>Забыть их</button></p>
+    </div>
+    <div id="dWords" hidden>
+      <div class="f dform"><input id="dFrom" maxlength="160" placeholder="Слово в оригинале" aria-label="Слово в оригинале" spellcheck="false"><input id="dTo" maxlength="160" placeholder="Перевод или пусто" aria-label="Перевод" spellcheck="false">
+        <input id="dNote" maxlength="200" placeholder="Кто или что это" aria-label="Заметка: кто или что это" spellcheck="false"><span class="dgo"><button class="btn primary" id="dAdd" type="button">Добавить</button><button class="btn" id="dUndo" type="button" hidden>Отмена</button></span></div>
+      <div id="dList"></div>
+    </div>
+    <div class="btns">
+      <button class="btn" id="dDrop" type="button" hidden>Удалить новеллу</button>
+      <button class="btn primary" id="dClose" type="button">Закрыть</button>
     </div>
   </div>
 </div>
@@ -1055,7 +1092,14 @@ body.voice .act[data-act=speak]{display:grid}
       <select id="vStt"><option value="auto">авто: видеокарта, а если не выйдет, процессор</option><option value="gpu">только видеокарта (large-v3-turbo)</option><option value="cpu">процессор, быстрее (small)</option><option value="cpu-medium">процессор, точнее (medium)</option></select></div>
 
     <h3 class="sec" id="sTrHead">Переводчик</h3>
-    <p class="sub">Возвращает снимок той же картинкой, но с русским текстом. Перерисовывает её отдельная модель, например GPT Image или Gemini Image: модели, которые отвечают в чате, рисовать не умеют.</p>
+    <div class="f"><label for="sTrWords">Модель, которая переводит</label>
+      <div class="pick"><select id="sTrWords"></select><button class="btn" id="sTrFind" type="button">Подобрать</button></div>
+      <input id="sTrWordsId" placeholder="ID модели у провайдера" aria-label="ID модели, которая переводит" spellcheck="false" hidden>
+      <small id="sTrWordsStatus" role="status" aria-live="polite"></small></div>
+    <div class="f"><label for="sTrHot">Клавиша «Перевести место на экране»</label><input id="sTrHot" placeholder="Shift+F9" spellcheck="false">
+      <small id="sTrHotNote">Нажми её в любой программе и выдели место мышкой: перевод ляжет поверх него. Пробел: то же место, что в прошлый раз, Enter: весь экран, Esc: убрать.</small></div>
+    <h4 class="sub2">Ответ картинкой</h4>
+    <p class="sub">Если выбрать «Картинкой», снимок с переводом заново нарисует отдельная модель, например GPT Image или Gemini Image: модели, которые отвечают в чате, рисовать не умеют. Для «Быстро» и «Текстом» это не нужно.</p>
     <div class="f"><label for="sTrConn">Чьим ключом рисовать</label><select id="sTrConn"></select>
       <small>В DDTokens у каждого ключа есть группа. Для картинок нужна та, в названии которой gpt-image или Banana.</small></div>
     <div id="sTrOwn" hidden>
@@ -1838,6 +1882,7 @@ function preview(raw){
     .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*?```/gi, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ схема готова\n' : '\n✎ пометки готовы\n')
     .replace(/```[ \t]*(svg|overlay)[^\n]*\n[\s\S]*$/i, (m, k) => k.toLowerCase() === 'svg' ? '\n✎ рисую схему…\n' : '\n✎ рисую пометки…\n')
     .replace(/```[ \t]*file[^\n]*\n[\s\S]*?(```|$)/gi, m => S.space === 'file' ? '\n✎ хочу заглянуть в файл\n' : m)
+    .replace(/^[ \t]*[-*]?[ \t]*\[[+*]\][^\n]*$/gm, m => S.space === 'translate' ? '' : m)  // строчки для словарика (glossary.js)
     .replace(/`{1,3}[A-Za-z]*$/, '')
     .replace(/^\s+/, '');
 }
@@ -2126,6 +2171,7 @@ const app = {
     if (!S.cur) return;
     S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '') + costLine(usage);
     wire(S.cur);
+    if (extra && extra.words) wordsNote(S.cur.closest('.msg'), extra.words);
     if (extra && extra.looking) S.cur.querySelectorAll('figure.annot').forEach(f => f.classList.add('looking'));
     else liveMarks(S.cur);
     const m = S.cur.closest('.msg');
@@ -2245,6 +2291,7 @@ function applyHint(){
   const hk = S.info.hotkey_display || 'F9', vhk = S.info.voice_hotkey_display || 'F10';
   document.querySelectorAll('[data-hotkey]').forEach(e => e.textContent = hk);
   document.querySelectorAll('[data-vhotkey]').forEach(e => e.textContent = vhk);
+  document.querySelectorAll('[data-shotkey]').forEach(e => e.textContent = typeof trKey === 'function' ? trKey() : 'Shift+F9');
   document.body.classList.toggle('voice', voiceOn());
   const h = $('#hint'), v = S.info.voice || {};
   if (S.info.hotkey_error){ h.className = 'hint warn'; h.textContent = S.info.hotkey_error; return; }
@@ -2784,6 +2831,7 @@ function renderChat(chat){  // разговор из истории: вопро�
       log.appendChild(m); wire(m);
       if (x.pictures) showPictures(m, x);
       else m.appendChild(actsEl(AI_ACTS, false));
+      if (x.words) wordsNote(m, x.words);
       if (x.check) renderCheck(m, x.check);
     }
   });

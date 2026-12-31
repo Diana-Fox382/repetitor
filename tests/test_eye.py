@@ -29,6 +29,7 @@ from PIL import Image, ImageChops, ImageStat  # noqa: E402
 import chime  # noqa: E402
 import eye  # noqa: E402
 import eye_art as art  # noqa: E402
+import picker  # noqa: E402,F401  до подделки Windows: ему нужны настоящие описания её функций
 
 fails = 0
 

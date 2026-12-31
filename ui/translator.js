@@ -1,7 +1,8 @@
-/* Переводчик: свой разговор, где на снимок приходит та же картинка с русским текстом. Рисует программа (translator.py), здесь
-   кнопка под полем ввода, лента с картинками, сравнение с оригиналом и раздел в настройках. Ввод, снимки, правка и история
-   общие с обычным чатом (index.html). */
-const T = {who: {state: '', model: '', reply: 'picture'}, t0: 0, timer: 0, redo: null};
+/* Переводчик: свой разговор о языках, снимки с переводом и перевод прямо на экране. Переводит и рисует программа
+   (translator.py, screentext.py, ocr.py), здесь кнопки, лента с картинками, сравнение с оригиналом и раздел в настройках.
+   Ввод, снимки, правка и история общие с обычным чатом (index.html). */
+const T = {who: {state: '', model: '', reply: 'fast', lang: 'ru', langs: [], words: {}, screen: {}}, t0: 0, timer: 0, redo: null, later: false};
+const trKey = () => (T.who.screen || {}).hotkey || 'Shift+F9';
 Object.assign(ACT_ICONS, {
   pcopy: ACT_ICONS.copy,
   psave: '<svg class="i" viewBox="0 0 24 24"><path d="M12 4.5v10M7.8 10.6L12 14.8l4.2-4.2"/><path d="M5 18.8h14"/></svg>',
@@ -11,19 +12,27 @@ Object.assign(ACT_TITLES, {pcopy: 'Скопировать картинку', psa
 const PIC_ACTS = ['pcopy', 'psave', 'popen', 'regen', 'del'];
 
 /* ---------- войти и выйти ---------- */
-app.painter = who => {  // кто рисует и чем отвечать: приходит при запуске, после поиска и после настроек
+const shortModel = id => String(id || '').split('/').pop();
+app.painter = who => {  // чем переводить и рисовать, на какой язык, готов ли перевод с экрана: приходит при запуске и когда что-то меняется
   Object.assign(T.who, who || {});
   $('#bTr').hidden = false;
-  const s = T.who, meta = $('#tMeta');
-  meta.textContent = s.state === 'ready' ? 'рисует ' + s.model.split('/').pop() : s.state === 'search' ? 'ищу, чем рисовать…' : s.state === 'none' ? 'нужен ключ для картинок' : '';
-  meta.classList.toggle('bad', s.state === 'none');
+  const s = T.who, meta = $('#tMeta'), words = s.words || {}, paint = s.reply === 'picture';
+  meta.textContent = !paint ? (words.model ? 'переводит ' + shortModel(words.model) : '') : s.state === 'ready' ? 'рисует ' + shortModel(s.model)
+    : s.state === 'search' ? 'ищу, чем рисовать…' : s.state === 'none' ? 'нужен ключ для картинок' : '';
+  meta.classList.toggle('bad', paint && s.state === 'none');
   document.querySelectorAll('#trMode button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.reply === s.reply)));
+  const sel = $('#trLang');
+  if (sel.options.length !== (s.langs || []).length) sel.replaceChildren(...s.langs.map(([k, name]) => new Option(name, k)));
+  sel.value = s.lang || 'ru';
+  const can = !!(s.screen && s.screen.can);
+  $('#trRegion').hidden = $('#trWhole').hidden = !can;
+  trSetup(); bookBar();
   if (S.space !== 'translate') return;
   trPlaceholder();
-  const need = $('#empty .trneed');
-  if (!!need !== (s.state === 'none')) { const e = $('#empty'); if (e){ e.replaceWith(trEmpty()); applyHint(); } }
+  const e = $('#empty'), look = JSON.stringify([s.state === 'none' && paint, words.best, can, trKey()]);
+  if (e && e.dataset.look !== undefined && e.dataset.look !== look){ e.replaceWith(trEmpty()); applyHint(); }
 };
-const trPlaceholder = () => { input.placeholder = T.who.reply === 'text' ? 'Вставь текст или спроси…' : log.querySelector('.trpic') ? 'Новый снимок или правка…' : 'Снимок или текст…'; };
+const trPlaceholder = () => { input.placeholder = 'Текст, вопрос или снимок…'; };
 function enterTranslator(chat, atts){
   leaveSpace(); keepDraft('chat');
   S.space = 'translate'; document.body.dataset.space = 'translate';
@@ -51,24 +60,72 @@ document.querySelectorAll('#trMode button').forEach(b => b.onclick = async () =>
   input.focus();
 });
 
-function trEmpty(){  // чистый лист: что сюда можно прислать, а если рисовать нечем, то что для этого нужно
-  const d = el('div', 'empty'); d.id = 'empty';
-  const none = T.who.state === 'none';
-  d.innerHTML = '<h2>Пришли снимок, верну его на русском</h2>'
-    + '<p>Нажми <span class="kbd" data-hotkey>F9</span> в любой программе или вставь картинку через <span class="kbd">Ctrl</span>+<span class="kbd">V</span>, потом <span class="nowrap"><span class="kbd">Enter</span>.</span> Язык указывать не нужно.</p>'
-    + (none ? '' : '<p>Нужен только кусочек страницы? Нажми <span class="nowrap"><span class="kbd">Win</span>+<span class="kbd">Shift</span>+<span class="kbd">S</span>,</span> выдели его и вставь сюда: он выйдет чётче.</p>')
-    + '<p>Просто текст на любом языке я тоже переведу.</p>';
-  if (none){
-    const need = el('div', 'trneed'), row = el('div');
-    need.append(el('p', '', 'Чтобы вернуть картинку, нужна модель, которая рисует, например GPT Image. На твоих ключах такой не нашлось. Добавь ключ для картинок или переводи пока словами.'), row);
-    const go = el('button', 'btn primary', 'Добавить ключ'), words = el('button', 'btn', 'Переводить словами');
-    go.type = words.type = 'button';
-    go.onclick = $('#tSet').onclick; words.onclick = () => $('#trMode [data-reply=text]').click();
-    row.append(go); if (T.who.reply !== 'text') row.append(words);
-    d.querySelector('h2').after(need);
-  }
+$('#trLang').onchange = async () => { if (api()) app.painter(await api().translator_lang($('#trLang').value)); input.focus(); };
+
+function trNote(text, buttons){  // заметка на чистом листе: чего не хватает или что советую
+  const need = el('div', 'trneed'), row = el('div');
+  need.append(el('p', '', text), row);
+  buttons.forEach(([label, main, fn]) => { const b = el('button', 'btn' + (main ? ' primary' : ''), label); b.type = 'button'; b.onclick = fn; row.append(b); });
+  return need;
+}
+function trEmpty(){  // чистый лист: что тут можно, что советую и чего не хватает
+  const d = el('div', 'empty'), s = T.who, words = s.words || {}, can = !!(s.screen && s.screen.can), none = s.state === 'none' && s.reply === 'picture';
+  d.id = 'empty'; d.dataset.look = JSON.stringify([none, words.best, can, trKey()]);
+  d.innerHTML = '<h2>Переведу на любой язык</h2>'
+    + '<p><b>Словами.</b> Напиши или вставь текст и скажи, на какой язык. Можно спросить о слове, проверить письмо, потренироваться в разговоре или дать шутку, которую трудно перевести.</p>'
+    + (can ? '<p><b>Прямо на экране.</b> Нажми <span class="nowrap"><span class="kbd" data-shotkey></span></span> в любой программе и выдели место мышкой: перевод ляжет поверх него. <span class="nowrap"><span class="kbd">Enter</span>:</span> весь экран, <span class="nowrap"><span class="kbd">Esc</span>:</span> убрать.</p>' : '')
+    + '<p><b>Снимок или картинка.</b> Нажми <span class="kbd" data-hotkey>F9</span> или вставь через <span class="nowrap"><span class="kbd">Ctrl</span>+<span class="kbd">V</span>,</span> потом <span class="nowrap"><span class="kbd">Enter</span>.</span></p>'
+    + '<p><b>Новелла, игра или своя история.</b> В <button class="qlink" type="button" data-dictlink>словарике</button> можно записать имена и слова, которые нельзя переводить, и включить новеллу: она помнит героев и то, что было раньше.</p>';
+  const head = d.querySelector('h2');
+  if (none) head.after(trNote('Чтобы заново нарисовать картинку с переводом, нужна модель, которая рисует, например GPT Image. На твоих ключах такой не нашлось. Добавь ключ для картинок или выбери «Быстро»: там рисовать ничего не нужно.',
+    [['Добавить ключ', true, $('#tSet').onclick], ['Быстро', false, () => $('#trMode [data-reply=fast]').click()]]));
+  if (words.best) head.after(trNote('На твоём ключе «' + words.best.name + '» есть ' + shortModel(words.best.model) + '. В сравнениях переводчиков этой осени и зимы она среди лучших: точнее передаёт смысл, тон и игру слов. Сейчас переводит '
+    + (shortModel(words.model) || 'модель из обычного чата') + '. Обычный чат не изменится.',
+    [['Переводить ею', true, async () => app.painter(await api().translator_words(words.best.connection, words.best.model))],
+     ['Оставить как есть', false, async () => app.painter(await api().words_later())]]));
+  d.querySelectorAll('[data-shotkey]').forEach(e => { e.textContent = trKey(); });
+  d.querySelector('[data-dictlink]').onclick = () => openDict('novel');
   return d;
 }
+
+/* ---------- перевод прямо на экране ---------- */
+function trSetup(force){  // модуль, который читает текст: спросить, показать, как качается, или что не вышло
+  const s = T.who.screen || {}, st = s.setup, box = $('#trSetup'), on = S.space === 'translate' && !s.ready && (!!st || force || (T.who.reply === 'fast' && !T.later));
+  box.classList.toggle('show', !!on);
+  if (!on) return;
+  const load = st && st.state === 'load', bad = st && st.state === 'error', row = $('#trSetupDo'), bar = $('#trSetupBar');
+  $('#trSetupText').textContent = load ? st.text + (st.total > 1 ? ' ' + Math.round(100 * st.done / st.total) + '%' : '') : bad ? st.text
+    : 'Чтобы читать текст со снимков и экрана, нужно один раз скачать модуль, около ' + (s.size || 70) + ' МБ. Читает он прямо на твоём компьютере.';
+  bar.hidden = !load; if (load) bar.firstChild.style.width = Math.max(3, 100 * st.done / Math.max(1, st.total)) + '%';
+  const mode = load ? 'load' : bad ? 'bad' : 'ask';
+  if (row.dataset.mode === mode && row.dataset.link === String(bad ? st.link || '' : '')) return;  // кнопку под мышкой не пересоздаём
+  row.dataset.mode = mode; row.dataset.link = bad ? st.link || '' : ''; row.innerHTML = '';
+  const add = (text, main, fn) => { const b = el('button', main ? 'btn primary' : '', text); b.type = 'button'; b.onclick = fn; row.append(b); };
+  const start = async () => app.painter(await api().screen_setup());
+  if (load) add('Остановить', false, async () => app.painter(await api().screen_setup_stop()));
+  else {
+    if (bad && st.link) add('Открыть сайт Microsoft', false, () => api().open_link(st.link));
+    add(bad ? 'Попробовать ещё раз' : 'Скачать', true, start);
+    add('Не сейчас', false, async () => { T.later = true; if (bad) app.painter(await api().screen_setup_stop()); else trSetup(); });
+  }
+}
+app.screenSetup = st => { T.who.screen = Object.assign({}, T.who.screen, {setup: st}); trSetup(); };
+async function trScreen(what){
+  if (!api()) return;
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  const r = await api().screen_translate(what);
+  if (!r || !r.error) return;
+  if (r.fix === 'reader'){ T.later = false; trSetup(true); } else toast(r.error, 5000);
+}
+$('#trRegion').onclick = () => trScreen('region');
+$('#trWhole').onclick = () => trScreen('screen');
+app.screenShot = async a => {  // место на экране выбрано: спрашиваем за неё, а недописанное остаётся в поле
+  if (S.space !== 'translate') return;
+  if (S.busy){ toast('Подожди, пока я договорю'); return; }
+  const text = input.value, own = S.atts; input.value = ''; S.atts = [a];
+  await send('Переведи на экране');
+  input.value = text; S.atts = own; renderAtts(); autosize(); updateSend();
+};
 
 /* ---------- пока рисуется ---------- */
 const clockText = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
@@ -106,13 +163,31 @@ function pictureCard(p){
   fig.querySelectorAll('img').forEach(im => im.onclick = () => openImg(im.src));
   box.append(fig, acts);
   const add = (text, title, fn) => { const b = el('button', 'onscreen', text); b.type = 'button'; b.title = title; b.onclick = fn; acts.append(b); };
+  box._pic = p;
   if (p.screen) add('Показать на экране', 'Перевод ляжет поверх того же окна, а нажимать можно настоящие кнопки под ним', async () => {
     const r = await api().picture_show(p.id);
     if (r && r.error) toast(r.error, 6000); else if (r && r.ok) app.marksShown('tr:' + p.id, r.seconds);
   });
   if (p.finer > 1) add('Чётче, по частям', 'Страница большая, и мелкий текст мог поплыть. Разрежу её на части (' + p.finer + '), переведу каждую крупно и соберу обратно', () => sharpen(box.closest('.msg')));
-  if (p.from) add('Текстом', 'Написать этот перевод словами: его можно скопировать', () => inWords([p.from]));
+  if (p.pairs && p.pairs.length) add('Текстом', 'Показать перевод словами: его можно скопировать и поправить', () => showPairs(box, p.pairs));
+  else if (p.from && !p.pairs) add('Текстом', 'Написать этот перевод словами: его можно скопировать', () => inWords([p.from]));
   return box;
+}
+function showPairs(box, pairs){  // что было на снимке и как перевелось
+  const old = box.querySelector('.trpairs');
+  if (old){ old.remove(); return; }
+  const list = el('div', 'trpairs'), lines = flat;
+  pairs.forEach(([a, b], i) => {
+    const p = el('p'), fix = el('button', 'trfix'); fix.type = 'button'; fix.title = 'Поправить перевод'; fix.setAttribute('aria-label', 'Поправить перевод'); fix.innerHTML = ACT_ICONS.edit;
+    fix.onclick = () => editPair(box, box._pic, i, p);
+    p.append(el('span', '', lines(a)), el('b', '', lines(b)), fix); list.append(p);
+  });
+  const copy = el('button', 'onscreen', 'Скопировать перевод'); copy.type = 'button';
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(pairs.map(p => lines(p[1])).join('\n')); toast('Перевод скопирован', 2000); } catch (e) { toast('Не получилось скопировать. Выдели текст мышкой.', 4000); }
+  };
+  list.append(copy); box.append(list);
+  list.scrollIntoView({block: 'nearest', behavior: 'smooth'});
 }
 function showPictures(m, x){  // ответ картинкой: в ленте сразу после рисования и при открытии из истории
   const body = m.querySelector('.body');
@@ -128,10 +203,11 @@ function showPictures(m, x){  // ответ картинкой: в ленте с
   m.append(actsEl(x.pictures.length ? PIC_ACTS : ['regen', 'del'], false));
   trPlaceholder();
 }
-app.onDrawn = (turn, pictures, note, usage) => {
+app.onDrawn = (turn, pictures, note, usage, words) => {
   if (!S.cur) return;
   const m = S.cur.closest('.msg'); m.dataset.turn = turn;
   showPictures(m, {pictures, note, usage});
+  wordsNote(m, words);
   finish();
   m.querySelectorAll('.now').forEach(im => { im.onload = () => toBottom(); });
   toBottom(true);
@@ -170,6 +246,7 @@ function inWords(atts){  // тот же снимок, но перевод сло
 function drawFix(box, m, fix){  // не нарисовалось: что с этим делать, видно прямо в ошибке
   const add = (text, fn) => { const b = el('button', '', text); b.type = 'button'; b.onclick = fn; box.append(b); };
   if (fix === 'setup') add('Настроить', $('#tSet').onclick);
+  if (fix === 'reader'){ T.later = false; trSetup(true); return; }
   const um = m && prevUser(m), atts = (um && um._atts) || [];
   if (atts.length) add('Перевести текстом', () => { if (!S.busy){ m.remove(); um.remove(); inWords(atts); } });
 }
@@ -200,11 +277,57 @@ async function pictureAct(k, card, b){
 }
 
 /* ---------- раздел в настройках ---------- */
-const TS = {on: false, token: 0, timer: 0, items: [], status: '', bad: false, hasKey: false};
 const HAND = '?';  // «вписать ID вручную»
+const TW = {found: null, own: '', status: ''};
+const wordsValue = (conn, model) => model ? conn + '|' + model : '';
+function renderWords(s){
+  const sel = $('#sTrWords'), profiles = (s.connection && s.connection.profiles) || [], now = $('#sTrWords').value;
+  const same = new Option('Та же, что в обычном чате' + (s.model ? ' (' + shortModel(s.model) + ')' : ''), '');
+  const groups = [];
+  if (TW.found && TW.found.length){
+    const g = el('optgroup'); g.label = 'Лучше переводят, первые сверху';
+    TW.found.forEach(x => g.append(new Option(shortModel(x.model) + (x.dear ? ' · дорогая' : '') + (profiles.length > 1 ? ' · ' + x.name : ''), wordsValue(x.connection, x.model))));
+    groups.push(g);
+  }
+  profiles.forEach(p => {
+    const models = (p.models || []).map(m => m.model || m.id).filter(Boolean);
+    if (!models.length) return;
+    const g = el('optgroup'); g.label = 'Сохранённые: ' + p.name;
+    models.forEach(m => g.append(new Option(m, wordsValue(p.id, m)))); groups.push(g);
+  });
+  sel.replaceChildren(same, ...groups, new Option('Вписать ID вручную…', HAND));
+  const want = TW.own !== null ? TW.own : now;
+  if (want && want !== HAND && ![...sel.options].some(o => o.value === want)) sel.insertBefore(new Option(want.slice(want.indexOf('|') + 1), want), sel.children[1]);
+  sel.value = want; if (sel.selectedIndex < 0) sel.value = '';
+  $('#sTrWordsId').hidden = sel.value !== HAND;
+  $('#sTrWordsStatus').textContent = TW.status || 'Она переводит в чате, снимки «Быстро» и экран. «Подобрать» посмотрит, какие модели есть на твоих ключах, и поставит сверху те, что лучше переводят. Это бесплатно.';
+}
+$('#sTrWords').onchange = () => { TW.own = $('#sTrWords').value; $('#sTrWordsId').hidden = TW.own !== HAND; if (TW.own === HAND) $('#sTrWordsId').focus(); };
+$('#sTrFind').onclick = async () => {
+  if (!api()) return;
+  const b = $('#sTrFind'); b.disabled = true; $('#sTrWordsStatus').textContent = 'Смотрю списки моделей на сохранённых ключах…';
+  try {
+    const r = await api().words_models();
+    TW.found = r.items || []; TW.status = r.error || (TW.found.length ? 'Нашлось: ' + plural(TW.found.length, 'модель', 'модели', 'моделей') + '. Первая без пометки «дорогая» хорошо подходит на каждый день.' : 'Знакомых сильных моделей на этих ключах не нашлось.');
+    renderWords(TS.info);
+    if (TW.found.length) $('#sTrWords').focus();
+  } finally { b.disabled = false; }
+};
+function wordsForm(){
+  let v = $('#sTrWords').value;
+  if (v === HAND){ const id = $('#sTrWordsId').value.trim(); v = id ? '|' + id : ''; }
+  const i = v.indexOf('|');
+  return {translator_words_connection: v ? v.slice(0, i) : '', translator_words_model: v ? v.slice(i + 1) : '', screen_hotkey: $('#sTrHot').value.trim() || 'Shift+F9'};
+}
+const TS = {on: false, token: 0, timer: 0, items: [], status: '', bad: false, hasKey: false};
 function fillPainter(s){
   TS.on = 'translator_connection' in s; TS.hasKey = !!s.translator_has_key; TS.items = [];
   if (!TS.on) return;
+  TS.info = s; TW.own = wordsValue(s.translator_words_connection || '', s.translator_words_model || ''); TW.status = ''; $('#sTrWordsId').value = '';
+  renderWords(s); $('#sTrHot').value = s.screen_hotkey || 'Shift+F9';
+  const err = (T.who.screen || {}).hotkey_error;
+  $('#sTrHotNote').textContent = err || 'Нажми её в любой программе и выдели место мышкой: перевод ляжет поверх него. Пробел: то же место, что в прошлый раз, Enter: весь экран, Esc: убрать.';
+  $('#sTrHotNote').classList.toggle('bad', !!err);
   const sel = $('#sTrConn'), list = (s.connection && s.connection.profiles) || [];
   sel.replaceChildren(new Option('Подобрать само', ''), ...list.map(p => new Option(p.name, p.id)), new Option('Отдельный ключ…', 'own'));
   sel.value = s.translator_connection || ''; if (sel.selectedIndex < 0) sel.value = '';
@@ -253,7 +376,7 @@ $('#sTrReload').onclick = () => queuePainters(0);
 function painterForm(){
   if (!TS.on) return {};
   const model = $('#sTrModel').value;
-  return {translator_connection: $('#sTrConn').value, translator_base_url: $('#sTrUrl').value.trim(), translator_api_key: $('#sTrKey').value.trim(),
+  return {...wordsForm(), translator_connection: $('#sTrConn').value, translator_base_url: $('#sTrUrl').value.trim(), translator_api_key: $('#sTrKey').value.trim(),
           translator_model: model === HAND ? $('#sTrId').value.trim() : model, translator_quality: $('#sTrQuality').value,
           translator_price: $('#sTrPrice').value.trim(), translator_parts: $('#sTrParts').checked};
 }

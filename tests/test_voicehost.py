@@ -15,12 +15,13 @@ SRC = Path(__file__).resolve().parents[1]
 WORK = Path(tempfile.gettempdir()) / "rep_voicehost_test"
 shutil.rmtree(WORK, ignore_errors=True)
 WORK.mkdir()
-for name in ("voice.py", "voicehost.py", "core.py", "voice_presets.py", "connections.py", "openrouter_catalog.py", "ddtokens_catalog.py"):
+for name in ("voice.py", "voicehost.py", "child.py", "core.py", "voice_presets.py", "connections.py", "openrouter_catalog.py", "ddtokens_catalog.py"):
     if (SRC / name).exists():
         shutil.copy2(SRC / name, WORK / name)
 sys.path.insert(0, str(WORK))
 import numpy as np  # noqa: E402
 
+import child  # noqa: E402
 import voice  # noqa: E402
 import voicehost  # noqa: E402
 
@@ -153,7 +154,7 @@ h.say("Вторая фраза.")
 check("speaking at once, before the process answers", h.speaking)
 check("both phrases are played with the chosen voice", wait_for(lambda: happened().count("play 40000") == 2) and h.heard == ["Первая фраза.", "Вторая фраза."], str((happened(), h.heard)))
 check("the window hears when speech starts and ends", wait_for(lambda: not h.speaking) and h.spoke[0] is True and h.spoke[-1] is False, str(h.spoke))
-check("what libraries print does not break the connection", b"a library prints" in voicehost.CONSOLE.read_bytes())
+check("what libraries print does not break the connection", b"a library prints" in child.CONSOLE.read_bytes())
 
 # ---------------------------------------------------------------- вопрос голосом
 sound = np.linspace(-.5, .5, 16000, dtype=np.float32)

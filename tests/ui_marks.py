@@ -33,7 +33,7 @@ with sync_playwright() as p:
       }};""")
     pg.evaluate("app.addUser('где кнопка?', []); app.startAi();")
     pg.evaluate("h => app.onDone(h, '')", FIG)
-    btns = pg.query_selector_all(".onscreen")
+    btns = pg.query_selector_all("#log .onscreen")
     r["one button, only for the window snapshot"] = len(btns) == 1
     r["chip hidden at first"] = not pg.evaluate("document.querySelector('#mchip').classList.contains('show')")
     pg.evaluate("app.marksShown('k1', 30)")

@@ -8,6 +8,7 @@ line, polyline, polygon, path, text, g). Здесь этот набор рису
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import queue
@@ -1324,6 +1325,10 @@ if IS_WINDOWS:
     user32.IsWindow.argtypes = [wintypes.HWND]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+    user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
     gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
     gdi32.CreateCompatibleDC.restype = wintypes.HDC
     gdi32.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.POINTER(BITMAPINFOHEADER), wintypes.UINT,
@@ -1346,8 +1351,9 @@ SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = -1
 WDA_EXCLUDEFROMCAPTURE = 0x00000011  # окно видно на мониторе, но не попадает в снимки экрана (Windows 10 2004+)
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
-WM_TIMER, WM_APP = 0x0113, 0x8000
+WM_TIMER, WM_APP, WM_HOTKEY = 0x0113, 0x8000, 0x0312
 ULW_ALPHA, AC_SRC_OVER, AC_SRC_ALPHA = 0x02, 0x00, 0x01
+VK_ESCAPE, ESC_KEY, MOD_NOREPEAT = 0x1B, 1, 0x4000
 
 
 def bgra_premultiplied(img: Image.Image) -> bytes:
@@ -1361,8 +1367,11 @@ class LayeredWindow:
     в панели задач, фокус оно не забирает. Все действия с окном идут в его собственном потоке, через _call."""
     CLASS, NAME = "RepetitorLayered", "Репетитор"
     STYLE = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+    _made = itertools.count(1)
 
     def __init__(self):
+        # у каждого окна свой класс: на одинаковое имя Windows отдаёт все сообщения тому окну, что появилось первым
+        self._class = f"{self.CLASS}{next(self._made)}"
         self._q: queue.Queue = queue.Queue()
         self._hwnd = None
         self._thread = None
@@ -1414,9 +1423,9 @@ class LayeredWindow:
             wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
             wc.lpfnWndProc = self._proc
             wc.hInstance = hinst
-            wc.lpszClassName = self.CLASS
+            wc.lpszClassName = self._class
             user32.RegisterClassExW(ctypes.byref(wc))
-            self._hwnd = user32.CreateWindowExW(self.STYLE, self.CLASS, self.NAME, WS_POPUP,
+            self._hwnd = user32.CreateWindowExW(self.STYLE, self._class, self.NAME, WS_POPUP,
                                                 0, 0, 1, 1, None, None, hinst, None)
             if not self._hwnd:
                 log.error("overlay: окно не создалось, код %s", ctypes.get_last_error())
@@ -1481,9 +1490,11 @@ class ScreenOverlay(LayeredWindow):
         self._rect_of = rect_of
         self._shown = None      # (картинка, x, y, привязка, rect при снимке, когда скрыть)
         self.on_hidden = None   # вызывается, когда пометки исчезли сами
+        self.on_esc = None      # и ещё перед этим, если их убрали клавишей Esc
         self._anim = None       # идущая анимация: {"kind": "fade"|"draw"|"live", "step": n, ...}
         self._seconds = 0.0
         self._under = None      # окно, которое должно оставаться над картинкой
+        self._esc = ""          # картинку можно убрать клавишей Esc: "ours" (клавиша пока наша) или "seen" (только замечаем её)
         self.capture_safe = False  # окно пометок не попадает в снимки экрана: можно сравнивать вид в окне
 
     # ---------- снаружи
@@ -1494,16 +1505,22 @@ class ScreenOverlay(LayeredWindow):
     def show(self, img: Image.Image, x: int, y: int, hwnd: int | None = None,
              snap_rect: tuple | None = None, seconds: float = 30,
              anim: str | None = None, frames: list | None = None,
-             live: MarksAnimation | None = None, under: int | None = None) -> None:
+             live: MarksAnimation | None = None, under: int | None = None, esc: bool = False) -> None:
         """anim: None (сразу целиком), "fade" (плавно проявляются, около 0,2 с), "draw"
         (кадры прорисовки frames, потом сама картинка) или "live" (живые пометки live,
         кадры собираются на лету; seconds тогда считаются от момента, когда всё появилось).
-        under: окно, которое должно остаться сверху (перевод страницы закрыл бы собой репетитора)."""
+        under: окно, которое должно остаться сверху (перевод страницы закрыл бы собой репетитора).
+        esc: убрать по Esc. Программа под картинкой этого нажатия не получит, иначе вместе с переводом закрылось бы и её окошко."""
         if not IS_WINDOWS:
             return
         self._start()
         until = time.monotonic() + seconds if seconds and seconds > 0 else None
-        self._call(self._do_show, img, x, y, hwnd, snap_rect, until, anim, frames, live, seconds, under)
+        self._call(self._do_show, img, x, y, hwnd, snap_rect, until, anim, frames, live, seconds, under, esc)
+
+    def update(self, img: Image.Image) -> None:
+        """Та же картинка, на которой стало больше нарисовано. Если её уже убрали, ничего не происходит."""
+        if IS_WINDOWS and self._thread:
+            self._call(self._do_update, img)
 
     def prepare(self) -> None:
         """Запустить поток окна заранее: первый запуск может занять долю секунды."""
@@ -1549,10 +1566,37 @@ class ScreenOverlay(LayeredWindow):
             else:
                 self._tick()
             return 0
+        if msg == WM_HOTKEY and wp == ESC_KEY:
+            self._dismiss()
+            return 0
         return None
 
-    def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None, live=None, seconds=0, under=None):
+    def _take_esc(self, on: bool) -> None:
+        if self._esc == "ours":
+            user32.UnregisterHotKey(self._hwnd, ESC_KEY)
+        self._esc = ""
+        if on:
+            self._esc = "ours" if user32.RegisterHotKey(self._hwnd, ESC_KEY, MOD_NOREPEAT, VK_ESCAPE) else "seen"
+            user32.GetAsyncKeyState(VK_ESCAPE)  # прошлое нажатие не считается
+
+    def _dismiss(self) -> None:
+        """Нажали Esc."""
+        if self._shown and self.on_esc:
+            try:
+                self.on_esc()
+            except Exception:
+                log.exception("overlay on_esc")
+        self._do_hide(notify=True)
+
+    def _do_update(self, img):
+        if self._shown and img.size == self._shown[0].size:
+            self._stop_anim()
+            self._shown[0] = img
+            self._paint(img, self._shown[1], self._shown[2])
+
+    def _do_show(self, img, x, y, hwnd, snap_rect, until, anim=None, frames=None, live=None, seconds=0, under=None, esc=False):
         self._stop_anim()
+        self._take_esc(esc)
         self._seconds = float(seconds or 0)
         px, py = x, y
         first = None
@@ -1587,6 +1631,7 @@ class ScreenOverlay(LayeredWindow):
                 user32.SetTimer(self._hwnd, ANIM_TIMER, ms, None)
         else:
             self._anim = None
+            self._take_esc(False)
 
     def _place(self):
         """Поверх всех окон, но под тем, которое просили не закрывать."""
@@ -1649,6 +1694,7 @@ class ScreenOverlay(LayeredWindow):
     def _do_hide(self, done=None, notify=False):
         was = self._shown is not None
         self._stop_anim()
+        self._take_esc(False)
         self._shown = None
         user32.ShowWindow(self._hwnd, SW_HIDE)
         if done:
@@ -1664,6 +1710,9 @@ class ScreenOverlay(LayeredWindow):
         if not self._shown:
             return
         img, x, y, hwnd, snap, until = self._shown
+        if self._esc == "seen" and user32.GetAsyncKeyState(VK_ESCAPE) & 0x8001:
+            self._dismiss()
+            return
         if until and time.monotonic() > until:
             self._do_hide(notify=True)
             return
