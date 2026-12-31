@@ -502,6 +502,18 @@ class ImageRec:
     def public(self) -> dict:
         return {"id": self.id, "url": self.url, "w": self.w, "h": self.h, "label": self.label}
 
+    def rest(self, folder: Path) -> None:
+        """Картинка давно не нужна: в памяти её не держим, остаётся файл. Понадобится, прочитается оттуда."""
+        path = folder / Path(self.url).name
+        if self.__dict__.get("b64") and path.is_file() and path.stat().st_size == len(self.b64) * 3 // 4 - self.b64[-2:].count("="):
+            self.path = path
+            del self.b64
+
+    def __getattr__(self, name: str):  # сюда попадают, только если такого поля сейчас нет
+        if name == "b64" and "path" in self.__dict__:
+            return base64.b64encode(self.path.read_bytes()).decode("ascii")
+        raise AttributeError(name)
+
 
 def fit_image(img: Image.Image, max_side: int, max_pixels: int) -> Image.Image:
     """Приводит картинку к RGB и уменьшает так, чтобы модель не уменьшала её сама.
@@ -559,7 +571,10 @@ def open_data_url(data_url: str) -> Image.Image:
 
 
 class ImageStore:
-    """Хранит картинки текущего сеанса: файлы для интерфейса и base64 для модели."""
+    """Хранит картинки текущего сеанса: файлы для интерфейса и base64 для модели. Сами картинки в памяти только последние:
+    за день снимков набирается не одна сотня мегабайт."""
+
+    KEPT = 8
 
     def __init__(self, folder: Path, max_side: int = 1568, max_pixels: int = 1150000):
         self.folder = folder
@@ -570,8 +585,7 @@ class ImageStore:
 
     def add(self, img: Image.Image, label: str) -> ImageRec:
         rec = make_image_rec(img, label, self.max_side, self.max_pixels, self.folder)
-        with self._lock:
-            self._items[rec.id] = rec
+        self.put(rec)
         return rec
 
     def add_data_url(self, data_url: str, label: str) -> ImageRec:
@@ -582,9 +596,12 @@ class ImageStore:
             return self._items.get(id_)
 
     def put(self, rec: ImageRec) -> None:
-        """Картинка из истории: снова доступна по номеру."""
+        """Картинка из истории или перевод: доступна по номеру."""
         with self._lock:
             self._items[rec.id] = rec
+            awake = [r for r in self._items.values() if r.__dict__.get("b64")]
+            for r in awake[:-self.KEPT]:
+                r.rest(self.folder)
 
 
 # --------------------------------------------------------------------------
