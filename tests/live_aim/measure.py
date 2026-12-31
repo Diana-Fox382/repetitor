@@ -8,8 +8,8 @@ sys.path.insert(0, str(ROOT))
 u = ctypes.WinDLL("user32", use_last_error=True)
 u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 import mss
-from PIL import Image
-import wincapture
+from PIL import Image, ImageChops, ImageDraw, ImageStat
+import aim, overlay, wincapture
 
 class LUID(ctypes.Structure): _fields_ = [("lo", W.DWORD), ("hi", W.LONG)]
 class HEAD(ctypes.Structure): _fields_ = [("type", ctypes.c_int), ("size", W.UINT), ("adapter", LUID), ("id", W.UINT)]
@@ -63,7 +63,34 @@ def blobs(img, good, least=12):
     return sorted(out, key=lambda b: (round(b[1] / 40), b[0]))
 pink = lambda r, g, b: r > 180 and b > 180 and g < 110
 green = lambda r, g, b: g > 190 and r < 90 and b < 90
-SEEN = []
+SEEN, KINDS = [], []
+
+def read_sheet(img):
+    """Лист с мишенями: где красные крестики и какая рядом буква."""
+    out = {}; tiles = {}
+    for n in aim.LETTERS:
+        t = Image.new("RGB", (26, 26), (243, 244, 247)); ImageDraw.Draw(t).text((0, 0), n, fill=(20, 24, 34), font=overlay.font(20, True)); tiles[n] = t
+    for x, y, _ in blobs(img, lambda r, g, b: r > 190 and g < 90 and b < 110, 8):
+        x, y = round(x - .5), round(y - .5); got = img.crop((x + 18, y - 11, x + 44, y + 15))
+        out[min(tiles, key=lambda n: sum(ImageStat.Stat(ImageChops.difference(got, tiles[n])).sum))] = (x, y)
+    return out
+
+def cells(img):
+    """Кусочки на увеличенном листе: фон между ними (24, 24, 28)."""
+    dark = lambda p: max(abs(p[0] - 24), abs(p[1] - 24), abs(p[2] - 28)) < 6
+    px, (w, h) = img.load(), img.size; out, y = [], 44
+    while y < h - 20:
+        x, low = 14, y
+        while x < w - 20:
+            if all(dark(px[x + 2, y + j]) for j in (2, 9, 17)): break
+            x2 = x
+            while x2 < w and not all(dark(px[x2, y + j]) for j in (2, 9, 17)): x2 += 1
+            y2 = y
+            while y2 < h and not all(dark(px[x + j, y2]) for j in (2, 9, 17)): y2 += 1
+            out.append((x, y, x2, y2)); low = max(low, y2); x = x2 + 14
+        if low == y: break
+        y = low + 14 + 30
+    return out
 
 class Perfect(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -75,8 +102,21 @@ class Perfect(BaseHTTPRequestHandler):
         if urls:
             img = Image.open(io.BytesIO(base64.b64decode(urls[-1].split(",")[1]))).convert("RGB"); w, h = img.size; k = 1.0
             if "tile" in body["model"]: k = min(1, 2048 / max(w, h), 768 / min(w, h))      # как GPT-4o, 4.1 и 5.1: видит сжатое и отвечает в сжатых точках
-            c = blobs(img, pink, 4); SEEN.append((w, h, k, len(c)))
-            text = "Вот они.\n```overlay 1\n" + "\n".join(f'<circle cx="{x*k:.1f}" cy="{y*k:.1f}" r="{13*k:.1f}" fill="none" stroke="#00ff00" stroke-width="3"/>' for x, y, _ in c) + "\n```"
+            rules = body["messages"][0]["content"]; dx, dy = (17, -12) if "sloppy" in body["model"] else (0, 0)
+            if rules == aim.SHEET_RULES:
+                got = read_sheet(img); KINDS.append(f"лист {w}x{h}: {''.join(sorted(got))}")
+                text = "\n".join(f'<circle id="{n}" cx="{x*k:.1f}" cy="{y*k:.1f}" r="14"/>' for n, (x, y) in got.items())
+            elif rules == aim.LOOK_RULES:
+                rows = []; got = cells(img)
+                for i, (x1, y1, x2, y2) in enumerate(got, 1):
+                    c = blobs(img.crop((x1, y1, x2, y2)), pink, 12)
+                    if not c: rows.append(f"{i}: нет"); continue
+                    x, y, d = min(c, key=lambda q: (q[0] - (x2 - x1) / 2) ** 2 + (q[1] - (y2 - y1) / 2) ** 2)
+                    rows.append(f'<rect id="{i}" x="{(x1+x-d/2)*k:.1f}" y="{(y1+y-d/2)*k:.1f}" width="{d*k:.1f}" height="{d*k:.1f}"/>')
+                KINDS.append(f"второй взгляд {w}x{h}: кусочков {len(got)}"); text = "\n".join(rows)
+            else:
+                c = blobs(img, pink, 4)[:6]; SEEN.append((w, h, k, len(c)))
+                text = "Вот они.\n```overlay 1\n" + "\n".join(f'<g data-what="розовая мишень"><circle cx="{(x+dx)*k:.1f}" cy="{(y+dy)*k:.1f}" r="{13*k:.1f}" fill="none" stroke="#00ff00" stroke-width="3"/></g>' for x, y, _ in c) + "\n```"
         self.send_response(200); self.send_header("Content-Type", "text/event-stream" if body.get("stream") else "application/json"); self.end_headers()
         if body.get("stream"):
             self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n\ndata: [DONE]\n\n").encode())
@@ -98,10 +138,11 @@ def case(name, rect, dpi, mode, app_title):
     for _ in range(60):
         time.sleep(.25)
         if len(SEEN) > n: break
-    time.sleep(4); after = shot(rect); after.save(HERE / f"{re.sub('[^0-9a-z]+', '_', app_title.lower())}.png")
+    time.sleep(9); after = shot(rect); after.save(HERE / f"{re.sub('[^0-9a-z]+', '_', app_title.lower())}.png")
     a, b = blobs(before, pink), blobs(after, green, 60)
-    d = [(round(q[0] - t[0], 1), round(q[1] - t[1], 1)) for t in a for q in [min(b, key=lambda q: (q[0] - t[0]) ** 2 + (q[1] - t[1]) ** 2)]] if b else []
-    print(f"{name}\n    окно {r}, снимок {SEEN[-1] if len(SEEN) > n else 'не пришёл'}; мишеней {len(a)}, пометок {len(b)}, мимо (x, y): {d}", flush=True)
+    d = [(round(q[0] - t[0], 1), round(q[1] - t[1], 1)) for q in b for t in [min(a, key=lambda t: (q[0] - t[0]) ** 2 + (q[1] - t[1]) ** 2)]] if a else []
+    print(f"{name}\n    окно {r}, снимок {SEEN[-1] if len(SEEN) > n else 'не пришёл'}; мишеней {len(a)}, пометок {len(b)}, мимо (x, y): {d}\n    запросы: {KINDS}", flush=True)
+    KINDS.clear()
     p.kill(); key(0x1B); time.sleep(1)
 
 def main():
@@ -114,15 +155,15 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", 8099), Perfect); threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = {"api_format": "openai", "base_url": "http://127.0.0.1:8099/v1", "api_key": "x", "auto_send": True, "voice_enabled": False, "update_check": False,
             "marks_animation": "off", "program": "illustrator", "friendly": False, "always_on_top": False, "width": 420, "height": 560}
-    for model in ("perfect", "tile"):
+    for model in ("tile", "sloppy", "tile-sloppy"):
         app = Path(os.environ["RUNNER_TEMP"]) / model; shutil.rmtree(app, ignore_errors=True)
         shutil.copytree(ROOT, app, ignore=shutil.ignore_patterns(".git", ".github", "tests", "tools")); (app / "config.json").write_text(json.dumps(base | {"model": model}), "utf-8")
         t = subprocess.Popen([sys.executable, str(HERE / "app.py"), str(app)]); time.sleep(16); print(f"\n=== модель {model}, Репетитор {'работает' if t.poll() is None else 'упал'}", flush=True)
         for rect, primary, pc in screens():
             for dpi, how in ((2, "свой масштаб"), (1, "общий масштаб")):
                 for mode in ("normal", "max"):
-                    if model == "tile" and (dpi != 2 or mode != "max"): continue
+                    if (dpi != 2) == (mode == "max"): continue
                     case(f"{'основной' if primary else 'второй'} {rect[2]-rect[0]}x{rect[3]-rect[1]} {pc}%, окно: {how}, {'развёрнуто' if mode == 'max' else 'обычное'}", rect, dpi, mode, f"Kot {model} {pc} {dpi} {mode}")
         t.kill(); time.sleep(2)
-        log = (app / "tutor.log").read_text("utf-8", "replace").splitlines(); print("\n".join(l[:300] for l in log if "ERROR" in l or "Traceback" in l or "capture mode" in l or "marks:" in l)[-3500:], flush=True)
+        log = (app / "tutor.log").read_text("utf-8", "replace").splitlines(); print("\n".join(l[:300] for l in log if "ERROR" in l or "Traceback" in l or "capture mode" in l or "marks:" in l or "aim of" in l or "second look" in l)[-3500:], flush=True)
 main()
