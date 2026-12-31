@@ -223,7 +223,9 @@ js = []
 spent = []
 shown = {"hidden": 0, "shown": 0}
 api = tutor.Api.__new__(tutor.Api)
-api._cfg = {}
+api._cfg = dict(core.DEFAULTS, base_url="https://x.ru/v1", model="m")
+api._cfg["aims"] = tutor.aim.remember(None, api._cfg, tutor.aim.Aim(at=__import__("time").time()))  # глазомер модели уже известен
+api._aim_lock, api._aim_tries = __import__("threading").Lock(), {}
 api._store = core.ImageStore(WORK / "ui" / "tmp")
 api._overlay = types.SimpleNamespace(show=lambda *a: None, hide=lambda wait=False: None, visible=False)
 api._window = types.SimpleNamespace(hide=lambda: shown.__setitem__("hidden", shown["hidden"] + 1),
@@ -256,6 +258,35 @@ check("worker: every model call of the demo goes to the cost counter as a mouse 
 clicks = [e[3] for e in fin.events if e[0] == "btn" and e[2]]
 check("worker: clicks at window position + snapshot point", clicks == [(1100, 600), (1200, 600)], str(clicks))
 check("worker: not running any more", api._mouse_running is False)
+
+# модель, которая называет места в долях от 0 до 1000, и ещё не проверенная: сначала лист с мишенями
+def by_thousand(cfg, system, turns, *a, **kw):
+    if system == tutor.aim.SHEET_RULES:
+        rec = turns[0].images[0]
+        asked.append(("sheet", rec.w, rec.h))
+        where = sheets.pop(0)
+        return "\n".join(f'<circle id="{n}" cx="{x / rec.w * 1000:.0f}" cy="{y / rec.h * 1000:.0f}" r="9"/>' for n, (x, y) in where.items()), False
+    return fake_ask(cfg, system, turns, *a, **kw)
+
+
+sheets, make_sheet = [], tutor.aim.sheet
+tutor.aim.sheet = lambda *a, **kw: (lambda out: (sheets.append(out[1]), out)[1])(make_sheet(*a, **kw))
+tutor.core.ask = by_thousand
+js.clear()
+asked.clear()
+fin.events.clear()
+api._cfg["aims"] = {}
+api._config_lock = __import__("threading").RLock()
+api._save_cfg = lambda: None
+api._mouse_running = True
+replies[:] = ['```actions\n{"say": "Жму", "do": [{"click": [500, 500]}, {"drag": [[0, 0], [1000, 1000]]}], "done": true}\n```']
+api._mouse_worker("k3", "что-то", 99, "окно")
+clicks = [e[3] for e in fin.events if e[0] == "btn" and e[2]]
+check("worker: learns how the model names places before the first step", [a[0] for a in asked][:2] == ["sheet", "sheet"] and asked[0][1:] != asked[1][1:]
+      and tutor.aim.load(api._cfg["aims"], api._cfg).rule == "thousand", str(asked[:3]))
+check("worker: such a model clicks where it means", clicks == [(1400, 800), (1000, 500)], str(clicks))
+api._cfg["aims"] = tutor.aim.remember(None, api._cfg, tutor.aim.Aim(at=__import__("time").time()))
+tutor.core.ask, tutor.aim.sheet = fake_ask, make_sheet
 
 js.clear()
 asked.clear()

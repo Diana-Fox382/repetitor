@@ -45,7 +45,7 @@ RELOC_PATH = APP_DIR / "relocations.json"  # журнал переносов с�
 POMO_PATH = APP_DIR / "pomodoro.json"  # Помодоро: сегодняшние помидоры и тот, что идёт
 MOVER_REUSE_SECONDS = 30 * 60  # после поправки типа диска собранный список программ годится полчаса
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
+                "update_check", "capture", "window_frame", "friendly", "marks_animation", "second_look", "history",
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
@@ -55,6 +55,7 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 FILES_AT_ONCE, PICTURES_AT_ONCE = 10, 20  # столько файлов читаем за раз и столько картинок уходит с одним вопросом
+LOOK_SOON, LOOK_LONG = 12, 60  # столько секунд пометки ждут второго взгляда, чтобы встать на экран, и столько ещё его ждёт чат
 NO_PAINTER = "Чтобы вернуть картинку с русским текстом, нужна модель, которая рисует, например GPT Image. На сохранённых ключах такой не нашлось."
 ADV_STOPPED = "Оценка остановлена: окно закрыли. Выбери ещё раз, и я начну заново."
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
@@ -96,6 +97,7 @@ try:
     import wincapture
     wincapture.set_dpi_awareness()
     import advisor
+    import aim
     import autostart
     import chime
     import connections
@@ -206,7 +208,9 @@ class Api:
                         "journal": {"store": self._journals, "conv": core.Conversation(), "id": None, "meta": {}},
                         "file": self._new_file_chat(), "translate": self._new_translation()}
         self._space = "chat"
-        self._big = {}              # последние снимки в полном размере: вдруг их понесут в переводчик
+        self._big = {}              # последние снимки в полном размере: для второго взгляда на пометки и для переводчика
+        self._aim_lock = threading.Lock()  # глазомер модели узнаём по одной
+        self._aim_tries = {}        # сколько раз в этот запуск уже пробовали
         self._painter_state = ""    # search: ищем, на каком ключе есть модель для картинок, none: не нашли
         self._chat_lock = threading.Lock()
         self._resumed = False
@@ -431,7 +435,7 @@ class Api:
                     msgs[-1]["kind"] = t.kind
             elif t.kind != filechat.ADVICE:
                 keys: list = []
-                html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(self._space), next_out=[],
+                html = core.render_reply(aim.put(t.text, (t.data or {}).get("marks")), last_imgs, keys, actions=self._actions(self._space), next_out=[],
                                          files=self._file_block(start))
                 msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": t.review or review,
                              "usage": t.usage, "check": t.check})
@@ -1277,6 +1281,9 @@ class Api:
                     raise mouse.Stopped("в Photoshop сменился активный документ")
 
 
+            if not aim.load(self._cfg.get("aims"), self._cfg):  # мышка поедет туда, куда скажет модель: сначала узнаём, как она это говорит
+                self._mouse_caption(wincapture.window_rect(hwnd), "Проверяю, как модель видит экран. Это один раз. Esc: стоп")
+            seen = self._learn_aim(self._cfg, self._mouse_stop.is_set)
             for n in range(1, mouse.MAX_ROUNDS + 1):
                 if self._mouse_stop.is_set():
                     raise mouse.Stopped(ex.stop_reason if ex else "остановлено")
@@ -1291,7 +1298,7 @@ class Api:
                 rect = wincapture.window_rect(hwnd)
                 self._hide_overlay(wait=True)
                 img = wincapture.grab(rect)
-                rec = self._store.add(img, label)
+                rec = self._store.add(img, label, self._shot_bounds())
                 rec.screen, rec.hwnd = tuple(rect), hwnd
                 self._mouse_caption(rect, f"Шаг {n}: смотрю на экран и думаю… Esc: стоп")
                 done_text = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)) or "пока ничего"
@@ -1307,7 +1314,7 @@ class Api:
                 problem = ""
                 try:
                     reply = mouse.parse_reply(text)
-                    actions = mouse.validate(reply["do"], rec.w, rec.h)
+                    actions = mouse.validate(aim.rescale_actions(reply["do"], *seen.factor(rec.w, rec.h)) if seen else reply["do"], rec.w, rec.h)
                 except mouse.ActionError as e:
                     problem = str(e)
                     log.warning("mouse round %s: %s", n, e)
@@ -1439,11 +1446,112 @@ class Api:
             rec = translator.keep(img, label, TMP_DIR)
             self._store.put(rec)
             return rec
-        rec = self._store.add(img, label)
+        rec = self._store.add(img, label, self._shot_bounds())
         self._big[rec.id] = img
         while len(self._big) > 2:
             self._big.pop(next(iter(self._big)))
         return rec
+
+    def _shot_bounds(self, cfg: dict | None = None) -> tuple[int, int, int]:
+        """Какого размера снимок отправлять модели (выбранной или из cfg), чтобы её сервер не сжал его ещё раз."""
+        side, pixels = int(self._cfg["max_image_side"]), int(self._cfg["max_image_pixels"])
+        known = aim.load(self._cfg.get("aims"), cfg or self._cfg)
+        return known.bounds(side, pixels) if known else (side, pixels, 0)
+
+    # ------------------------------------------------------------ точность пометок (aim.py)
+
+    def _ask_aside(self, cfg: dict, should_stop, spent: list | None = None):
+        """Вопрос модели о картинке в стороне от разговора: лист с мишенями или увеличенный снимок.
+        Возвращает ask(правила, вопрос, картинка, пределы) -> (ответ, размер отправленной картинки)."""
+        cfg = cfg | {"max_tokens": max(int(cfg.get("max_tokens") or 0), core.DEFAULTS["max_tokens"]),
+                     "retry_attempts": min(int(cfg.get("retry_attempts", 20)), 3)}
+
+        def ask(system: str, text: str, img, bounds=None) -> tuple[str, tuple[int, int]]:
+            side, pixels, short = bounds or self._shot_bounds(cfg)
+            rec = core.make_image_rec(img, "для точности пометок", side, pixels, short=short)
+            usage: dict = {}
+            try:
+                said, _ = core.ask(cfg, system, [core.Turn("user", text, [rec])], should_stop=should_stop, usage=usage)
+            finally:
+                cost = spend.record(usage, cfg)
+                self._ledger.add(cost, kind="look")
+                if spent is not None and cost:
+                    spent.append(cost)
+            return said, (rec.w, rec.h)
+        return ask
+
+    def _learn_aim(self, cfg: dict, should_stop=lambda: False, again: bool = False):
+        """Глазомер модели: один раз показываем ей лист с мишенями и смотрим, как она называет их места. again: узнать
+        заново, даже если уже знаем. None: не вышло. Кто пришёл вторым, дождётся первого, а не спросит ещё раз."""
+        key = aim.model_key(cfg)
+        with self._aim_lock:
+            known = None if again else aim.load(self._cfg.get("aims"), cfg)
+            if known or (not again and self._aim_tries.get(key, 0) >= 2):
+                return known
+            self._aim_tries[key] = self._aim_tries.get(key, 0) + 1
+            ask = self._ask_aside(cfg, should_stop)
+
+            def show(size):
+                page, where = aim.sheet(size=size)
+                said, _ = ask(aim.SHEET_RULES, aim.SHEET_ASK, page, (max(size), size[0] * size[1], 0))
+                return where, aim.read_sheet(said)
+            try:
+                found = aim.judge(*show(aim.SHEET))
+                if found and found.rule not in ("exact", "loose"):  # необычное правило проверяем ещё раз, на листе другой формы
+                    found = aim.confirm(found, *show(aim.SHEET2))
+            except core.ApiError as e:
+                log.info("aim of %s: %s", key, e)
+                return None
+            log.info("aim of %s: %s", key, found)
+            if found:
+                with self._config_lock:
+                    self._cfg["aims"] = aim.remember(self._cfg.get("aims"), cfg, found)
+                    self._save_cfg()
+            return found
+
+    def _eye_on(self, cfg: dict, images: list, gen, spent: list):
+        """Присмотр за пометками этого ответа. Закончится, если нажать «Стоп» или задать новый вопрос."""
+        def stale() -> bool:
+            return self._cancel.is_set() or (gen is not None and gen != self._answer_gen)
+        mode = self._cfg.get("second_look")
+        return aim.Eye(images, {r.id: self._big[r.id] for r in images if r.id in self._big}, aim.load(self._cfg.get("aims"), cfg),
+                       lambda: self._learn_aim(cfg), self._ask_aside(cfg, stale, spent),
+                       mode if mode in aim.LOOKS else "auto", stale)
+
+    def _marks_settled(self, watcher, conv, turn, images: list, usage: dict | None, looks: list, anim: str) -> None:
+        """Ответ уже в чате. Дождаться второго взгляда, переставить пометки в чате и показать их на экране. Если второй взгляд
+        долгий, на экран они встанут раньше, а потом поправятся. usage: цена самого ответа, looks: цена второго взгляда."""
+        def refresh(final: bool) -> list[str]:
+            marks, keys = watcher.marks(), []
+            figures = core.overlay_figures(aim.put(turn.text, marks), images, keys)
+            if marks:
+                turn.data = (turn.data or {}) | {"marks": marks}
+            turn.usage = spend.together(usage, looks)
+            if conv is self._conv:  # в другом разговоре под тем же номером чужой ответ
+                self._js("marksSettled", turn.id, figures, turn.usage, final)
+            space = next((k for k, v in self._spaces.items() if v["conv"] is conv), None)
+            if final and space:
+                self._save_chat(space)
+            return keys
+        done = watcher.wait(LOOK_SOON) or watcher.stale()
+        before = watcher.marks()
+        self._marks_on_screen(refresh(done), anim, watcher)
+        if done:
+            return
+        watcher.wait(LOOK_LONG)
+        keys = refresh(True)
+        if watcher.marks() != before and self._overlay.visible:
+            self._marks_on_screen(keys, "fade", watcher, sync=False)
+
+    def _marks_on_screen(self, keys: list, anim: str, watcher=None, sync: bool = True) -> None:
+        """Пометки свежего ответа поверх окна программы, если это включено и она ещё не спросила что-то новое."""
+        if not keys or not self._cfg.get("screen_marks", True) or (watcher and watcher.stale()):
+            return
+        res = self.show_marks(keys[0], anim, sync=sync)
+        if res.get("ok"):
+            self._js("marksShown", keys[0], res["seconds"])
+        elif res.get("error"):
+            self._js("notice", res["error"])
 
     def snap(self) -> dict:
         target = self._watcher.last if self._watcher else None
@@ -1645,7 +1753,11 @@ class Api:
         if core.needs_setup(cfg):
             return {"text_ok": False, "error": "Заполни адрес, ключ и модель."}
         try:
-            return core.check_connection(cfg)
+            out = core.check_connection(cfg)
+            if out.get("image_ok"):  # заодно узнаём, как модель называет места на снимке: от этого зависят пометки
+                found = self._learn_aim(cfg, again=True)
+                out["aim"] = found.said if found else ""
+            return out
         except Exception as e:
             log.exception("check")
             return {"text_ok": False, "error": str(e)}
@@ -1889,6 +2001,8 @@ class Api:
                 new[k] = str(v or "").strip()[:4] or "₽"
             elif k == "marks_animation":
                 new[k] = core.marks_animation(v)
+            elif k == "second_look":
+                new[k] = v if v in aim.LOOKS else "auto"
             elif k == "rvc_pitch":
                 new[k] = _clamp(v, -24, 24, 0, int)
             elif k == "fish_pitch":
@@ -3620,6 +3734,8 @@ class Api:
         # ответ ложится в тот разговор, где задан вопрос (обычный или журнал оценок)
         space = self._space
         conv = self._spaces[space]["conv"]
+        images, looks = conv.last_images(), []  # второй взгляд на пометки: чьи они и во что он обошёлся
+        watcher = self._eye_on(cfg, images, gen, looks) if images and space != "translate" else None
 
         def speak(sentences: list[str]) -> None:
             with self._config_lock:
@@ -3640,6 +3756,8 @@ class Api:
             buf.append(d)
             if feeder:
                 speak(feeder.feed(d))
+            if watcher:
+                watcher.feed(d)
             now = time.monotonic()
             if now - last[0] > 0.06:
                 self._js("onChunk", "".join(buf))
@@ -3737,10 +3855,15 @@ class Api:
                 return
             if deferred_speech and not stopped:
                 self._queue_teacher_voice(v, voice_epoch, deferred_speech, track=True)
-            turn = conv.add(core.Turn("assistant", text, review=review, usage=spent))
+            if watcher and not stopped:
+                watcher.finish(text)
+            looking = bool(watcher and not stopped and watcher.busy)
+            marks = watcher.marks() if watcher else None  # пометки, поправленные к этой минуте
+            said = core.Turn("assistant", text, review=review, usage=spend.together(spent, looks), data={"marks": marks} if marks else None)
+            turn = conv.add(said)
             keys: list[str] = []
             steps: list[str] = []
-            html = core.render_reply(text, conv.last_images(), keys, actions=self._actions(space), next_out=steps,
+            html = core.render_reply(aim.put(text, marks), images, keys, actions=self._actions(space), next_out=steps,
                                      files=self._file_block(start))
             self._next_step = steps[-1] if steps and not stopped else None
             self._next_turn = turn if self._next_step else None
@@ -3750,20 +3873,25 @@ class Api:
             elif truncated:
                 note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
             # в журнале полоска над лентой узнаёт, сколько теперь оценок
-            extra = ({"journal": self._journal_brief()},) if space == "journal" else ()
-            done("onDone", html, note, turn, spent, *extra)
+            extra = {"journal": self._journal_brief()} if space == "journal" else {}
+            if looking:
+                extra["looking"] = True
+            done("onDone", html, note, turn, said.usage, *([extra] if extra else []))
             self._save_chat(space)
             if (str(self._cfg.get("answer_check") or "") == "always" and not stopped and not truncated
                     and conv is self._conv and space != "translate"):
                 self.recheck(turn, auto=True)  # «проверять каждый ответ»: подстраховщик смотрит сам
-            if keys and self._cfg.get("screen_marks", True) and not stopped:
-                # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
-                # пометки просто плавно проявляются: номера не приходится ждать
-                res = self.show_marks(keys[0], "draw" if steps else "fade", sync=True)
-                if res.get("ok"):
-                    self._js("marksShown", keys[0], res["seconds"])
-                elif res.get("error"):
-                    self._js("notice", res["error"])
+            # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
+            # пометки просто плавно проявляются: номера не приходится ждать
+            anim = "draw" if steps else "fade"
+            if looking:
+                try:
+                    self._marks_settled(watcher, conv, said, images, spent, looks, anim)
+                except Exception:  # ответ уже в чате: из-за пометок его не теряем
+                    log.exception("second look")
+                    self._js("marksSettled", turn, [], None, True)
+            elif not stopped:
+                self._marks_on_screen(keys, anim)
         except core.ApiError as e:
             conv.pop_last_user()
             done("onError", str(e), True)

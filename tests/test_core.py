@@ -487,8 +487,9 @@ check("voice block «подробно»: one length line, no «главное п
       and "от четырёх до девяти" in vbd and "прямо сейчас" not in vbd)
 check("voice block without the mark adds the «подробно» line too", "все шаги по порядку" in core.voice_block("Голос", None, True))
 check("voice modes", core.VOICE_REPLIES == ("short", "detail", "full", "off"))
-for fname in ("prompt.txt", "prompt_1c.txt"):
-    check(f"{fname}: marks of one point go into <g data-n>", '<g data-n="1">' in read(fname))
+for fname in ("prompt.txt", "prompt_photoshop.txt", "prompt_1c.txt", "prompt_free.txt"):
+    check(f"{fname}: marks of one point go into <g data-n>, every mark is described", '<g data-n="1" data-what="…">' in read(fname)
+          and read(fname).count("data-what=") >= 3 and "пустое место" in read(fname))
 check("evaluation marks are grouped by their number too", "data-n" in read(core.REVIEW_COMMON))
 for fname in ("voice_prompt.txt", "voice_prompt_1c.txt"):
     check(f"{fname}: numbered marks are named «первое…», «второе…»", "«первое…», «второе…»" in read(fname))

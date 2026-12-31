@@ -65,6 +65,9 @@ figure{margin:12px 0}
 .diagram img,.diagram svg{display:block;width:100%;height:auto}
 .annot{border-radius:11px;overflow:hidden;border:1px solid var(--line);background:#111;cursor:zoom-in}
 .annot svg{display:block;width:100%;height:auto}
+.annot.looking{position:relative}  /* второй взгляд ещё идёт: пометки бледные, место может поправиться */
+.annot.looking .marks{opacity:.35}
+.annot.looking::after{content:"Сверяю место…";position:absolute;left:8px;bottom:8px;padding:3px 9px;border-radius:8px;background:rgba(18,16,22,.78);color:#fff;font-size:12px;line-height:1.4}
 .annot .marks *{vector-effect:non-scaling-stroke}
 .annot .marks{filter:drop-shadow(0 0 1px rgba(255,255,255,.95))}  /* тонкий белый кант, как поверх экрана */
 /* живые пометки: появляются по очереди, как поверх экрана (время и порядок ставит liveMarks) */
@@ -941,6 +944,9 @@ body.voice .act[data-act=speak]{display:grid}
     <div class="f"><label for="sAnim">Как появляются пометки</label>
       <select id="sAnim"><option value="live">Живо: по очереди, линии рисуются</option><option value="calm">Спокойно: плавно проявляются</option><option value="off">Сразу, без анимации</option></select>
       <small>Живые пометки идут по номерам: линии прорисовываются, номера выскакивают. На экране пункты ждут голоса: он говорит «первое», и появляется пункт 1. В пошаговом показе вокруг цели расходятся волны.</small></div>
+    <div class="f"><label for="sLook">Второй взгляд на пометки</label>
+      <select id="sLook"><option value="auto">Для мелких мест (по умолчанию)</option><option value="always">Для всех пометок</option><option value="off">Выключен</option></select>
+      <small>Модель ещё раз смотрит на помеченное место крупно, и пометка встаёт точнее. Это один небольшой запрос на ответ с пометками, его цена входит в цену ответа.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sHist"> Сохранять разговоры в историю</label>
       <small>Разговоры со снимками лежат у тебя на компьютере, в папке history. Если открыть репетитор в течение трёх часов, разговор продолжится; старые открываются кнопкой с часами вверху.</small></div>
 
@@ -2117,7 +2123,9 @@ const app = {
     if (extra && extra.journal && S.space === 'journal') setJournal(extra.journal);  // сколько теперь оценок
     if (!S.cur) return;
     S.cur.innerHTML = '<div class="md">' + html + '</div>' + (note ? '<div class="note">' + esc(note) + '</div>' : '') + costLine(usage);
-    wire(S.cur); liveMarks(S.cur);
+    wire(S.cur);
+    if (extra && extra.looking) S.cur.querySelectorAll('figure.annot').forEach(f => f.classList.add('looking'));
+    else liveMarks(S.cur);
     const m = S.cur.closest('.msg');
     if (m && turn){
       m.dataset.turn = turn;
@@ -2126,6 +2134,23 @@ const app = {
     const cur = S.cur;  // ждём только шаг из последнего ответа
     document.querySelectorAll('.ainext').forEach(c => { if (!cur.contains(c)) c.classList.add('old'); });
     finish(); toBottom();
+  },
+  marksSettled(turn, figures, usage, final){  // второй взгляд: пометки встают на место. final: больше не поправятся
+    const m = document.querySelector('.msg[data-turn="' + turn + '"]');
+    if (!m) return;
+    m.querySelectorAll('figure.annot').forEach((f, i) => {
+      const box = document.createElement('div'); box.innerHTML = figures[i] || '';
+      const fresh = box.querySelector('figure.annot svg'), old = f.querySelector('svg');
+      if (fresh && old){
+        old.setAttribute('viewBox', fresh.getAttribute('viewBox'));
+        old.querySelector('.marks').replaceWith(fresh.querySelector('.marks'));
+        if (box.firstChild.dataset.screen) f.dataset.screen = box.firstChild.dataset.screen;
+      }
+      f.classList.toggle('looking', !final);
+    });
+    const cost = m.querySelector('.cost');
+    if (cost && usage) cost.outerHTML = costLine(usage);
+    if (final) liveMarks(m);
   },
   nextShot(a, step){  // F9 во время пошагового показа: снимок сразу уходит с «что дальше?»
     if (S.busy || input.value.trim()){ app.addAttachment(a); return; }
@@ -2357,6 +2382,7 @@ async function openSettings(connectionsFirst = false, place = ''){  // place: р
   voicePresetNotice('');
   $('#sAnim').value = ['live', 'calm', 'off'].indexOf(s.marks_animation) >= 0 ? s.marks_animation
                       : (s.marks_animation === false ? 'off' : 'live');
+  $('#sLook').value = ['auto', 'always', 'off'].indexOf(s.second_look) >= 0 ? s.second_look : 'auto';
   $('#sHist').checked = s.history !== false;
   $('#sChatMemory').checked = s.chat_memory_enabled === true;
   $('#sChatMemoryText').value = s.chat_memory_text || '';
@@ -2460,7 +2486,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           screen_marks: $('#sMarks').checked, theme: $('#sTheme').value,
                           program: $('#sProgram').value, update_check: $('#sUpd').checked,
                           capture: $('#sCapture').value, window_frame: $('#sFrame').value,
-                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value,
+                          friendly: $('#sFriendly').checked, marks_animation: $('#sAnim').value, second_look: $('#sLook').value,
                           history: $('#sHist').checked, price_in: $('#sPriceIn').value.trim(),
                           price_out: $('#sPriceOut').value.trim(), price_currency: $('#sCur').value.trim() || '₽',
                           show_cost: $('#sShowCost').checked, show_reasoning: $('#sReasoning').checked, cleanup_tools: $('#sClean').checked,
@@ -2478,6 +2504,7 @@ function checkHtml(r){
   if (r.image_ok) h += '\n<span class="ok">✓ Картинки видит.</span> На вопрос про круг: «' + esc(r.image) + '»';
   else if (r.error) h += '\n<span class="bad">✕ ' + esc(r.error) + '</span>';
   else h += '\n<span class="bad">? Похоже, картинки модель не видит</span> (ответ: «' + esc(r.image) + '»). Попробуй другую модель или другой формат API.';
+  if (r.aim) h += '\n<span class="ok">✓ Глазомер проверен.</span> ' + esc(r.aim);
   return h;
 }
 function roleCheckHtml(r){  // у советчика и подстраховщика могут быть свои модель и ключ: проверяем каждого
@@ -2772,7 +2799,7 @@ function fmtMoney(x, cur){
 }
 function costLine(u){  // сколько стоил ответ, тихой строчкой под ним
   if (!u || S.info.show_cost === false || !((u.in || 0) + (u.out || 0))) return '';
-  const tip = 'На входе ' + fmtInt(u.in) + (u.cached ? ' (из кэша ' + fmtInt(u.cached) + ')' : '') + ', на выходе ' + fmtInt(u.out) + ' токенов';
+  const tip = 'На входе ' + fmtInt(u.in) + (u.cached ? ' (из кэша ' + fmtInt(u.cached) + ')' : '') + ', на выходе ' + fmtInt(u.out) + ' токенов' + (u.looks ? ', вместе со вторым взглядом на пометки' : '');
   return '<div class="cost" title="' + esc(tip) + '">' + (u.cost != null ? '≈ ' + fmtMoney(u.cost, u.currency) + ' · ' : '')
     + fmtTokens((u.in || 0) + (u.out || 0)) + '</div>';
 }
