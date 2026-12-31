@@ -375,6 +375,7 @@ DEFAULTS: dict = {
     "height": 800,
     # голос (нужен install_voice.bat)
     "voice_enabled": True,
+    "voice_keep": False,             # держать голос наготове: без пауз, но всё время занимает несколько гигабайт памяти
     "voice_hotkey": "F10",           # надиктовать вопрос без снимка
     "voice_reply": "short",          # short: короткая устная версия, full: весь ответ, off: молча
     "voice_muted": False,

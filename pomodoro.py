@@ -32,6 +32,7 @@ SLEEP_GAP = 90.0          # проверяем раз в несколько се
 RING_LIMIT = 60 * 60.0    # час не отвечает на звонок: ушла, таймер тихо заканчивает
 RESUME_GAP = 10 * 60.0    # программу перезапустили (например, обновили): помидор продолжается
 DAY_STARTS = 5            # «сегодня» начинается в пять утра: кто рисует ночью, в полночь счёт не теряет
+SOON = 45.0            # за столько секунд до звонка сообщаем, что он скоро: голосу надо проснуться
 TICK = 5.0
 
 
@@ -240,6 +241,7 @@ class Pomodoro:
         self._cond = threading.Condition()
         self._thread = None
         self._closed = False
+        self._soon = False      # о том, что звонок скоро, уже сказали
         try:
             if self.path.exists():
                 self.timer.load(json.loads(self.path.read_text("utf-8")))
@@ -284,8 +286,12 @@ class Pomodoro:
             if event:
                 self._save()
             state = self._state()
+            soon = state["status"] == "run" and state["left"] <= SOON
+            first, self._soon = soon and not self._soon, soon
         if event:
             self._on_event(event, state)
+        elif first:
+            self._on_event("soon", state)
         return event
 
     def start(self) -> None:

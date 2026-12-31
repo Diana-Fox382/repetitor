@@ -972,6 +972,8 @@ body.voice .act[data-act=speak]{display:grid}
     <h3 class="sec">Голос</h3>
     <p class="sub" id="vStatus"></p>
     <div class="f chk"><label><input type="checkbox" id="vOn"> Включить голос</label></div>
+    <div class="f chk"><label><input type="checkbox" id="vKeep"> Держать голос наготове</label>
+      <small>Без галочки он просыпается, когда нужен, и после десяти минут тишины освобождает память. Первая фраза тогда приходит на несколько секунд позже. С галочкой пауз нет, но несколько гигабайт памяти заняты всё время.</small></div>
     <div class="grid2">
       <div class="f"><label for="vHot">Клавиша голосового ввода</label><input id="vHot" placeholder="F10" spellcheck="false">
         <small>Без снимка экрана. Для снимка отдельная клавиша: <span data-hotkey>F9</span>.</small></div>
@@ -2246,7 +2248,7 @@ function renderVoice(){
   const bar = $('#vbar'), txt = $('#vtxt'), btn = $('#vbtn');
   bar.className = 'vbar';
   if (S.vstate === 'listening'){ bar.classList.add('show', 'listening'); txt.textContent = 'Слушаю, говори. Замолчишь, и я отправлю вопрос.'; btn.textContent = 'Готово'; btn.style.display = ''; }
-  else if (S.vstate === 'recognizing'){ bar.classList.add('show', 'recognizing'); txt.textContent = 'Разбираю, что ты сказала…'; btn.style.display = 'none'; }
+  else if (S.vstate === 'recognizing'){ bar.classList.add('show', 'recognizing'); txt.textContent = v.state === 'loading' ? 'Вопрос записан. Просыпаюсь, чтобы его разобрать…' : 'Разбираю, что ты сказала…'; btn.style.display = 'none'; }
   else if (S.speaking){ bar.classList.add('show'); txt.textContent = 'Отвечаю голосом'; btn.textContent = 'Тише'; btn.style.display = ''; }
 }
 function voiceStatusText(v){
@@ -2260,6 +2262,7 @@ function voiceStatusText(v){
       '\nЕсли голос уже ставился в другую папку, скопируй новые файлы туда, а эту копию удали.', true];
   }
   if (v.state === 'loading') return ['Загружается: ' + (v.note || '…'), false];
+  if (v.state === 'sleep') return ['Голос спит и не занимает память. Проснётся сам, когда ты спросишь голосом или понадобится что-то сказать.' + (v.note ? '\nВ прошлый раз ' + v.note + '.' : '') + (v.fish_error ? '\n' + v.fish_error : ''), !!(v.note || v.fish_error)];
   if (v.state === 'error') return ['Ошибка: ' + (v.note || v.tts_error || 'голос не загрузился') + '\nПодробности в tutor.log.', true];
   const lines = [];
   if (v.engine === 'fish' && v.fish) lines.push('Озвучка: Fish Audio, голос ' + v.fish.slice(0, 8) + '…' + (v.fish_model ? ', модель ' + v.fish_model : ''));
@@ -2342,7 +2345,7 @@ async function openSettings(connectionsFirst = false, place = ''){  // place: р
   $('#sFrame').value = s.window_frame === 'system' ? 'system' : 'custom';
   updateSettingsState(s);
   $('#updStatus').textContent = '';
-  $('#vOn').checked = s.voice_enabled !== false; $('#vHot').value = s.voice_hotkey || 'F10';
+  $('#vOn').checked = s.voice_enabled !== false; $('#vKeep').checked = s.voice_keep === true; $('#vHot').value = s.voice_hotkey || 'F10';
   $('#vReply').value = s.voice_reply || 'short'; $('#vAuto').checked = s.voice_auto_send !== false;
   setSilence(s.mic_silence_ms);
   fillVoiceFiles(s.files, s.rvc_model || '', s.rvc_index || '');
@@ -2447,7 +2450,7 @@ async function closeSettings(){
   $('#set').classList.remove('open'); applyTheme(S.info.theme); applyLook(S.info);
 }
 $('#mHide').onclick = () => { if (api()) api().hide_marks(); app.marksShown(false); };
-const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
+const voiceForm = () => ({voice_enabled: $('#vOn').checked, voice_keep: $('#vKeep').checked, voice_hotkey: $('#vHot').value.trim() || 'F10',
   voice_reply: $('#vReply').value, voice_auto_send: $('#vAuto').checked, rvc_model: $('#vModel').value,
   rvc_index: $('#vIndex').value, rvc_pitch: parseInt($('#vPitch').value || '0', 10) || 0,
   rvc_index_rate: Number($('#vRate').value), tts_speaker: $('#vSpk').value, stt_model: $('#vStt').value,
@@ -2538,7 +2541,7 @@ $('#vFishPitch').oninput = $('#vFishSpeed').oninput = showFishTune;
 async function tryFish(){  // слушать можно до сохранения: меняется только обработка, на сервер уходит одна фраза
   const v = S.info.voice || {}, id = (($('#vFishVoice').value.match(/[0-9a-f]{32}/i) || [''])[0]).toLowerCase(), sel = $('#vFishModel');
   if (v.fish && id !== v.fish || sel.value !== sel.dataset.saved){ toast('Голос или модель поменялись: сначала сохрани, потом послушаем', 5000); return; }
-  if (v.state === 'loading') toast('Голос ещё загружается, сейчас скажу', 3500);
+  if (v.state === 'loading' || v.state === 'sleep') toast('Голос просыпается, сейчас скажу', 3500);
   const r = api() && await api().fish_try(Number($('#vFishPitch').value), Number($('#vFishSpeed').value));
   if (r && r.error) toast(r.error, 5000);
 }

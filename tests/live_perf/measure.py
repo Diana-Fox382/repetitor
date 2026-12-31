@@ -1,5 +1,5 @@
 """Сколько Репетитор берёт процессора и памяти и на сколько замирает его окно. Запускается на Windows, печатает таблицу."""
-import ctypes, json, os, shutil, subprocess, sys, threading, time, urllib.request
+import ctypes, ctypes.wintypes, json, os, shutil, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import psutil
@@ -176,10 +176,29 @@ def stream():
         a = App(theme, {"theme": theme}); a.ready(); time.sleep(6)
         js("window.__g=[];(()=>{let l=performance.now();const f=t=>{if(t-l>60)__g.push(Math.round(t-l));l=t;requestAnimationFrame(f)};requestAnimationFrame(f)})()")
         t = time.monotonic() - a.t0
-        js("document.querySelector('#in').value='Расскажи подробно'; document.querySelector('#send').click()")
+        js("send('Расскажи подробно')")
         c = a.cpu(18)
         print(f"{theme}: процессор {round(sum(c.values()), 1)} % ядра {c}; окно замирало {a.freezes(t)}; кадры дольше 60 мс: {str(js('JSON.stringify([__g.length, Math.max(0,...__g)])'))}", flush=True)
         a.close()
+
+
+def resize():
+    """Потянуть за правый край: через сколько окно начинает меняться."""
+    print("\n## Размер окна")
+    a = App("resize", {"theme": "classic"}); a.ready(); time.sleep(4)
+    r = ctypes.wintypes.RECT(); u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.wintypes.RECT)]
+    for edge in ("справа", "снизу"):
+        u.GetWindowRect(a.hwnd, ctypes.byref(r)); w0, h0 = r.right - r.left, r.bottom - r.top
+        x, y = (r.right - 2, (r.top + r.bottom) // 2) if edge == "справа" else ((r.left + r.right) // 2, r.bottom - 2)
+        u.SetCursorPos(x, y); time.sleep(.4); t = time.monotonic(); u.mouse_event(2, 0, 0, 0, 0); first, seen, last = None, 0, None
+        for i in range(1, 90):
+            u.SetCursorPos(x + (i if edge == "справа" else 0), y + (0 if edge == "справа" else i // 3)); time.sleep(.012)
+            u.GetWindowRect(a.hwnd, ctypes.byref(r)); size = r.right - r.left, r.bottom - r.top
+            if size != (w0, h0) and first is None: first = time.monotonic() - t
+            seen += size != last; last = size
+        u.mouse_event(4, 0, 0, 0, 0); time.sleep(.3)
+        print(f"   {edge}: было {w0}x{h0}, стало {last}, началось через {first if first is None else round(first * 1000)} мс, шагов {seen}", flush=True)
+    a.close()
 
 
 def folded():
@@ -187,6 +206,51 @@ def folded():
     a = App("fold", {"theme": "classic"}); a.ready(); time.sleep(6)
     before = a.memory(); print("   до:", total(before), ask("api.eye_fold({'x': 300, 'y': 200, 'size': 34})")); time.sleep(20)
     print("   процессор, % ядра:", a.cpu(20)); m = a.memory(); print("   память:", total(m), m, flush=True); a.close()
+
+
+def low():
+    """Что даёт просьба к WebView2 занимать поменьше памяти, пока окно спрятано."""
+    print("\n## Свёрнут, странице велено экономить память")
+    a = App("low", {"theme": "glass"}); a.ready(); time.sleep(8); print("   открыто:", total(a.memory()), a.memory())
+    ask("api.eye_fold({'x': 300, 'y': 200, 'size': 34})"); time.sleep(6); print("   свёрнуто:", total(a.memory()), a.memory())
+    print("  ", ask("""api._on_ui(lambda: (lambda c: setattr(c, 'MemoryUsageTargetLevel', type(c.MemoryUsageTargetLevel).Low))(api._window.native.browser.webview.CoreWebView2))""")); time.sleep(8)
+    print("   и экономит:", total(a.memory()), a.memory(), ask("str(api._window.native.browser.webview.CoreWebView2.MemoryUsageTargetLevel)"), flush=True)
+    a.close()
+
+
+def sleepy():
+    """Голос отдельным процессом: сколько памяти, пока спит, говорит, слушает и снова спит."""
+    print("\n## Голос спит, пока не нужен")
+    try:
+        fake_rvc()
+    except Exception as e:
+        print("   модель голоса не собралась:", type(e).__name__, e)
+    cfg = {"voice_enabled": True, "rvc_model": "test.pth" if (TEMP / "voices" / "test.pth").exists() else ""}
+    state = lambda: ask("dict(api._voice.status(), loading=api._voice.loading())")
+
+    def until(code, sec=600):
+        t = time.monotonic()
+        while time.monotonic() - t < sec:
+            if ask(code) is True:
+                return time.monotonic() - t
+            time.sleep(.1)
+        return None
+    a = App("voice", cfg | {"voice_keep": True}); a.ready()        # первый запуск только скачивает модели
+    until("bool(api._voice.can_speak() and api._voice._last.get('can_listen'))"); print("   скачано:", {k: v for k, v in state().items() if k in ("state", "stt", "rvc", "tts_error", "warning")}, flush=True)
+    m = a.memory(); print("   держать наготове:", total(m), m); a.stop = True; time.sleep(1)
+    shutil.copytree(a.dir / "models", TEMP / "models", dirs_exist_ok=True); a.close()
+    a = App("voice", cfg); a.ready(); time.sleep(12); m = a.memory()
+    print("   окно открыто, голос спит:", total(m), m, "состояние", state()["state"])
+    t0 = time.monotonic() - a.t0; ask("api._voice.wake('speak')"); s = until("api._voice.can_speak()"); m = a.memory()
+    print(f"   проснулся говорить за {s:.1f} с:", total(m), m)
+    ask("api._voice.say('Привет! Это проверка голоса.')"); print("   фраза прозвучала:", until("not api._voice.speaking", 40))
+    ask("tutor.__dict__.setdefault('T', {}).update(a=__import__('numpy').zeros(16000, 'float32') + .001)"); t = time.monotonic()
+    print("   тишину разобрал как:", repr(ask("api._voice.transcribe(tutor.T['a'])", 200)), f"за {time.monotonic() - t:.1f} с вместе с загрузкой"); m = a.memory(); print("   говорит и слушает:", total(m), m)
+    print("   окно замирало всё это время:", a.freezes(t0)); ask("api._voice.sleep()"); time.sleep(4); m = a.memory()
+    print("   снова спит:", total(m), m, "состояние", state()["state"], flush=True)
+    ask("api._voice.wake('listen')"); time.sleep(1.5); kids = [q for q in a.ps.children(recursive=True) if "python" in q.name().lower()]
+    a.p.kill(); time.sleep(3); print("   окно убили: процессов голоса осталось", sum(q.is_running() and q.status() != "zombie" for q in kids), "из", len(kids), flush=True)
+    a.close()
 
 
 def fake_rvc():
