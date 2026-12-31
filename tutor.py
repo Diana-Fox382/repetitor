@@ -228,6 +228,7 @@ class Api:
         self._picker = picker.Picker()
         self._glossary = glossary.Glossary(GLOSSARY_PATH)
         self._painters = {}         # последний перевод снимка: его можно поправить и сразу перерисовать
+        self._painter_rest = None   # когда его пора отпустить
         self._sheet_busy = False    # перевод на экране ещё готовится
         self._place_was = None, None, None  # что выделяли на экране в прошлый раз: место, окно и где оно тогда было
         self._on_screen = ""        # номер перевода, который сейчас лежит поверх экрана
@@ -3084,10 +3085,13 @@ class Api:
     def _keep_painter(self, pid: str, painter) -> None:
         """Последнюю картинку можно поправить сразу, не читая снимок заново. Больше одной не храним, и ту недолго: с большим
         экраном это 30 МБ."""
-        self._painters = kept = {pid: painter}
-        rest = threading.Timer(ocr.IDLE, kept.clear)
-        rest.daemon = True
-        rest.start()
+        self._painters.clear()
+        self._painters[pid] = painter
+        if self._painter_rest:
+            self._painter_rest.cancel()
+        self._painter_rest = threading.Timer(ocr.IDLE, self._painters.clear)
+        self._painter_rest.daemon = True
+        self._painter_rest.start()
 
     def pair_edit(self, pid: str, index: int, text: str) -> dict:
         """Она поправила перевод одной надписи. Снимок рисуем заново с её словами: модель для этого не нужна."""
