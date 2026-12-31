@@ -973,7 +973,7 @@ body.voice .act[data-act=speak]{display:grid}
     <p class="sub" id="vStatus"></p>
     <div class="f chk"><label><input type="checkbox" id="vOn"> Включить голос</label></div>
     <div class="f chk"><label><input type="checkbox" id="vKeep"> Держать голос наготове</label>
-      <small>Без галочки он просыпается, когда нужен, и после десяти минут тишины освобождает память. Первая фраза тогда приходит на несколько секунд позже. С галочкой пауз нет, но несколько гигабайт памяти заняты всё время.</small></div>
+      <small>Без галочки он просыпается, когда нужен, и после десяти минут тишины освобождает память. С Fish Audio это секунда, а голос на компьютере и распознавание речи загружаются до полминуты. С галочкой ждать не надо, но несколько гигабайт памяти заняты всё время.</small></div>
     <div class="grid2">
       <div class="f"><label for="vHot">Клавиша голосового ввода</label><input id="vHot" placeholder="F10" spellcheck="false">
         <small>Без снимка экрана. Для снимка отдельная клавиша: <span data-hotkey>F9</span>.</small></div>
@@ -2705,7 +2705,13 @@ sendBtn.onclick = () => send();
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); if (!S.busy) send(); }
 });
-input.addEventListener('input', () => { autosize(); updateSend(); });
+input.addEventListener('input', () => { autosize(); updateSend(); voiceSoon(); });
+function voiceSoon(){  // печатает вопрос, а ответ прозвучит вслух: пусть голос просыпается заранее
+  const i = S.info, now = performance.now();
+  if ((i.voice || {}).state !== 'sleep' || !i.voice_enabled || i.voice_muted || i.voice_reply === 'off' || S.space === 'translate' || input.value.trim().length < 3 || now - (S.woken || -1e9) < 30000) return;
+  S.woken = now;
+  if (api() && api().voice_soon) api().voice_soon();
+}
 $('#bNew').onclick = async () => {
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
   if (api()) await api().new_chat();

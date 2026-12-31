@@ -47,6 +47,7 @@
   "width": 480,
   "height": 800,
   "voice_enabled": true,
+  "voice_keep": false,
   "voice_hotkey": "F10",
   "voice_reply": "short",
   "voice_muted": false,

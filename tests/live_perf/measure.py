@@ -205,7 +205,10 @@ def folded():
     print("\n## Свёрнут в бабочку")
     a = App("fold", {"theme": "classic"}); a.ready(); time.sleep(6)
     before = a.memory(); print("   до:", total(before), ask("api.eye_fold({'x': 300, 'y': 200, 'size': 34})")); time.sleep(20)
-    print("   процессор, % ядра:", a.cpu(20)); m = a.memory(); print("   память:", total(m), m, flush=True); a.close()
+    print("   процессор, % ядра:", a.cpu(20)); m = a.memory(); print("   память:", total(m), m, flush=True)
+    t = time.monotonic(); ask("api._open_window()"); print("   открыли обратно за", round(time.monotonic() - t, 2), "с, страница отвечает:", js("document.querySelectorAll('button').length"), "за", round(time.monotonic() - t, 2), "с"); time.sleep(3)
+    m = a.memory(); print("   память:", total(m), m, "замирания", a.freezes(t - a.t0), flush=True)
+    ask("api.eye_fold({'x': 300, 'y': 200, 'size': 34})"); time.sleep(3); ask("api._open_window()"); time.sleep(1); print("   ещё раз туда и обратно, страница отвечает:", js("document.querySelectorAll('button').length"), flush=True); a.close()
 
 
 def low():

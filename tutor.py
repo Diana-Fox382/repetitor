@@ -1665,6 +1665,12 @@ class Api:
         threading.Thread(target=self._listen_flow, daemon=True).start()
         return {"ok": True}
 
+    def voice_soon(self) -> bool:
+        """Она начала печатать вопрос, а ответы звучат вслух: голос успеет проснуться к первой фразе."""
+        if self._voice and self._space != "translate" and self._speech_mode() != "off":
+            self._voice.wake("speak")
+        return True
+
     def stop_speaking(self) -> bool:
         with self._config_lock:
             self._voice_epoch += 1
@@ -3862,6 +3868,7 @@ class Api:
             else:
                 wincapture.focus_window(own)
             self._js("addAttachment", rec.public())
+            self.voice_soon()  # сейчас будет вопрос
             if self._cfg.get("auto_send"):
                 self._js("sendNow")
         except Exception as e:
@@ -4171,16 +4178,18 @@ class Api:
         return {"ok": True}
 
     def _start_frame_drag(self, hwnd: int, edge: str | None) -> None:
-        """Двигать окно (edge=None) или менять размер: просим Windows, а если её цикл
-        перемещения почему-то не начался, окно поедет за мышью из запасного потока."""
+        """Двигать окно (edge=None) или менять размер. За шапку его тянет сама Windows, а если её цикл перемещения почему-то
+        не начался, окно поедет за мышью из запасного потока. За край окно без системной рамки она не тянет никогда, поэтому
+        там ждать её нечего: размер меняем сами и сразу."""
         start = (winframe.cursor(), winframe.window_rect(hwnd))
-        self._on_ui(lambda: winframe.begin(hwnd, edge))
+        if not edge:
+            self._on_ui(lambda: winframe.begin(hwnd))
 
         def fallback():
             try:
-                how = winframe.follow_if_needed(hwnd, edge, *start)
-                if how == "by hand":
-                    log.warning("window %s: Windows did not take over, moved by hand", "drag" if not edge else "resize " + edge)
+                how = winframe.follow_if_needed(hwnd, edge, *start, wait=0 if edge else .3)
+                if how == "by hand" and not edge:
+                    log.warning("window drag: Windows did not take over, moved by hand")
             except Exception:
                 log.exception("frame drag fallback")
         threading.Thread(target=fallback, daemon=True).start()
@@ -4243,7 +4252,17 @@ class Api:
                 return False
             self._folded = True
             self._window.hide()
+            self._page_rests(True)
         return True
+
+    def _page_rests(self, rests: bool) -> None:
+        """Окно спрятано: страница отдаёт память, которая ей пока не нужна. Окно открыли: забирает обратно."""
+        def go():
+            page = getattr(getattr(getattr(self._window, "native", None), "browser", None), "webview", None)
+            if page is not None:
+                level = type(page.CoreWebView2.MemoryUsageTargetLevel)
+                page.CoreWebView2.MemoryUsageTargetLevel = level.Low if rests else level.Normal
+        self._on_ui(go)
 
     def _start_folded(self) -> None:
         """Запустились вместе с Windows: окно создано спрятанным, показываем значок. Если он не появился,
@@ -4272,6 +4291,8 @@ class Api:
             folded, self._folded = self._folded, False
             try:
                 if self._window:
+                    if folded:
+                        self._page_rests(False)
                     if not folded or winframe.is_minimized(self._own()):
                         self._window.restore()
                     self._window.show()

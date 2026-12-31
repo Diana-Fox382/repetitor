@@ -503,7 +503,8 @@ class ToWindow(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            self._server.send(ev="log", level=record.levelno, text=self.format(record)[-6000:])
+            who = "" if record.name == log.name else record.name + ": "
+            self._server.send(ev="log", level=record.levelno, text=who + self.format(record)[-6000:])
         except Exception:
             self.handleError(record)
 
@@ -521,7 +522,7 @@ def serve() -> None:
     except Exception:
         pass
     server = Server(f)
-    logging.basicConfig(level=logging.INFO, handlers=[ToWindow(server)])
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[ToWindow(server)])
     try:
         for line in f:
             try:

@@ -563,6 +563,13 @@ check("full mode speaks the text", fv.said == ["Подробно", "Выдели
 check("full mode: no voice prompt", "Голосовой режим" not in REQS[-1]["messages"][0]["content"])
 api._cfg["voice_reply"] = "short"
 
+fv.woken.clear()
+api._cfg["voice_muted"] = True
+api.voice_soon()
+api._cfg["voice_muted"] = False
+check("typing while the answers are silent: the voice sleeps on", fv.woken == [])
+api.voice_soon()
+check("typing a question: the voice wakes beforehand", fv.woken == ["speak"])
 stops = fv.stops
 api.send("Стоп", [])
 time.sleep(0.02)

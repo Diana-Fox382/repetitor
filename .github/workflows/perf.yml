@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install -q -r requirements.txt psutil
-      - run: python -u tests/live_perf/measure.py resize stream low
+      - run: python -u tests/live_perf/measure.py resize folded
   voice:
     runs-on: windows-latest
     timeout-minutes: 60
