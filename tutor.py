@@ -3508,6 +3508,7 @@ class Api:
         self._hide_overlay(wait=True)          # прошлая картинка помешала бы посмотреть на страницу
         with wincapture.physical_pixels():
             if not live.check():
+                live.stop()
                 return {"error": CHANGED}
         under = None if self._folded or not self._cfg.get("always_on_top", True) else self._own()
         self._overlay.show(live.picture(), where[0], where[1], rec.hwnd, follow, 0, anim="fade" if live.done else None, under=under, esc=True)

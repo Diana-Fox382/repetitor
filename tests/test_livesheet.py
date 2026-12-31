@@ -296,7 +296,27 @@ s, scr = live("clean", idle=lambda: 0)
 s.look = lambda: 1 / 0
 s.start()
 time.sleep(.6)
-check("looking failed: the sheet simply stays", scr.gone == 0 and scr.sheet.getbbox())
+n = scr.shown
+s.paint(s._painter, True)
+check("looking failed: the sheet simply stays and can still be painted on", scr.gone == 0 and scr.sheet.getbbox() and scr.shown == n + 1)
+import gc  # noqa: E402
+import weakref  # noqa: E402
+
+gc.collect()
+gc.disable()
+for started in (True, False):
+    s, scr = live("clean", idle=lambda: 0)
+    s.around_itself = lambda: s                      # как в программе: лист и его функции держат друг друга
+    big = weakref.ref(s._painter)
+    if started:
+        s.start()
+    s.stop()
+    time.sleep(.3)
+    check(f"{'stopped' if started else 'never shown'}: big pictures are let go at once, nobody waits for the garbage collector", big() is None and s.base is None)
+    s.tell("x")
+    s.paint(painted(*page()), True)
+    check("and late words about it change nothing", s._painter is None and s.check() in (True, False))
+gc.enable()
 
 img, lines = page()
 s, scr = live("clean")
