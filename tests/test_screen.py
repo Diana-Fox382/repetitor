@@ -388,8 +388,18 @@ check("and gets the answer into its feed, the sheet is over the screen", r["ok"]
 pic = got[1][0]["id"]
 check("the same place can be shown again later: the labels, not a picture over everything", api.picture_show(pic) == {"ok": True, "seconds": 0} and len(ov.shown) == 2 and ov.shown[1][0].size == (460, 140)
       and ov.shown[1][0].getpixel((3, 3))[3] == 0 and both() == ["Save", "Cancel"])
+class Big:
+    """Вместо художника с большим снимком."""
+
+
+gone = __import__("weakref").ref(first := Big())
+real_one = next(iter(api._painters.values()))
+api._keep_painter("a", first)
+del first
+api._keep_painter("b", real_one)
+check("only one painter is held, the previous one is let go at once", list(api._painters) == ["b"] and gone() is None)
 ocr.IDLE, idle = .2, ocr.IDLE
-api._keep_painter(pic, next(iter(api._painters.values())))
+api._keep_painter(pic, real_one)
 time.sleep(.5)
 ocr.IDLE = idle
 check("the last picture is not kept in memory for long", api._painters == {})
