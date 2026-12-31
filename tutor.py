@@ -1456,11 +1456,10 @@ class Api:
             return {"error": f"Не получилось сделать снимок: {e}"}
 
     def set_on_top(self, value: bool) -> bool:
+        """Булавка: держать окно поверх остальных. Менять это можно только в потоке самого окна. Отсюда оно замирало навсегда:
+        Windows ждёт ответа от потока окна, а тот ждёт Python, который занят этим самым вызовом."""
         self._cfg["always_on_top"] = bool(value)
-        try:
-            self._window.on_top = bool(value)
-        except Exception:
-            log.exception("on_top")
+        self._on_ui(lambda: setattr(self._window, "on_top", bool(value)))
         self._save_cfg()
         return True
 

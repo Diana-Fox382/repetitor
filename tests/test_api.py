@@ -2,11 +2,13 @@
 import base64
 import io
 import json
+import queue
 import shutil
 import tempfile
 import sys
 import threading
 import time
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -177,6 +179,35 @@ c = api.check({"model": "m"})
 check("check via api", c.get("text_ok") is True, json.dumps(c, ensure_ascii=False))
 api.set_on_top(False)
 check("on_top toggled", win.on_top is False and json.loads((WORK / "config.json").read_text("utf-8"))["always_on_top"] is False)
+
+
+class PinWindow(FakeWindow):
+    """Настоящее окно меняет «поверх остальных» только из своего потока: из чужого оно замирало навсегда."""
+    who = None
+
+    @property
+    def on_top(self):
+        return self.__dict__["top"]
+
+    @on_top.setter
+    def on_top(self, value):
+        self.__dict__["top"], self.who = value, threading.current_thread().name
+
+
+pinned, todo = PinWindow(), queue.Queue()
+pinned.native = types.SimpleNamespace(BeginInvoke=todo.put)
+sys.modules["System"] = types.SimpleNamespace(Action=lambda f: f)
+api._window = pinned
+api.set_on_top(True)
+check("the pin does not touch the window from another thread", pinned.on_top is True and pinned.who == "MainThread" and todo.qsize() == 1)
+pinned.on_top = False
+ui = threading.Thread(target=lambda: todo.get()(), name="window")
+ui.start()
+ui.join(5)
+check("the window's own thread does it", pinned.on_top is True and pinned.who == "window", str(pinned.who))
+del sys.modules["System"]
+api._window = win
+api.set_on_top(False)
 # ------------------------------------------------------------------ 1С: своя инструкция, без кнопок действий
 r = api.save_settings({"program": "1c"})
 check("program saved", r.get("program") == "1c" and json.loads((WORK / "config.json").read_text("utf-8"))["program"] == "1c",
