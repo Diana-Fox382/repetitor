@@ -921,7 +921,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="card">
     <h3>Программа</h3>
     <div class="f"><label for="sProgram">Чему учит репетитор</label>
-      <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="photoshop">Adobe Photoshop</option><option value="1c">1С: Зарплата и управление персоналом</option><option value="free">Свободный режим: просто общаться</option></select>
+      <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="photoshop">Adobe Photoshop</option><option value="unity">Unity</option><option value="1c">1С: Зарплата и управление персоналом</option><option value="free">Свободный режим: просто общаться</option></select>
       <small>От этого зависит, как он объясняет и какие кнопки под ответами. В 1С нет кнопок «Сделать за меня» и «Показать мышкой»: там легко задеть настоящий учёт, поэтому репетитор только объясняет и показывает пометками. В свободном режиме можно говорить о чём угодно, а кнопка со звёздочками просто выбирает, кто отвечает: строгий, мягкий, любящий учитель или фанат.</small></div>
     <div class="f chk"><label><input type="checkbox" id="sFriendly"> Общаться нежно, как близкий друг</label>
       <small>Тёплые слова и иногда немного приятной отсебятины к месту: заметит, как быстро ты продвинулась, или какой милый получился персонаж. Объяснения остаются такими же точными.</small></div>
@@ -2289,7 +2289,7 @@ window.app = app;
 function voiceOn(){ const v = S.info.voice || {}; return S.info.voice_enabled && !['off', 'missing'].includes(v.state); }
 function applyHint(){
   const title = $('#empty h2.nofree');
-  if (title) title.textContent = S.info.program === 'photoshop' ? 'Покажи, что у тебя в Photoshop' : 'Покажи, что у тебя на экране';
+  if (title) title.textContent = S.info.program === 'photoshop' ? 'Покажи, что у тебя в Photoshop' : S.info.program === 'unity' ? 'Покажи, что у тебя в Unity' : 'Покажи, что у тебя на экране';
   const hk = S.info.hotkey_display || 'F9', vhk = S.info.voice_hotkey_display || 'F10';
   document.querySelectorAll('[data-hotkey]').forEach(e => e.textContent = hk);
   document.querySelectorAll('[data-vhotkey]').forEach(e => e.textContent = vhk);
@@ -2469,7 +2469,7 @@ async function openSettings(connectionsFirst = false, place = ''){  // place: р
   }
 }
 const THEMES = ['classic', 'glass', 'soft', 'soft-mint', 'clay', 'sis'];
-const PROGRAMS = ['illustrator', 'photoshop', '1c', 'free'];
+const PROGRAMS = ['illustrator', 'photoshop', 'unity', '1c', 'free'];
 // клетка пиксельной темы: целое число точек экрана при любом масштабе Windows, иначе пиксели расплываются
 function pixelGrid(){
   const r = window.devicePixelRatio || 1, st = document.documentElement.style;
@@ -2905,7 +2905,7 @@ async function openHistory(){
     const row = document.createElement('div'); row.className = 'hitem' + (it.current ? ' cur' : ''); row.dataset.id = it.id;
     row.innerHTML = '<div class="hx"><div class="ht"></div><div class="hm"></div></div>';
     row.querySelector('.ht').textContent = it.title || 'Разговор';
-    const prog = it.kind === 'file' ? 'о файлах' : it.kind === 'translate' ? 'переводчик' : {photoshop: 'Photoshop', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
+    const prog = it.kind === 'file' ? 'о файлах' : it.kind === 'translate' ? 'переводчик' : {photoshop: 'Photoshop', unity: 'Unity', '1c': '1С', free: 'свободный режим'}[it.program] || 'Illustrator';
     row.querySelector('.hm').textContent = whenText(it.updated) + ' · ' + plural(it.count, 'сообщение', 'сообщения', 'сообщений')
       + (it.images ? ' · ' + (it.kind === 'file' || it.kind === 'translate' ? plural(it.images, 'картинка', 'картинки', 'картинок') : plural(it.images, 'снимок', 'снимка', 'снимков')) : '') + ' · ' + prog + (it.current ? ' · открыт сейчас' : '');
     const del = actsEl(['del'], false).firstChild; del.title = 'Удалить этот разговор'; row.appendChild(del);
@@ -4221,18 +4221,22 @@ const RATE = {
   strict: {emoji: '🧐', title: 'Строгий учитель', title_f: 'Строгая учительница',
     illustrator: 'Покажет, что сильнее всего влияет на рисунок и с чего начать правку.',
     photoshop: 'Скажет, что мешает читать работу и с какого слоя начать правку.',
+    unity: 'Скажет, что мешает игре или сцене сильнее всего и с чего начать.',
     '1c': 'Проверка по делу: что пропущено и что выглядит подозрительно. С пометками.'},
   soft: {emoji: '🌿', title: 'Мягкий учитель', title_f: 'Мягкая учительница',
     illustrator: 'Сначала что получилось хорошо, потом что поправить.',
     photoshop: 'Отметит, где удались свет и цвет, потом подскажет, что поправить.',
+    unity: 'Сначала что уже работает, потом что поправить на сцене или в коде.',
     '1c': 'Сначала что сделано хорошо, потом что стоит проверить.'},
   loving: {emoji: '💗', title: 'Любящий учитель', title_f: 'Любящая учительница',
     illustrator: 'Много тепла и похвалы, а потом бережные советы.',
     photoshop: 'Похвалит за находки и бережно подскажет, как их подчеркнуть.',
+    unity: 'Порадуется каждому шагу и бережно подскажет следующий.',
     '1c': 'Много тепла и похвалы, а потом бережные подсказки.'},
   fan: {emoji: '🤩', title: 'Фанат', title_f: 'Фанатка',
     illustrator: 'Восторг от каждой детали, чтобы хотелось рисовать дальше.',
     photoshop: 'Порадуется удачным деталям, фактурам и настроению работы.',
+    unity: 'Первым захочет поиграть. Восторг от находок, а про ошибку скажет честно.',
     '1c': 'Замечает удачные детали и поддерживает. Скажет, если увидит важную ошибку.'},
 };
 // свободный режим: роли как стиль общения в чате, без оценки работы

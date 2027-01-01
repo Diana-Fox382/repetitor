@@ -147,6 +147,19 @@ _TERMS = {
     "graphic": "график", "styles": "стайлз", "style": "стайл", "character": "кэрэктер",
     "paragraph": "параграф", "opacity": "опасити", "transparency": "транспаренси",
     "blending": "блендинг", "multiply": "малтиплай", "screen": "скрин", "overlay": "оверлей",
+    "unity": "юнити", "hierarchy": "хайрарки", "inspector": "инспектор", "console": "консоль", "project": "проджект",
+    "scene": "син", "game": "гейм", "play": "плей", "pause": "поз", "component": "компонент", "components": "компонентс",
+    "gameobject": "геймобджект", "rigidbody": "риджидбоди", "collider": "коллайдер", "trigger": "триггер", "is": "из",
+    "prefab": "префаб", "asset": "ассет", "assets": "ассетс", "package": "пэкидж", "manager": "менеджер",
+    "build": "билд", "animator": "аниматор", "animation": "анимейшн", "controller": "контроллер", "canvas": "канвас",
+    "camera": "камера", "main": "мейн", "light": "лайт", "directional": "дирекшнл", "cube": "кьюб", "sphere": "сфиа",
+    "plane": "плейн", "position": "позишн", "rotation": "ротейшн", "mass": "масс", "gravity": "грэвити", "use": "юз",
+    "script": "скрипт", "create": "криэйт", "empty": "эмпти", "start": "старт", "update": "апдейт", "input": "инпут",
+    "system": "систем", "physics": "физикс", "box": "бокс", "capsule": "капсул", "sprite": "спрайт", "renderer": "рендерер",
+    "material": "матириал", "shader": "шейдер", "cinemachine": "синемашин", "player": "плеер", "sorting": "сортинг",
+    "order": "ордер", "tag": "тэг", "static": "стэтик", "button": "баттон", "event": "ивент", "youtube": "ютуб",
+    "enter": "энтер", "exit": "экзит", "null": "нал", "reference": "референс", "exception": "эксепшн", "fixed": "фиксд",
+    "collision": "коллижн", "time": "тайм", "delta": "дельта", "get": "гет", "set": "сет", "private": "прайват",
 }
 _DIGRAPHS = [("sh", "ш"), ("ch", "ч"), ("th", "с"), ("ph", "ф"), ("oo", "у"), ("ee", "и"),
              ("ea", "и"), ("ou", "ау"), ("ck", "к"), ("qu", "кв"), ("wh", "в"), ("ay", "эй"),
@@ -165,6 +178,7 @@ _RU_ABBR = {
 }
 _RU_ABBR_RE = re.compile(r"(?<![А-ЯЁа-яё])(" + "|".join(sorted(_RU_ABBR, key=len, reverse=True)) + r")(?![А-ЯЁа-яё])")
 _ONE_C_RE = re.compile(r"(?<!\w)1\s?[СC](?!\w)")
+_SHARP_RE = re.compile(r"(?<!\w)[СC]#(?!\w)")
 
 
 def _number_words(num: str) -> str:
@@ -181,6 +195,9 @@ def _translit_word(word: str) -> str:
     low = word.lower()
     if low in _TERMS:
         return _TERMS[low]
+    parts = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", word).split()
+    if len(parts) > 1:  # OnTriggerEnter, MeshRenderer: имена из кода читаем по словам
+        return " ".join(map(_translit_word, parts))
     if word.isupper() and len(word) <= 5:  # SVG, RGB, UI: по буквам
         return " ".join(_LETTERS.get(ch, ch) for ch in low)
     out, i = [], 0
@@ -277,6 +294,7 @@ def normalize_for_tts(s: str) -> str:
         s = re.sub(pat + r"(?=\s+(?-i:[А-ЯЁA-Z])|\s*$)", rep + ".", s, flags=re.I)
         s = re.sub(pat, rep, s, flags=re.I)
     s = _ONE_C_RE.sub("один эс", s)
+    s = _SHARP_RE.sub("си шарп", s)
     s = _RU_ABBR_RE.sub(lambda m: _RU_ABBR[m.group(1)], s)
     s = _COMBO_RE.sub(_key_combo, s)
     s = _FKEY_RE.sub(lambda m: "эф " + _number_words(m.group(1)), s)

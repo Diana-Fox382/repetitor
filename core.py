@@ -60,6 +60,13 @@ PROGRAMS: dict = {
         "actions": (),  # в 1С настоящий учёт: только объяснения и пометки на экране
         "question": "Посмотри на мой экран: что здесь происходит и что мне делать дальше?",
     },
+    "unity": {
+        "title": "Unity",
+        "prompt": "prompt_unity.txt", "voice_prompt": "voice_prompt_unity.txt",
+        "friend_prompt": "friend_prompt_unity.txt", "review_subject": "review_unity.txt",
+        "actions": (),
+        "question": "Посмотри на мой экран в Unity: что здесь происходит и что мне делать дальше?",
+    },
     "free": {
         "title": "Свободный режим: просто общаться",
         "prompt": "prompt_free.txt", "voice_prompt": "voice_prompt_free.txt",
@@ -74,7 +81,7 @@ CHAT_ROLE_COMMON = "common"  # раздел chat_roles.txt с общими пр�
 
 
 # Кнопка «Оценить работу»: роли. Инструкция для модели собирается из трёх файлов:
-# общие правила (review_common.txt), предмет (review_illustrator.txt, review_photoshop.txt или review_1c.txt)
+# общие правила (review_common.txt), предмет (review_illustrator.txt, review_photoshop.txt, review_1c.txt или review_unity.txt)
 # и сама роль (review_strict.txt и так далее).
 REVIEW_MODES: dict = {
     "strict": "Строгий учитель",

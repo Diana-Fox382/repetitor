@@ -4594,7 +4594,7 @@ class Api:
             # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем;
             # к «Моему прогрессу» нужные снимки уже приложены)
             pin = ({r.id for r in start.images} if start
-                   else core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop")
+                   else core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop", "unity")
                    and not getattr(last_user, "kind", "") else None)
             if space == "translate":  # одному переводу заметки и время ни к чему, а картинки нужны поменьше
                 turns = translator.for_words(turns, int(cfg.get("keep_images_in_last_turns", 2)))
