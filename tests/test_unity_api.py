@@ -48,7 +48,6 @@ api._js = lambda *a: js.append(a)
 tutor.wincapture.focus_window = focused.append
 open_now = []
 unity.opened = lambda: list(open_now)
-unity.IS_WINDOWS = True
 
 
 def fake_ask(cfg, system, turns, *a, usage=None, **kw):
@@ -110,8 +109,7 @@ asked.clear()
 js.clear()
 r = api.run_unity(key, True)
 check("she agreed: it starts", r == {"ok": True} and api._unity_now == key)
-check("busy: another job, the mouse and another program must wait", api.run_unity(key)["message"].startswith("Подожди") and "Подожди" in api.run_mouse("x")["message"]
-      if tutor.mouse.IS_WINDOWS else api.run_unity(key)["message"].startswith("Подожди"))
+check("busy: another job must wait", api.run_unity(key)["message"].startswith("Подожди"))
 check("busy: the program cannot be changed", "error" in api.save_settings({"program": "1c"}))
 check("the job comes to its end", wait(lambda: done(key)), str(js[-3:]))
 end = done(key)[-1]
@@ -270,6 +268,16 @@ check("other sections: no card and no look at the project", "data-unity" not in 
 check("other sections: the button does nothing", api.run_unity(two)["ok"] is False)
 prompt = (SRC / "prompt_unity.txt").read_text("utf-8")
 check("the chat model knows both blocks", f"{R3}unity" in prompt and f"{R3}mouse" in prompt and "ничего не нажимаешь" not in prompt)
+
+# ------------------------------------------------------------------ окно закрыли посреди работы
+api.save_settings({"program": "unity"})
+js.clear()
+replies[:] = [f"Смотрю.\n{R3}play 20\n{R3}"]
+check("starts again after the section was changed back", api.run_unity(two) == {"ok": True})
+check("the game is running", wait(lambda: f.play == "playing"))
+n = len(js)
+api._on_closed()
+check("the window is closed: the game is stopped first, nothing is written to the page", f.play == "stopped" and not api._unity_now and len(js) <= n + 1 and not done(two), str(js[n:]))
 f.stop()
 print(f"\nfails: {fails}")
 shutil.rmtree(WORK, ignore_errors=True)

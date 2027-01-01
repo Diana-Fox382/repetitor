@@ -58,6 +58,7 @@ class FakeUnity:
         self.slow = ""              # на эту команду не отвечаем вовремя (504)
         self.entries: list[dict] = []
         self.seq = 0
+        self.cleared = 0            # она нажала Clear: записи до этой в окне Console уже не видны, а пакет их помнит
         self.session = uuid.uuid4().hex
         self.errors: list[str] = []
         self.compiled = self._scripts()
@@ -209,7 +210,9 @@ class FakeUnity:
         rank = {"log": 0, "warn": 1, "error": 2}
         since, ok = p.get("since", -1), p.get("since-session") in (None, self.session)
         got = [e for e in self.entries if rank[e["level"]] >= rank[p.get("level", "log")] and (not ok or e["seq"] > since)]
-        return self.ok({"entries": got[-p.get("tail", 100):], "cursor": self.seq, "session": self.session, "returned": len(got), "dropped": False, "reset": not ok})
+        return self.ok({"entries": got[-p.get("tail", 100):], "cursor": self.seq, "session": self.session, "returned": len(got), "dropped": False, "reset": not ok,
+                        "groundTruth": {"compilationFailed": bool(self.errors)} | {key: sum(e["level"] == lv and e["seq"] > self.cleared for e in self.entries)
+                                                                                   for lv, key in (("error", "consoleErrors"), ("warn", "consoleWarnings"), ("log", "consoleLogs"))}})
 
     def c_script_recompile(self, p):
         now = self._scripts()

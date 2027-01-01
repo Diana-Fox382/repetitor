@@ -136,6 +136,8 @@ n = len(f.pipe_errors)
 threading.Timer(0.6, lambda: setattr(f, "token", token)).start()
 check("a stale pass: waits for the new one", link.state()["playMode"] == "stopped" and len(f.pipe_errors) > n)
 f.reload(0.5)
+while f.place.exists():
+    time.sleep(0.005)
 t0 = time.monotonic()
 check("code reload is waited through", link.state()["playMode"] == "stopped" and time.monotonic() - t0 > 0.2)
 f.busy_until = time.monotonic() + 0.7
@@ -166,6 +168,12 @@ f.place.write_text(json.dumps({"pid": f.pid, "evalToken": f.token, "endpoints": 
 e = err(link.state, kind=unity.UnityError)
 check("the server is switched off in the settings: told where", e is not None and e.kind == "off" and "Project Settings" in str(e) and link.look()["status"] == "off")
 f.stop()
+was, unity.gone = unity.gone, lambda pid: True
+e = err(link.state, kind=unity.UnityError)
+check("Unity is closed meanwhile: said at once", e is not None and e.kind == "closed")
+e = err(link.wait_ready, 20, kind=unity.UnityError)
+check("Unity is closed while we wait for the package", e is not None and e.kind == "closed")
+unity.gone = was
 stop = threading.Event()
 waiting = unity.Link(pr, stop.is_set)
 threading.Timer(0.3, stop.set).start()
@@ -182,6 +190,13 @@ f.log("error", "NullReferenceException: Object reference not set", "Move.Update 
 entries, since = link.console()
 check("Console for the model: errors first, repeats together, with a place", hands.console_text(entries).splitlines()[0]
       == "  ошибка: NullReferenceException: Object reference not set (Assets/Scripts/Move.cs:12) (раз: 2)", hands.console_text(entries))
+check("Console as she sees it: errors and warnings", [e["level"] for e in link.visible()] == ["error", "error"] and [e["level"] for e in link.visible(2, "log")] == ["error", "error"] and len(link.visible(9, "log")) == 3)
+f.cleared = f.seq
+f.log("warn", "Новое")
+check("Console as she sees it: cleared is gone", [e["message"] for e in link.visible()] == ["Новое"] and len(link.console(9)[0]) == 4)
+f.entries.pop()
+entries, since = link.console()
+check("Console: a place with spaces in its name", "(Assets/My Scripts/Move it.cs:7)" in hands.console_text([{"level": "error", "message": "Плохо", "stackTrace": "Move.A () (at Assets/My Scripts/Move it.cs:7)"}]))
 check("Console: only what is new", link.console(20, "log", since)[0] == [] and link.console(20, "log", (since[0], "чужая"))[0] == [])
 (f.root / "Assets/Scripts/A.cs").write_text("class A { void B() {\n ОШИБКА } }", "utf-8")
 got = link.compile()

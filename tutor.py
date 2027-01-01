@@ -189,6 +189,7 @@ class Api:
         self._unity_lock = threading.Lock()
         self._unity_stop = threading.Event()
         self._unity_now = ""
+        self._unity_leaving = False  # окно закрыли: в карточку уже не пишем, только убираем за собой
         self._unity_cards: dict[str, dict] = {}
         self._unity_jobs: list[unityhands.Job] = []
         self._answer_gen = 0        # номер последнего начатого ответа
@@ -1524,22 +1525,26 @@ class Api:
         cfg = dict(self._cfg)
         cfg["max_tokens"] = max(int(cfg.get("max_tokens") or 0), 8192)  # скрипт целиком длиннее обычного ответа
 
+        def tell(*a) -> None:
+            if not self._unity_leaving:
+                self._js(*a)
+
         def say(n: int, text: str) -> None:
             card["log"].append({"n": n, "say": text, "steps": {}})
-            self._js("unitySay", key, n, text)
+            tell("unitySay", key, n, text)
 
         def step(n: int, i: int, text: str, state: str, code: str = "") -> None:
             s = {"text": text, "state": state, "code": code[:6000]}
             if card["log"]:
                 card["log"][-1]["steps"][i] = s
-            self._js("unityStep", key, n, i, s)
+            tell("unityStep", key, n, i, s)
 
         def ask(turns: list) -> tuple[str, bool]:
             usage: dict = {}
             prompt = (APP_DIR / "unity_hands_prompt.txt").read_text("utf-8")
             try:
                 return core.ask(cfg, prompt, turns, should_stop=self._unity_stop.is_set, usage=usage,
-                                on_retry=lambda i, n: self._js("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…"))
+                                on_retry=lambda i, n: tell("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…"))
             finally:
                 rec = spend.record(usage, cfg)
                 self._ledger.add(rec, kind="unity")
@@ -1589,7 +1594,8 @@ class Api:
             turn.data = (turn.data or {}) | {"unity": deed | {"task": task, "ok": ok}}
             self._save_where(conv)
         log.info("unity job: ok=%s rounds=%s files=%s", ok, job.rounds if job else 0, len(end["files"]))
-        self._js("unityDone", key, ok, summary, end)
+        if not self._unity_leaving:
+            self._js("unityDone", key, ok, summary, end)
 
     def _save_where(self, conv) -> None:
         """Сохраняет тот разговор, где это произошло: открыть за это время могли и другой."""
@@ -5587,10 +5593,6 @@ class Api:
             self._started.set()
 
     def _on_closing(self) -> None:
-        self._unity_stop.set()
-        end = time.monotonic() + 4  # помощник в Unity успеет остановить игру, которую запустил
-        while self._unity_now and time.monotonic() < end:
-            time.sleep(0.05)
         self._eye.hide()
         self._save_chat()
         self._pomo.close()
@@ -5604,6 +5606,11 @@ class Api:
             log.exception("save window state")
 
     def _on_closed(self) -> None:
+        self._unity_leaving = True
+        self._unity_stop.set()
+        end = time.monotonic() + 5  # помощник в Unity успеет остановить игру, которую запустил
+        while self._unity_now and time.monotonic() < end:
+            time.sleep(0.05)
         for sw in self._swipers.values():
             sw.close()
         self._setup_stop.set()
