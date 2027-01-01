@@ -64,10 +64,10 @@ class FakeUnity:
         self.compiled = self._scripts()
         self.job = None             # идёт сборка: {"id", "until", "errors"}
         self.groups = [0]           # Undo: номера групп
-        self.undo: list[tuple[int, list[str], list[str]]] = []  # (группа, сцена до, что сделано)
+        self.undo: list[tuple[int, list[str], str]] = []  # (группа, сцена до, название)
+        self.at = "Assets/Scenes/SampleScene.unity"
         self.open_step = None
-        self.jobs: dict[str, dict] = {}     # SessionState: что Unity помнит о каждом деле (names, group, next, deeds)
-        self.deeds = 0
+        self.jobs: dict[str, dict] = {}     # SessionState: что Unity помнит о каждом деле (scene, names, group, base, ours)
         self.bin: list[str] = []
         self.calls: list[tuple[str, dict]] = []
         self.evals: list[str] = []
@@ -311,13 +311,14 @@ class FakeUnity:
         return self.ok((f"{m[1]}: включён" if m[1] in self.scene or m[1].startswith("Assets/") else f"Объекта «{m[1]}» в сцене нет.") if m else "ничего")
 
     def _hands(self, code: str, last: str):
-        m = re.search(r'R\.Open\("(\w+)"\)', last)
+        m = re.search(r'R\.Open\("(\w+)", "([^"]*)"\)', last)
         if m:
-            self.jobs[m[1]] = {"names": list(self.scene), "group": -1}
-            return self.ok({"playing": False})
+            copies = self._copies(m[2])
+            self.jobs[m[1]] = {"scene": self.at, "names": [], "group": -1, "base": 0, "ours": 0}
+            return self.ok({"copies": copies})
         if "return R.End(" in last:
             return self._end("true" in last)
-        m = re.search(r'R\.Back\("(\w+)", (true|false), "(\w*)"\)', last)
+        m = re.search(r'R\.Back\("(\w+)", (true|false), "([^"]*)"\)', last)
         if m:
             return self._back(m[1], m[2] == "true", m[3])
         m = re.search(r"R\.Bin\((.*)\);$", last)
@@ -337,10 +338,12 @@ class FakeUnity:
         if "//@ cs" in mine:
             n = head + mine[:mine.index("//@ cs")].count("\n") + 1
             return self.bad(f"COMPILATION_ERROR: 1 error\nline {n}, col 7: error CS1002: ; expected")
+        mem = self.jobs.setdefault(job, {"scene": self.at, "names": [], "group": -1, "base": 0, "ours": 0})
+        if self._astray(mem):
+            return self.bad("RUNTIME_EXCEPTION: Exception: Repetitor.Astray\n  at Submission#0+R.Begin (System.String title, System.String job) [0x00015] in eval.cs:251")
         self.groups.append(self.groups[-1] + 1)
-        mem = self.jobs.setdefault(job, {"names": [], "group": -1})
-        mem["group"] = self.groups[-1] if mem["group"] < 0 else mem["group"]
-        self._mark(job)
+        if mem["group"] < 0:
+            mem |= {"group": self.groups[-1], "base": len(self.undo), "names": list(self.scene)}
         step = self.open_step = {"job": job, "group": self.groups[-1], "scene": list(self.scene), "said": [], "made": [], "changed": [], "title": title}
         for what, arg in re.findall(r"//@ (\w+) ?(.*)", mine):
             if what == "make":
@@ -361,6 +364,8 @@ class FakeUnity:
                 for x in (f, f.parent):
                     if not x.with_name(x.name + ".meta").exists() and x.name != "Assets":
                         x.with_name(x.name + ".meta").write_text(f"guid: {uuid.uuid4().hex}\n", "utf-8")
+            elif what == "hers":  # в эту секунду она сохранила свой скрипт
+                (self.root / arg).write_text("class Hers { int now; }\n", "utf-8")
             elif what == "move":
                 a, b = arg.split(" -> ")
                 (self.root / a).rename(self.root / b)
@@ -386,18 +391,22 @@ class FakeUnity:
         s, self.open_step = self.open_step, None
         if not s:
             return self.ok(None)
+        mem = self.jobs[s["job"]]
         if broken:
             self.scene = s["scene"]
+            mem["group"] = -1 if mem["group"] == s["group"] else mem["group"]
         else:
-            self.undo.append((s["group"], s["scene"], s["made"]))
-            self.deeds += 1
+            self.undo.append((s["group"], s["scene"], s["title"]))
             self.dirty = True
         self.groups.append(self.groups[-1] + 1)
-        self._mark(s["job"])
+        mem["ours"] = self._ours(mem)
         return self.ok({"said": s["said"], "made": s["made"], "changed": s["changed"], "gone": [], "odd": []})
 
-    def _mark(self, job: str) -> None:
-        self.jobs[job] |= {"next": self.groups[-1], "deeds": self.deeds}
+    def _ours(self, mem: dict) -> int:
+        return sum(name.startswith("Репетитор") for _, _, name in self.undo[mem["base"]:])
+
+    def _astray(self, mem: dict) -> bool:
+        return not self._ours(mem) if mem["ours"] else mem["scene"] != self.at
 
     def click(self) -> None:
         """Она щёлкнула по объекту: счётчик шагов вырос, а правок нет."""
@@ -406,38 +415,46 @@ class FakeUnity:
     def edit(self, name: str) -> None:
         """Она сама что-то поменяла в сцене."""
         self.groups.append(self.groups[-1] + 1)
-        self.undo.append((self.groups[-1], list(self.scene), [name]))
+        self.undo.append((self.groups[-1], list(self.scene), f"Create {name}"))
         self.scene.append(name)
-        self.deeds += 1
+
+    def open_scene(self, path: str, scene: list[str]) -> None:
+        """Она открыла другую сцену: Undo при этом стирается."""
+        self.at, self.scene, self.undo = path, list(scene), []
 
     def restart(self) -> None:
         """Unity закрыли и открыли: прошлых отмен в ней больше нет."""
-        self.jobs, self.undo, self.groups, self.deeds = {}, [], [0], 0
+        self.jobs, self.undo, self.groups = {}, [], [0]
         self.token, self.pid = secrets.token_hex(8), self.pid + 1
 
-    def _back(self, job: str, sure: bool, before: str):
+    def _copies(self, folder: str) -> list[str]:
+        file = f"{folder}/{Path(self.at).stem}.unity"
+        (self.root / file).write_text("%YAML\n" + "".join(f"  m_Name: {n}\n" for n in self.scene), "utf-8")
+        return [file]
+
+    def _back(self, job: str, sure: bool, copies: str):
         if self.play != "stopped":
             return self.ok({"state": "playing"})
-        mem = self.jobs.pop(job, None)
+        mem = self.jobs.get(job)
         if not mem:
             return self.ok({"state": "lost"})
         group = mem["group"]
         if group < 0:
-            return self.ok({"state": "ok", "extra": [], "lost": []})
-        if self.groups[-1] > mem["next"] and self.deeds > mem["deeds"] and not sure:
-            self.jobs[job] = mem
-            return self.ok({"state": "later"})
+            return self.ok({"state": "ok"})
+        if self._astray(mem):
+            return self.ok({"state": "lost"})
+        hers = [name for _, _, name in self.undo[mem["base"]:] if not name.startswith("Репетитор")]
+        if hers and not sure:
+            return self.ok({"state": "later", "hers": hers})
         for g, scene, _ in reversed(self.undo):
             if g >= group:
                 self.scene = list(scene)
-        self.deeds -= sum(g >= group for g, *_ in self.undo)
         self.undo = [u for u in self.undo if u[0] < group]
         self.groups.append(self.groups[-1] + 1)
-        if before:
-            self._mark(before)
+        del self.jobs[job]
         was, now = list(mem["names"]), list(self.scene)
         for n in list(now):
             if n in was:
                 was.remove(n)
                 now.remove(n)
-        return self.ok({"state": "ok", "extra": now, "lost": was})
+        return self.ok({"state": "ok", "extra": now, "lost": was, "copies": self._copies(copies)})

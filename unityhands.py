@@ -32,11 +32,12 @@ log = logging.getLogger("tutor")
 
 ROUNDS = 25             # больше ответов модели на одно дело не просим
 LOOK = 6000             # знаков в ответе на «посмотри»
-FILE = 16_000           # знаков файла, которые видит модель
+FILE = 30_000           # знаков файла, которые видит модель
 PLAY = (1, 20)          # сколько секунд может идти проверка игры
 COPY = 2 * 1024 * 1024  # файлы крупнее (текстуры, звуки) заранее не копируем: код их и не меняет
 COPY_ALL, COPY_TIME = 500 * 1024 * 1024, 45  # и не больше стольких байт и секунд: сначала скрипты, потом остальное
 KEEP_JOBS = 5           # столько последних копий остаётся в проекте
+ASTRAY = "Repetitor.Astray"  # так R.Begin говорит, что сцена уже другая
 
 # В каких файлах лежат настройки и тексты: их копия нужна, чтобы вернуть как было
 SMALL = {".cs", ".txt", ".md", ".json", ".xml", ".csv", ".yaml", ".uxml", ".uss", ".tss", ".shader", ".hlsl", ".cginc", ".compute",
@@ -64,6 +65,8 @@ class Files:
         self.folders: list[str] = []        # новые папки
         self.no_copy: set[str] = set()      # поменялось, а прежней копии нет: вернуть нечем
         self.late: dict[str, str] = {}      # скопировано позже, перед самой записью: путь -> имя копии
+        self.wrote: dict[str, str] = {}     # скрипты и тексты, которые написали мы: отпечаток того, что записали
+        self.mixed: set[str] = set()        # а эти она правила поверх нашего, и потом мы ещё раз: чьё там что, не разделить
         self._thread = None
 
     # -------------------------------------------------- до начала
@@ -130,6 +133,14 @@ class Files:
         if self._thread:
             self._thread.join()
 
+    def corner(self, name: str) -> str:
+        """Папка рядом с копиями, путь от папки проекта. Пусто, если её не создать."""
+        try:
+            (self.keep / name).mkdir(parents=True, exist_ok=True)
+            return (self.keep / name).relative_to(self.root).as_posix()
+        except (OSError, ValueError):
+            return ""
+
     def before(self, rel: str) -> bytes | None:
         """Каким файл был до начала, если копия есть."""
         if rel in self.late:
@@ -158,9 +169,10 @@ class Files:
             raise CommandError(f"файл {rel}: эта папка на самом деле лежит вне проекта.")
         return rel
 
-    def read(self, rel: str, most: int = FILE) -> str:
+    def read(self, rel: str, most: int = FILE) -> tuple[str, str]:
+        """Текст файла и его отпечаток. Отпечаток пустой, если файл не поместился целиком."""
         try:
-            raw = (self.root / rel).read_bytes()[:most * 4]
+            raw = (self.root / rel).read_bytes()
         except OSError as e:
             raise CommandError(f"файл {rel}: {'такого файла нет' if isinstance(e, FileNotFoundError) else 'не читается'}.") from e
         for enc in ("utf-8-sig", "cp1251"):
@@ -169,33 +181,44 @@ class Files:
                 break
             except UnicodeDecodeError:
                 continue
-        return text if len(text) <= most else text[:most] + f"\n… дальше ещё около {len(text) - most} знаков"
+        if len(text) <= most:
+            return text, hashlib.sha1(raw).hexdigest()
+        return text[:most] + f"\n… дальше ещё {len(text) - most} знаков. Файл виден не целиком, поэтому переписать его нельзя.", ""
 
     def write(self, rel: str, text: str) -> bool:
         """Пишет файл и запоминает, чем он был. True, если файл новый."""
         full = self.root / rel
         was = full.is_file()
-        crlf = not was or b"\r\n" in full.read_bytes()[:65536]
-        if was and rel not in self.made and rel not in self.changed and self.before(rel) is None:  # появился уже после общей копии
+        old = full.read_bytes() if was else b""
+        crlf = not was or b"\r\n" in old[:65536]
+        if was and rel in self.wrote and hashlib.sha1(old).hexdigest() != self.wrote[rel]:
+            self.mixed.add(rel)
+        if was and rel not in self.made and rel not in self.changed and self.before(rel) != old:  # появился или поменялся уже после общей копии
             self.keep.mkdir(parents=True, exist_ok=True)
             name = f"late-{len(self.late)}"
-            (self.keep / name).write_bytes(full.read_bytes())
+            (self.keep / name).write_bytes(old)
             self.late[rel] = name
         for d in reversed([p for p in full.relative_to(self.root).parents if p.parts and not (self.root / p).is_dir()]):
             (self.root / d).mkdir()
             self.folders.append(d.as_posix())
         body = text.replace("\r\n", "\n").rstrip("\n") + "\n"
+        raw = (body.replace("\n", "\r\n") if crlf else body).encode("utf-8")
         tmp = full.with_name(full.name + ".repetitor~")  # файлы с «~» на конце Unity не замечает
-        tmp.write_bytes((body.replace("\n", "\r\n") if crlf else body).encode("utf-8"))
+        tmp.write_bytes(raw)
         os.replace(tmp, full)
+        self.wrote[rel] = hashlib.sha1(raw).hexdigest()
         if not was:
             self.made[rel] = ""
         elif rel not in self.made:
             self.changed[rel] = ""
         return not was
 
-    def noted(self, was: dict, now: dict) -> list[str]:
-        """Что поменялось на диске за один шаг (was и now: списки файлов до и после). Возвращает новые файлы."""
+    def noted(self, was: dict, now: dict, package: bool = False) -> list[str]:
+        """Что поменялось на диске за один шаг (was и now: списки файлов до и после). Возвращает новые файлы. Скрипты и тексты
+        пишем только мы сами через write(): если во время шага поменялся такой файл, его сохранила она. package: шаг ставил пакет,
+        это долго, и за это время она могла поправить в Assets что угодно."""
+        def text(p: str) -> bool:
+            return p.startswith("Assets/") and Path(p).suffix.lower() in WRITES
         new, gone = [p for p in now if p not in was], [p for p in was if p not in now]
         if gone:  # переехавший файл узнаём по номеру из его .meta: он остаётся тем же
             def guid(raw: bytes | None) -> str:
@@ -214,6 +237,8 @@ class Files:
                     self.moved[p[:-5]] = to
                 elif to:
                     self.made[to] = self.made.pop(p[:-5])
+                if to and p[:-5] in self.wrote:
+                    self.wrote[to] = self.wrote.pop(p[:-5])
         arrived = set(self.moved.values())
         fresh = []
         for p in new:
@@ -223,12 +248,12 @@ class Files:
             if p.endswith(".meta"):
                 if (self.root / base).is_dir() and base not in self.folders:
                     self.folders.append(base)
-            elif p not in self.made:
+            elif p not in self.made and Path(p).suffix.lower() not in CODE and not (package and text(p)):
                 self.made[p] = ""
                 fresh.append(p)
         home = {to: at for at, to in self.moved.items()}  # переехавший и поправленный файл помним под прежним именем
         for p in now:
-            if p in was and was[p] != now[p] and p not in self.made and home.get(p, p) not in self.changed:
+            if p in was and was[p] != now[p] and p not in self.made and home.get(p, p) not in self.changed and not text(p) and not (package and p.startswith("Assets/")):
                 self.changed[home.get(p, p)] = ""
                 if self.before(home.get(p, p)) is None:
                     self.no_copy.add(p)
@@ -236,24 +261,26 @@ class Files:
 
     # -------------------------------------------------- после
 
-    def _mark(self, rel: str) -> str:
+    def mark(self, rel: str) -> str:
+        """Отпечаток файла сейчас, на прежнем он месте или переехал. Пусто, если его нет."""
         try:
             return hashlib.sha1((self.root / self.moved.get(rel, rel)).read_bytes()).hexdigest()
         except OSError:
             return ""
 
     def finish(self) -> None:
-        """Дело закончено: запоминаем, какими файлы остались. Поменяет их она, трогать их будет нельзя."""
+        """Дело закончено: запоминаем, какими файлы остались. Поменяет их она, трогать их будет нельзя. Свои скрипты помним
+        с самой записи: поправить их она могла и раньше, пока мы работали дальше."""
         for d in (self.made, self.changed):
             for rel in list(d):
-                d[rel] = self._mark(rel)
+                d[rel] = self.wrote.get(self.moved.get(rel, rel)) or self.mark(rel)
         same = [p for p in self.changed if p not in self.no_copy and (b := self.before(p)) is not None and hashlib.sha1(b).hexdigest() == self.changed[p]]
         for p in same:  # поменяли и сами же вернули: в отчёте это лишнее
             del self.changed[p]
 
     def hers(self) -> list[str]:
-        """Что из этого она поправила уже после нас."""
-        return [p for d in (self.made, self.changed) for p, mark in d.items() if (now := self._mark(p)) and mark and now != mark]
+        """Что из этого правила и она: такие файлы возвращать нельзя."""
+        return [p for d in (self.made, self.changed) for p, mark in d.items() if p in self.mixed or ((now := self.mark(p)) and mark and now != mark)]
 
     def restore(self, skip: set[str]) -> list[str]:
         """Возвращает прежнее содержимое изменённых файлов. Список: что вернуть не вышло."""
@@ -415,10 +442,11 @@ class Job:
     shot: object = None         # последняя картинка игры: покажем её в карточке
     view: tuple | None = None
     _dirty: bool = False        # есть новые скрипты, которые Unity ещё не собрала
-    _seen: set = field(default_factory=set)   # файлы, которые модель уже читала: остальные поверх не пишем
+    _seen: dict = field(default_factory=dict)  # файлы, которые модель читала, и какими они были: остальные поверх не пишем
     _tick: bool = True
     _playing: bool = False      # игру запустили мы, и она ещё идёт
     _names: dict = field(default_factory=dict)
+    copies: list = field(default_factory=list)  # копии сцен, какими они были до начала: пути от папки проекта
 
     def __post_init__(self):
         self.files = self.files or Files(self.link.project.path)
@@ -468,9 +496,9 @@ class Job:
         self._tick = bool(st.get("autoTick"))
         if not self._tick:  # пока она смотрит сюда, Unity в фоне засыпает: просим её не спать
             self._quiet("editor set_auto_tick", {"enabled": True})
-        self.link.eval(unity.code_of("hands.cs") + f'\nreturn R.Open("{self.key}");', 60)
+        r = self.link.eval(unity.code_of("hands.cs") + f"\nreturn R.Open({unity.literal(self.key)}, {unity.literal(self.files.corner('before'))});", 90) or {}
+        self.copies = [c for c in r.get("copies") or [] if (self.files.root / c).is_file()]
         self.files.start()
-        self.dirty_scene = bool(st.get("sceneDirty"))
 
     def _close(self) -> None:
         if self._playing:
@@ -606,8 +634,8 @@ class Job:
             rel = self.files.place(arg)
             if Path(rel).suffix.lower() not in READS:
                 return self._see(f"Look.File({unity.literal(rel)})")
-            self._seen.add(rel)
-            return self.files.read(rel)
+            text, self._seen[rel] = self.files.read(rel)
+            return text
         if word == "find" and arg:
             return self._search(arg)
         raise CommandError(f"непонятно, на что посмотреть: «{word} {arg}». Можно: scene, object имя, selected, console, files папка, file путь, "
@@ -654,8 +682,15 @@ class Job:
             raise CommandError(f"файл не записан. Такие файлы ({ext or 'без расширения'}) текстом не пишем, создай его в редакторе блоком run.")
         if len(body) > 200_000:
             raise CommandError("файл не записан: слишком длинный.")
-        if (self.files.root / rel).is_file() and rel not in self._seen and rel not in self.files.made:
-            raise CommandError(f"файл не записан: {rel} уже есть в проекте. Сначала прочитай его (look, строка «file {rel}») и сохрани то, что в нём нужно.")
+        if (self.files.root / rel).is_file():
+            seen = self._seen.get(rel)
+            if seen is None and rel not in self.files.made:
+                raise CommandError(f"файл не записан: {rel} уже есть в проекте. Сначала прочитай его (look, строка «file {rel}») и сохрани то, что в нём нужно.")
+            if seen == "":
+                raise CommandError(f"файл не записан: {rel} слишком длинный, целиком ты его не видишь, и остальное пропало бы. Сделай отдельный скрипт "
+                                   "или закончи и объясни ей, что в нём поменять.")
+            if seen and seen != self.files.mark(rel):
+                raise CommandError(f"файл не записан: за это время {rel} поменяли, скорее всего она сама. Прочитай его ещё раз и сохрани то, что в нём нового.")
         if ext == ".cs":
             bad = unity.danger(body, run=False)
             code = unity.bare(body)
@@ -667,7 +702,7 @@ class Job:
             if bad:
                 raise CommandError("файл не записан. " + bad)
         new = self.files.write(rel, body)
-        self._seen.add(rel)
+        self._seen[rel] = self.files.wrote[rel]
         self._dirty = self._dirty or ext in CODE
         return "создан." if new else "обновлён."
 
@@ -684,14 +719,18 @@ class Job:
         was, (_, since) = self.files.list(), self.link.console(1)
         full, before = unity.step_code(s.body, "Репетитор: " + cut(s.arg or "правка", 60), self.key)
         fail, value = None, None
-        self.scene = True
+        had, self.scene = self.scene, True  # связь может оборваться и посреди шага
         try:
             value = self.link.eval(full, 60)
         except CommandError as e:
             fail = unity.own_lines(str(e), before)
-            if e.code == "COMPILATION_ERROR" or "COMPILATION_ERROR" in fail[:60]:
+            if e.code == "COMPILATION_ERROR" or "COMPILATION_ERROR" in fail[:60] or ASTRAY in fail:
+                self.scene = had
+                self._astray(fail)
                 raise CommandError("код не запущен, в нём ошибки:\n" + cut(fail.replace("COMPILATION_ERROR:", "").strip(), 2500)) from e
         out = self.calm.eval(unity.end_code(fail is not None), 60) or {}  # и после падения: записать в Undo или вернуть, как было
+        if fail is not None:
+            self.scene = had
         fresh = self.files.noted(was, self.files.list())
         entries, _ = self.link.console(40, "log", since)
         seen = console_text(entries)
@@ -713,6 +752,12 @@ class Job:
         if seen:
             said.append("Console:\n" + seen)
         return "\n  ".join(said)
+
+    @staticmethod
+    def _astray(fail: str) -> None:
+        """Сцены, с которой работали, больше нет (так говорит R.Begin): дальше правки легли бы не туда."""
+        if ASTRAY in fail:
+            raise UnityError("В Unity открыли другую сцену или отменили мои правки, поэтому дальше не продолжаю.", "scene")
 
     def _bin(self, files: list[str], moves: dict[str, str]) -> list[str]:
         """Новые файлы в корзину, переехавшие на прежние места. Возвращает, что не вышло."""
@@ -829,13 +874,19 @@ class Job:
             return cut(json.dumps(self.link.call(name, params, 60), ensure_ascii=False), LOOK)
         self._still()
         was = self.files.list()
-        self.link.eval(unity.step_code("", "Репетитор: " + name, self.key)[0], 60)
-        self.scene = True
+        try:
+            self.link.eval(unity.step_code("", "Репетитор: " + name, self.key)[0], 60)
+        except CommandError as e:
+            self._astray(str(e))
+            raise
+        had, self.scene = self.scene, True
         try:
             r, fail = self.link.call(name, params, 120), ""
         except CommandError as e:
             r, fail = None, str(e)
         self.calm.eval(unity.end_code(bool(fail)), 60)
+        if fail:
+            self.scene = had
         fresh = self.files.noted(was, self.files.list())
         if fail:
             raise CommandError("не выполнено: " + cut(fail, 1200))
@@ -863,7 +914,7 @@ class Job:
         if st["status"] == "failed":
             raise CommandError("пакет не поставлен: " + cut(st.get("error") or st.get("message"), 500))
         errors = self._build()
-        self.files.noted(was, self.files.list())
+        self.files.noted(was, self.files.list(), package=True)
         return f"пакет {name} стоит." + (" Но в скриптах теперь ошибки: " + self._errors(errors) if errors else "")
 
 
@@ -875,28 +926,39 @@ def _bin(link: unity.Link, files: list[str], moves: dict[str, str]) -> list[str]
     return [str(x) for x in r or []]
 
 
-def undo(job: Job, project: unity.Project, sure: bool = False, before: str = "") -> dict:
+def undo(job: Job, project: unity.Project, sure: bool = False) -> dict:
     """Отменяет дело: правки сцены через Undo самой Unity, файлы из копии, новые файлы в корзину.
-    {"confirm": вопрос}, если заодно отменится и то, что делали после; sure: она уже согласилась. before: прошлое дело в этом проекте."""
+    {"confirm": вопрос}, если заодно отменится и то, что за это время сделала она сама; sure: она уже согласилась."""
     link, files = unity.Link(project), job.files
     st = link.state()
     if st.get("playMode") != "stopped":
         return {"ok": False, "message": "В Unity запущена игра. Останови её и нажми ещё раз."}
     said, hers = [], files.hers()
+    copy = next((c for c in job.copies if (files.root / c).is_file()), "")
+    spare = f"Копия сцены, какой она была до начала, лежит в папке проекта: {copy}. Её можно перетащить из Проводника в окно Project и открыть." if copy else ""
     if job.scene:
-        r = link.eval(unity.code_of("hands.cs") + f"\nreturn R.Back({unity.literal(job.key)}, {'true' if sure else 'false'}, {unity.literal(before)});", 60) or {}
+        r = link.eval(unity.code_of("hands.cs") + f"\nreturn R.Back({unity.literal(job.key)}, {'true' if sure else 'false'}, {unity.literal(files.corner('after'))});", 90) or {}
         if r.get("state") == "playing":
             return {"ok": False, "message": "В Unity запущена игра. Останови её и нажми ещё раз."}
         if r.get("state") == "later":
-            return {"ok": False, "confirm": "После этого в Unity уже что-то меняли. Если вернуть как было, отменится и это. Вернуть?"}
+            what = cut(", ".join(map(str, r.get("hers") or [])), 160)
+            return {"ok": False, "confirm": f"За это время в Unity меняли и другое{f' ({what})' if what else ''}. Если вернуть как было, отменится и это. Вернуть?"}
         if r.get("state") == "lost":
+            why = ("Правки в сцене отменить уже нельзя: Unity их больше не помнит. Так бывает, если открыть другую сцену, запустить Unity "
+                   "заново или самой отменить их через Ctrl+Z. " + spare).strip()
+            if not (files.made or files.changed or files.moved):
+                return {"ok": False, "message": why}
             if not sure:
-                return {"ok": False, "confirm": "Unity с тех пор запускали заново, поэтому сцену отменить уже нельзя: остались только файлы. Вернуть файлы?"}
-            said.append("Сцену отменить нельзя: Unity запускали заново.")
+                return {"ok": False, "confirm": why + " Вернуть только файлы?"}
+            said.append(f"Правки в сцене отменить нельзя: Unity их больше не помнит. {spare}".strip())
         if r.get("extra"):
             said.append("В сцене осталось: " + cut(", ".join(r["extra"]), 300) + ".")
         if r.get("lost"):
             said.append("В сцене не хватает: " + cut(", ".join(r["lost"]), 300) + ".")
+        if (r.get("extra") or r.get("lost")) and spare:
+            said.append(spare)
+        for was, now in zip(job.copies, r.get("copies") or []):
+            log.info("unity undo: %s", _differ(files.root / was, files.root / now))
     odd, trash = [], [p for p in files.made if p not in hers]
     trash += files.empty_folders(set(trash))
     if trash or files.moved:
@@ -907,7 +969,7 @@ def undo(job: Job, project: unity.Project, sure: bool = False, before: str = "")
         link.call("package resolve", timeout=120)
     errors = link.compile()
     if hers:
-        said.append("Эти файлы менялись уже после меня, их не трогаю: " + cut(", ".join(hers), 300) + ".")
+        said.append("Эти файлы ты тоже правила, поэтому их не трогаю: " + cut(", ".join(hers), 300) + ".")
     if odd:
         said.append("Вернуть не вышло: " + cut(", ".join(map(str, odd)), 300) + ".")
     if any(p.startswith("ProjectSettings/") for p in files.changed):
@@ -915,6 +977,19 @@ def undo(job: Job, project: unity.Project, sure: bool = False, before: str = "")
     if errors:
         said.append("В скриптах сейчас есть ошибки, посмотри Console.")
     return {"ok": True, "message": "Всё снова как было." if not said else "Отменено. " + " ".join(said)}
+
+
+def _differ(was: Path, now: Path) -> str:
+    """Чем сцена после возврата отличается от прежней: для журнала, чтобы было видно, чего не вернул Undo."""
+    from collections import Counter
+    try:
+        a, b = (Counter(p.read_text("utf-8", "replace").splitlines()) for p in (was, now))
+    except OSError as e:
+        return f"сцену не сравнить: {e}"
+    gone, new = list((a - b).elements()), list((b - a).elements())
+    if not gone and not new:
+        return "сцена совпала с прежней строчка в строчку"
+    return f"в файле сцены другие строчки, пропало {len(gone)}, прибавилось {len(new)}: " + " | ".join([f"-{x.strip()[:80]}" for x in gone[:8]] + [f"+{x.strip()[:80]}" for x in new[:8]])
 
 
 def deeds(job: Job, summary: str) -> dict:
@@ -952,7 +1027,8 @@ def with_deeds(turns: list) -> list:
         done = (getattr(t, "data", None) or {}).get("unity") if t.role == "assistant" else None
         if done:
             files = f" Файлы: {', '.join(done['files'][:20])}." if done.get("files") else ""
-            t = replace(t, text=f"{t.text}\n\n[По кнопке под этим ответом помощник поработал в её Unity. Итог: {done.get('summary')}{files}"
-                                f"{' Потом она вернула всё как было.' if done.get('undone') else ''}]")
+            undone = done.get("undone")
+            back = f" Потом она нажала «Вернуть как было». Итог: {undone if isinstance(undone, str) else 'Всё снова как было.'}" if undone else ""
+            t = replace(t, text=f"{t.text}\n\n[По кнопке под этим ответом помощник поработал в её Unity. Итог: {done.get('summary')}{files}{back}]")
         out.append(t)
     return out
