@@ -288,6 +288,12 @@ check("worker: such a model clicks where it means", clicks == [(1400, 800), (100
 api._cfg["aims"] = tutor.aim.remember(None, api._cfg, tutor.aim.Aim(at=__import__("time").time()))
 tutor.core.ask, tutor.aim.sheet = fake_ask, make_sheet
 
+asked.clear()
+api._cfg["program"], api._mouse_running = "unity", True
+replies[:] = ['```actions\n{"say": "Готово", "do": [], "done": true}\n```']
+api._mouse_worker("k4", "Добавить Rigidbody", 99, "окно Unity")
+check("Unity: its own guide and keys", asked and asked[0][0] == ms.UNITY_PROMPT and "W перемещение" in asked[0][0] and "Add Component" in asked[0][0] and "Illustrator" not in asked[0][0] and "%" not in asked[0][0])
+del api._cfg["program"]
 js.clear()
 asked.clear()
 fin.esc = True

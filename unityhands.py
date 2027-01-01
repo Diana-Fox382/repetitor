@@ -345,7 +345,7 @@ def console_text(entries: list[dict], most: int = 14, each: int = 320) -> str:
     for e in entries:
         msg = " ".join(str(e.get("message") or "").split())
         kind = {"error": "ошибка", "warn": "предупреждение"}.get(str(e.get("level") or ""), "сообщение")
-        where = re.search(r"\(?at\s+(Assets/[^\s:)]+:\d+)", str(e.get("stackTrace") or ""))
+        where = re.search(r"\(?at\s+(Assets/[^:)\n]+:\d+)", str(e.get("stackTrace") or ""))
         line = f"{kind}: {cut(msg, each)}" + (f" ({where[1]})" if where and where[1] not in msg and kind != "сообщение" else "")
         if said and said[-1][0] == line:
             said[-1][1] += 1
@@ -488,8 +488,7 @@ class Job:
 
     def _first(self) -> str:
         now = self.link.eval(unity.code_of("look.cs") + "\nreturn Look.Now(5000);", 60)
-        entries, _ = self.link.console(12, "warn")
-        seen = console_text(entries, 8)
+        seen = console_text(self.link.visible(), 8)
         return (f"Задача: {self.task}\n\n{self.about.strip()}\n\nЧто сейчас в Unity:\n{now}"
                 + (f"Последнее в Console:\n{seen}\n" if seen else "В Console чисто.\n") + "\nНачинай.").replace("\n\n\n", "\n\n")
 
@@ -587,7 +586,7 @@ class Job:
         if word == "selected":
             return self._see("Look.Selected(40)")
         if word == "console":
-            return console_text(self.link.console(40)[0], 24) or "пусто"
+            return console_text(self.link.visible(40, "log"), 24) or "пусто"
         if word in ("game", "view"):
             return self._picture(word, pictures)
         if word == "packages":
@@ -929,7 +928,7 @@ def glance(project: unity.Project, most: int = 4000) -> str:
     if not unity.package_of(project.path) or link.look(0.7)["status"] != "ready":
         return ""
     now = link.eval(unity.code_of("look.cs") + f"\nreturn Look.Now({most});", 5, patience=1.5)
-    seen = console_text(link.console(12, "warn")[0], 6, 260)
+    seen = console_text(link.visible(), 6, 260)
     return str(now or "").strip() + (f"\nПоследнее в Console:\n{seen}" if seen else "\nВ Console ошибок и предупреждений нет.")
 
 

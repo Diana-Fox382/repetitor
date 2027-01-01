@@ -48,7 +48,6 @@ api._js = lambda *a: js.append(a)
 tutor.wincapture.focus_window = focused.append
 open_now = []
 unity.opened = lambda: list(open_now)
-unity.IS_WINDOWS = True
 
 
 def fake_ask(cfg, system, turns, *a, usage=None, **kw):
@@ -110,8 +109,7 @@ asked.clear()
 js.clear()
 r = api.run_unity(key, True)
 check("she agreed: it starts", r == {"ok": True} and api._unity_now == key)
-check("busy: another job, the mouse and another program must wait", api.run_unity(key)["message"].startswith("Подожди") and "Подожди" in api.run_mouse("x")["message"]
-      if tutor.mouse.IS_WINDOWS else api.run_unity(key)["message"].startswith("Подожди"))
+check("busy: another job must wait", api.run_unity(key)["message"].startswith("Подожди"))
 check("busy: the program cannot be changed", "error" in api.save_settings({"program": "1c"}))
 check("the job comes to its end", wait(lambda: done(key)), str(js[-3:]))
 end = done(key)[-1]
@@ -239,6 +237,28 @@ check("the button in the settings", api.unity_connect() == {"ok": True} and "err
 check("connected", wait(lambda: any(a[0] == "unityState" and a[1]["state"] == "ready" for a in js)) and not api._unity_now, str(js))
 g.stop()
 
+# ------------------------------------------------------------------ «Показать мышкой»
+import types  # noqa: E402
+shows = []
+win, worker, u32 = tutor.mouse.IS_WINDOWS, api._mouse_worker, getattr(tutor.wincapture, "user32", None)
+tutor.mouse.IS_WINDOWS, tutor.wincapture.user32 = True, types.SimpleNamespace(IsWindow=lambda h: True)
+api._mouse_worker = lambda *a: (shows.append(a), setattr(api, "_mouse_running", False))
+open_now[:] = [unity.Project(f.root, 77, f.pid)]
+html = core.render_reply(f"{R3}mouse\nДобавить Rigidbody\n{R3}", [], actions=api._actions())
+k = html.split('data-mouse="', 1)[1][:10]
+core.MOUSE_TASKS[k] = ("Добавить Rigidbody", 55, "окно «Урок, Chrome»")
+check("the lesson was on the picture: the mouse still goes to Unity", api.run_mouse(k) == {"ok": True} and wait(lambda: shows) and shows[-1][1:4] == ("Добавить Rigidbody", 77, "окно Unity"), str(shows))
+core.MOUSE_TASKS[k] = ("Добавить Rigidbody", 77, "окно «Моя игра, Unity»")
+check("Unity was on the picture: exactly that window", api.run_mouse(k) == {"ok": True} and wait(lambda: len(shows) == 2) and shows[-1][2:4] == (77, "окно «Моя игра, Unity»"), str(shows))
+open_now[:] = []
+check("no Unity: the mouse does not start", "Открой свой проект" in api.run_mouse(k)["message"] and len(shows) == 2)
+api._unity_now = "дело"
+check("the mouse waits for the job in Unity", "Подожди" in api.run_mouse(k)["message"])
+api._unity_now = ""
+tutor.mouse.IS_WINDOWS, api._mouse_worker = win, worker
+if u32:
+    tutor.wincapture.user32 = u32
+
 # ------------------------------------------------------------------ другие разделы
 open_now[:] = [unity.Project(f.root, 77, f.pid)]
 n = len(f.calls)
@@ -248,6 +268,16 @@ check("other sections: no card and no look at the project", "data-unity" not in 
 check("other sections: the button does nothing", api.run_unity(two)["ok"] is False)
 prompt = (SRC / "prompt_unity.txt").read_text("utf-8")
 check("the chat model knows both blocks", f"{R3}unity" in prompt and f"{R3}mouse" in prompt and "ничего не нажимаешь" not in prompt)
+
+# ------------------------------------------------------------------ окно закрыли посреди работы
+api.save_settings({"program": "unity"})
+js.clear()
+replies[:] = [f"Смотрю.\n{R3}play 20\n{R3}"]
+check("starts again after the section was changed back", api.run_unity(two) == {"ok": True})
+check("the game is running", wait(lambda: f.play == "playing"))
+n = len(js)
+api._on_closed()
+check("the window is closed: the game is stopped first, nothing is written to the page", f.play == "stopped" and not api._unity_now and len(js) <= n + 1 and not done(two), str(js[n:]))
 f.stop()
 print(f"\nfails: {fails}")
 shutil.rmtree(WORK, ignore_errors=True)

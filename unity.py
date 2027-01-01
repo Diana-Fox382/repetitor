@@ -139,6 +139,7 @@ if IS_WINDOWS:
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     ntdll.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
     user32.GetWindow.restype = wintypes.HWND
@@ -166,6 +167,19 @@ def _process(pid: int) -> tuple[str, str]:
             return name, ""
         text = _Text.from_buffer(raw)
         return name, ctypes.wstring_at(text.Buffer, text.Length // 2) if text.Buffer else ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def gone(pid: int) -> bool:
+    """Закрылась ли эта программа. Если не узнать, считаем, что нет."""
+    if not IS_WINDOWS or not pid:
+        return False
+    h = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not h:
+        return True
+    try:
+        return kernel32.WaitForSingleObject(h, 0) == 0
     finally:
         kernel32.CloseHandle(h)
 
@@ -385,6 +399,8 @@ class Link:
                 raise UnityError(f"Unity не закончила шаг за {int(timeout)} секунд. Если она не отвечает, подожди или нажми в ней Esc.", "slow")
             if lost is None and code not in (401, 429, 503):
                 raise CommandError(str(data.get("errorDetails") or data.get("error") or f"ответ {code}"), str(data.get("errorCode") or ""), data.get("result"))
+            if lost is not None and gone(self.project.pid):
+                raise UnityError("Unity закрылась.", "closed")
             if time.monotonic() > end:
                 raise UnityError("Unity не отвечает. Проверь, что проект открыт, и посмотри, не ждёт ли она ответа в каком-нибудь окне.", "away")
             self._rest(0.4)
@@ -410,6 +426,15 @@ class Link:
         r = self.call("console get", p, timeout=10, sure=True) or {}
         entries = [] if since and r.get("reset") else r.get("entries") or []
         return entries, (r.get("cursor", -1), r.get("session"))
+
+    def visible(self, most: int = 12, level: str = "warn") -> list[dict]:
+        """Что сейчас видно в окне Console. Пакет помнит и то, что она уже стёрла кнопкой Clear: это пропускаем."""
+        r = self.call("console get", {"tail": 300, "level": level}, timeout=10, sure=True) or {}
+        truth, out = r.get("groundTruth") or {}, []
+        for kind, key in (("error", "consoleErrors"), ("warn", "consoleWarnings"), ("log", "consoleLogs")):
+            mine = [e for e in r.get("entries") or [] if e.get("level") == kind]
+            out += mine if truth.get(key) is None else mine[-truth[key]:] if truth[key] else []
+        return sorted(out, key=lambda e: e.get("seq") or 0)[-most:]
 
     def compile(self, limit: float = 300.0) -> list[str]:
         """Импортирует новые и изменённые файлы и ждёт, пока скрипты соберутся. Возвращает ошибки."""
@@ -443,6 +468,8 @@ class Link:
                 self._place()
             if s["status"] == "blocked_by_dialog":
                 raise UnityError(_dialog([s.get("dialog")]), "dialog")
+            if gone(self.project.pid):
+                raise UnityError("Unity закрылась.", "closed")
             if time.monotonic() - started > 20 and (bad := script_errors(self.project.path)):
                 raise UnityError("В скриптах проекта есть ошибки, и пока они не исправлены, Unity не может загрузить новый пакет:\n" + "\n".join(bad[:3])
                                  + "\nСпроси меня про них, исправим, и потом нажми ещё раз.", "errors")
