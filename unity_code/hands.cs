@@ -2,6 +2,7 @@
 // Один шаг: «R.Begin(…)» + код модели, потом отдельным запросом R.End(). Между ними ничего не теряется,
 // даже если код упал посередине. Всё, что поменялось в сцене, попадает в Undo одним действием «Репетитор: …»:
 // и то, что код создал, и то, что поменял обычным присваиванием, без вызовов Undo.
+// Одно дело состоит из нескольких шагов. Где оно началось в Undo, помнит сама Unity (SessionState): так долго, как живёт Undo.
 using UnityEditor.SceneManagement;
 using UnityEngine.SceneManagement;
 
@@ -98,6 +99,15 @@ static class R
         return Save(new Material(rp ? rp.defaultShader : Shader.Find("Standard")) { color = color }, path);
     }
 
+    // Шрифты TextMeshPro: без них надписей не видно, а Unity открывает своё окно с вопросом. Пакета с ними в проекте может и не быть
+    public static void Fonts()
+    {
+        if (Resources.Load("TMP Settings")) return;
+        var how = Type.GetType("TMPro.TMP_PackageResourceImporter, Unity.TextMeshPro")?.GetMethod("ImportResources");
+        if (how == null) throw new Exception("TextMeshPro в проекте нет: возьми UnityEngine.UI.Text");
+        how.Invoke(null, new object[] { true, false, false });
+    }
+
     public static Color Hex(string hex) => ColorUtility.TryParseHtmlString(hex.StartsWith("#") ? hex : "#" + hex, out var c) ? c : throw new Exception("Непонятный цвет: " + hex);
 
     // ------------------------------------------------------------------ для репетитора
@@ -188,13 +198,24 @@ static class R
         }
     }
 
-    public static void Begin(string title)
+    static string Key(string job, string what) => "Repetitor." + job + "." + what;
+
+    static void Mark(string job)   // докуда дошли: всё, что в Undo позже, сделали уже не мы
+    {
+        SessionState.SetInt(Key(job, "next"), Undo.GetCurrentGroup());
+        SessionState.SetInt(Key(job, "deeds"), Deeds());
+    }
+
+    public static void Begin(string title, string job)
     {
         Undo.IncrementCurrentGroup();
         Undo.SetCurrentGroupName(title);
         Box.Clear();
         Box["title"] = title;
+        Box["job"] = job;
         Box["group"] = Undo.GetCurrentGroup();
+        if (SessionState.GetInt(Key(job, "group"), -1) < 0) SessionState.SetInt(Key(job, "group"), Undo.GetCurrentGroup());
+        Mark(job);
         foreach (var go in All().ToList()) Was[go] = Shot(go);
         Watch();
     }
@@ -203,6 +224,7 @@ static class R
     static void Watch()
     {
         var parts = Was.Keys.Where(g => g).SelectMany(g => g.GetComponents<Component>()).Where(c => c && !(c is Transform)).ToArray<Object>();
+        if (parts.Length > 60000) { Odd.Add("сцена очень большая, поля старых компонентов меняй через R.Set"); return; }
         if (parts.Length > 0) Undo.RecordObjects(parts, Title);
     }
 
@@ -294,7 +316,8 @@ static class R
         if (broken) Undo.RevertAllDownToGroup(group);
         AssetDatabase.SaveAssets();
         Undo.IncrementCurrentGroup();
-        var report = new { group, next = Undo.GetCurrentGroup(), records = Deeds(), said = Said.ToList(), made = Short(made), changed = Short(Changed.Distinct().ToList()), gone = Short(gone), odd = Short(Odd) };
+        Mark((string)Box["job"]);
+        var report = new { said = Said.ToList(), made = Short(made), changed = Short(Changed.Distinct().ToList()), gone = Short(gone), odd = Short(Odd) };
         Box.Clear();
         return report;
     }
@@ -342,28 +365,32 @@ static class R
     public static object Open(string job)
     {
         AssetDatabase.SaveAssets();
-        SessionState.SetString("Repetitor.Names." + job, "+" + Names());
+        SessionState.SetString(Key(job, "names"), "+" + Names());
         return new { playing = EditorApplication.isPlayingOrWillChangePlaymode };
     }
 
-    // «Вернуть как было»: отменяет всё, начиная с первого шага дела (group). next и records: какими они были, когда мы
-    // закончили. sure: отменить и то, что сделали после нас
-    public static object Back(string job, int group, int next, int records, bool sure)
+    // «Вернуть как было»: отменяет всё, начиная с первого шага дела. sure: отменить и то, что сделали после нас.
+    // before: дело, которое было перед этим: теперь последнее оно
+    public static object Back(string job, bool sure, string before)
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) return new { state = "playing" };
-        var names = SessionState.GetString("Repetitor.Names." + job, "");
+        var names = SessionState.GetString(Key(job, "names"), "");
         if (names == "") return new { state = "lost" };   // Unity запускали заново: прошлых отмен в ней нет
+        var group = SessionState.GetInt(Key(job, "group"), -1);
+        if (group < 0) return new { state = "ok", extra = new string[0], lost = new string[0] };   // до сцены дело не дошло
         Undo.FlushUndoRecordObjects();
-        var deeds = Deeds();
-        var later = Undo.GetCurrentGroup() > next && (deeds < 0 || records < 0 || deeds > records);
+        int deeds = Deeds(), ours = SessionState.GetInt(Key(job, "deeds"), -1);
+        var later = Undo.GetCurrentGroup() > SessionState.GetInt(Key(job, "next"), 0) && (deeds < 0 || ours < 0 || deeds > ours);
         if (later && !sure) return new { state = "later" };
         if (Undo.GetCurrentGroup() >= group) Undo.RevertAllDownToGroup(group);
         Undo.IncrementCurrentGroup();
+        SessionState.EraseString(Key(job, "names"));
+        if (before != "") Mark(before);
         var was = names.Substring(1).Split('\n').ToList();
         Order(was);
         var now = Names().Split('\n').ToList();
         foreach (var n in now.ToList()) if (was.Remove(n)) now.Remove(n);
-        return new { state = "ok", extra = Short(now), lost = Short(was), next = Undo.GetCurrentGroup(), records = Deeds() };
+        return new { state = "ok", extra = Short(now), lost = Short(was) };
     }
 
     // Файлы этого дела: перенесённые на прежние места, новые в корзину Windows. Возвращает, что не получилось

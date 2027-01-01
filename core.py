@@ -64,7 +64,7 @@ PROGRAMS: dict = {
         "title": "Unity",
         "prompt": "prompt_unity.txt", "voice_prompt": "voice_prompt_unity.txt",
         "friend_prompt": "friend_prompt_unity.txt", "review_subject": "review_unity.txt",
-        "actions": (),
+        "actions": ("unity", "mouse"),
         "question": "Посмотри на мой экран в Unity: что здесь происходит и что мне делать дальше?",
     },
     "free": {
@@ -356,6 +356,7 @@ DEFAULTS: dict = {
     "translator_words_skip": "",     # какую модель больше не советовать для перевода
     "translator_book": "",           # новелла, которую сейчас переводим (glossary.json), пусто: обычный перевод
     "screen_hotkey": "Shift+F9",     # выделить место на экране и перевести его
+    "unity_see": True,               # раздел Unity: вместе с вопросом уходит, что сейчас в открытом проекте (сцена, выбранный объект, Console)
     "screen_again_hotkey": "F8",     # перевести то же место ещё раз, а если перевод уже лежит на экране, убрать его
     "translator_connection": "",     # переводчик: чьим ключом рисовать: номер сохранённого подключения, own (свой ключ), пусто: найти самому
     "translator_model": "",          # переводчик: модель, которая рисует (пусто: найти самому)
@@ -1537,6 +1538,31 @@ def mouse_html(body: str, images: list[ImageRec], *, is_ps: bool = False) -> str
             f'<ol class="ailog"></ol><div class="aires"></div></div>')
 
 
+# Задачи для кнопки «Сделать в Unity»: ключ -> (задача, окно, которое она показывала).
+UNITY_TASKS: dict[str, tuple[str, int | None]] = {}
+
+
+def unity_html(body: str, images: list[ImageRec], deed: dict | None = None) -> str:
+    """Карточка «Сделать в Unity». deed: чем это дело закончилось, если его уже делали. Разговор открыли заново, а задача
+    та же: ключ остаётся прежним, и карточка найдёт свой ход работы."""
+    task = " ".join(body.strip().split())
+    win = next((r.hwnd for r in images if r.hwnd), None)
+    key = next((k for k, v in UNITY_TASKS.items() if v == (task, win)), None) or uuid.uuid4().hex[:10]
+    UNITY_TASKS[key] = (task, win)
+    while len(UNITY_TASKS) > 100:
+        UNITY_TASKS.pop(next(iter(UNITY_TASKS)))
+    how, said = "", ""
+    if deed and deed.get("task") == task:
+        how = " ok" if deed.get("ok") and not deed.get("undone") else ""
+        said = "Это уже делали, а потом вернули как было." if deed.get("undone") else ("✓ " if deed.get("ok") else "■ ") + str(deed.get("summary") or "")
+    return (f'<div class="aiscript aiunity" data-unity="{key}">'
+            f'<div class="aititle">Сделать в Unity</div><div class="untask">{html_escape(task)}</div>'
+            f'<div class="aibtns"><button type="button" class="airun">Сделать в Unity</button></div>'
+            f'<div class="aihelp">Репетитор сам поработает в твоём открытом проекте и покажет каждый шаг. Сцену он не сохраняет, '
+            f'твои файлы не удаляет, а сделанное можно вернуть одной кнопкой.</div>'
+            f'<ol class="ailog"></ol><div class="aires{how}">{html_escape(said)}</div></div>')
+
+
 def next_html(body: str) -> tuple[str, str]:
     """Блок next: что ей сделать, чтобы на экране появился следующий шаг (открыть меню, окно)."""
     step = " ".join((body or "").split())[:160].rstrip(" .")
@@ -1550,11 +1576,12 @@ def next_html(body: str) -> tuple[str, str]:
 
 def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None,
                  actions: tuple = ("script", "mouse"), next_out: list | None = None,
-                 files: Callable[[str], str] | None = None) -> str:
+                 files: Callable[[str], str] | None = None, deed: dict | None = None) -> str:
     """Markdown-ответ модели -> HTML со схемами и пометками.
     actions: какие кнопки действий разрешены; остальные блоки показываются просто кодом.
     next_out: сюда попадает шаг из блока next, если модель ведёт пошагово.
-    files: в разговоре о файле рисует блок file, где модель просит показать ей что-то внутри папки."""
+    files: в разговоре о файле рисует блок file, где модель просит показать ей что-то внутри папки.
+    deed: чем закончилось дело в Unity, которое уже делали по этому ответу."""
     blocks: list[str] = []
     codes: list[str] = []
 
@@ -1572,6 +1599,8 @@ def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None
             return block(script_html(body))
         if lang == "photoshop" and "photoshop" in actions:
             return block(script_html(body, is_ps=True))
+        if lang == "unity" and "unity" in actions:
+            return block(unity_html(body, images, deed)) if body.strip() else ""
         if lang == "mouse" and "mouse" in actions:
             return block(mouse_html(body, images, is_ps="photoshop" in actions))
         if lang == "next":

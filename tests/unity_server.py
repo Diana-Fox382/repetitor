@@ -65,7 +65,7 @@ class FakeUnity:
         self.groups = [0]           # Undo: номера групп
         self.undo: list[tuple[int, list[str], list[str]]] = []  # (группа, сцена до, что сделано)
         self.open_step = None
-        self.names: dict[str, list[str]] = {}
+        self.jobs: dict[str, dict] = {}     # SessionState: что Unity помнит о каждом деле (names, group, next, deeds)
         self.deeds = 0
         self.bin: list[str] = []
         self.calls: list[tuple[str, dict]] = []
@@ -310,13 +310,13 @@ class FakeUnity:
     def _hands(self, code: str, last: str):
         m = re.search(r'R\.Open\("(\w+)"\)', last)
         if m:
-            self.names[m[1]] = list(self.scene)
+            self.jobs[m[1]] = {"names": list(self.scene), "group": -1}
             return self.ok({"playing": False})
         if "return R.End(" in last:
             return self._end("true" in last)
-        m = re.search(r'R\.Back\("(\w+)", (\d+), (\d+), (-?\d+), (true|false)\)', last)
+        m = re.search(r'R\.Back\("(\w+)", (true|false), "(\w*)"\)', last)
         if m:
-            return self._back(m[1], int(m[2]), int(m[3]), int(m[4]), m[5] == "true")
+            return self._back(m[1], m[2] == "true", m[3])
         m = re.search(r"R\.Bin\((.*)\);$", last)
         if m:
             files, old, new = (re.findall(r'"([^"]+)"', x) for x in re.findall(r"new string\[\] \{([^}]*)\}", m[1]))
@@ -327,7 +327,7 @@ class FakeUnity:
             for f in files:
                 self._trash(f)
             return self.ok([])
-        title = re.search(r'^R\.Begin\("(.*)"\);$', code, re.M)[1]
+        title, job = re.search(r'^R\.Begin\("(.*)", "(\w*)"\);$', code, re.M).groups()
         mine = code[code.index("R.Begin(\"" + title):].split("\n", 1)
         head = code[:code.index(mine[1])].count("\n") if len(mine) > 1 and mine[1] else 0
         mine = mine[1] if len(mine) > 1 else ""
@@ -335,7 +335,10 @@ class FakeUnity:
             n = head + mine[:mine.index("//@ cs")].count("\n") + 1
             return self.bad(f"COMPILATION_ERROR: 1 error\nline {n}, col 7: error CS1002: ; expected")
         self.groups.append(self.groups[-1] + 1)
-        step = self.open_step = {"group": self.groups[-1], "scene": list(self.scene), "said": [], "made": [], "changed": [], "title": title}
+        mem = self.jobs.setdefault(job, {"names": [], "group": -1})
+        mem["group"] = self.groups[-1] if mem["group"] < 0 else mem["group"]
+        self._mark(job)
+        step = self.open_step = {"job": job, "group": self.groups[-1], "scene": list(self.scene), "said": [], "made": [], "changed": [], "title": title}
         for what, arg in re.findall(r"//@ (\w+) ?(.*)", mine):
             if what == "make":
                 self.scene.append(arg)
@@ -387,7 +390,11 @@ class FakeUnity:
             self.deeds += 1
             self.dirty = True
         self.groups.append(self.groups[-1] + 1)
-        return self.ok({"group": s["group"], "next": self.groups[-1], "records": self.deeds, "said": s["said"], "made": s["made"], "changed": s["changed"], "gone": [], "odd": []})
+        self._mark(s["job"])
+        return self.ok({"said": s["said"], "made": s["made"], "changed": s["changed"], "gone": [], "odd": []})
+
+    def _mark(self, job: str) -> None:
+        self.jobs[job] |= {"next": self.groups[-1], "deeds": self.deeds}
 
     def click(self) -> None:
         """Она щёлкнула по объекту: счётчик шагов вырос, а правок нет."""
@@ -402,15 +409,20 @@ class FakeUnity:
 
     def restart(self) -> None:
         """Unity закрыли и открыли: прошлых отмен в ней больше нет."""
-        self.names, self.undo, self.groups, self.deeds = {}, [], [0], 0
+        self.jobs, self.undo, self.groups, self.deeds = {}, [], [0], 0
         self.token, self.pid = secrets.token_hex(8), self.pid + 1
 
-    def _back(self, job: str, group: int, next_: int, records: int, sure: bool):
+    def _back(self, job: str, sure: bool, before: str):
         if self.play != "stopped":
             return self.ok({"state": "playing"})
-        if job not in self.names:
+        mem = self.jobs.pop(job, None)
+        if not mem:
             return self.ok({"state": "lost"})
-        if self.groups[-1] > next_ and self.deeds > records and not sure:
+        group = mem["group"]
+        if group < 0:
+            return self.ok({"state": "ok", "extra": [], "lost": []})
+        if self.groups[-1] > mem["next"] and self.deeds > mem["deeds"] and not sure:
+            self.jobs[job] = mem
             return self.ok({"state": "later"})
         for g, scene, _ in reversed(self.undo):
             if g >= group:
@@ -418,9 +430,11 @@ class FakeUnity:
         self.deeds -= sum(g >= group for g, *_ in self.undo)
         self.undo = [u for u in self.undo if u[0] < group]
         self.groups.append(self.groups[-1] + 1)
-        was, now = list(self.names[job]), list(self.scene)
+        if before:
+            self._mark(before)
+        was, now = list(mem["names"]), list(self.scene)
         for n in list(now):
             if n in was:
                 was.remove(n)
                 now.remove(n)
-        return self.ok({"state": "ok", "extra": now, "lost": was, "next": self.groups[-1], "records": self.deeds})
+        return self.ok({"state": "ok", "extra": now, "lost": was})

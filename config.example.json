@@ -92,6 +92,7 @@
   "translator_book": "",
   "screen_hotkey": "Shift+F9",
   "screen_again_hotkey": "F8",
+  "unity_see": true,
   "translator_connection": "",
   "translator_model": "",
   "translator_base_url": "",

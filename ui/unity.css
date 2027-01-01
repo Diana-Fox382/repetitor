@@ -1,0 +1,25 @@
+/* «Сделать в Unity»: ход работы в карточке и строчка в настройках. Сама карточка берёт вид у «Показать мышкой» (.aiscript),
+   цвета здесь только от неё: currentColor и прозрачность, поэтому отдельных правил для тем почти нет. */
+.aiunity .aititle{margin-bottom:3px}
+.untask{margin-bottom:10px;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.aiunity.began > .aihelp:not(.unnote){display:none}
+.aiunity .ailog{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;line-height:1.45}
+.aiunity .aires{line-height:1.5}
+.unstep{display:flex;align-items:baseline;gap:7px;margin-top:3px;font-size:12px}
+.unstep > i{flex:none;width:11px;text-align:center;font-style:normal;font-weight:700;opacity:.8}
+.unstep.ok > i::before{content:"✓"}
+.unstep.bad > i::before{content:"✕"}
+.unstep.go > i::before{content:"";display:inline-block;width:7px;height:7px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+.unstep > span{opacity:.82;overflow-wrap:anywhere}
+html .aiunity .unstep details{flex:1;min-width:0;margin:0;color:inherit;font-size:12px}
+html .aiunity .unstep summary{cursor:pointer;opacity:.82;font-weight:inherit;overflow-wrap:anywhere}
+html .aiunity .unstep summary:hover{opacity:1}
+html .aiunity .unstep pre{max-height:240px;white-space:pre}
+html .aiunity .unstep pre code{padding:0;border:0;background:none;box-shadow:none;font-size:inherit;color:inherit}
+.unpic{display:block;max-width:100%;max-height:230px;margin-top:10px;border-radius:9px;cursor:zoom-in}
+.unset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:13px}
+.unset > span{flex:1 1 200px;line-height:1.45}
+.unset .ok{color:var(--ok)}
+.unset .muted{color:var(--muted)}
+.unset .btn{flex:none}
+@media (prefers-reduced-motion:reduce){.unstep.go > i::before{animation-duration:2.4s}}

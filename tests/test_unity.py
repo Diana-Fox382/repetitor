@@ -78,6 +78,18 @@ man.write_text("{ сломан", "utf-8")
 e = err(unity.add_package, g.root, kind=unity.UnityError)
 check("a broken manifest is left alone", e is not None and "ничего в нём не меняю" in str(e) and man.read_text("utf-8") == "{ сломан")
 
+mark = "*** Tundra build "
+logs = WORK / "Editor.log"
+(f.root / "Assets/Scripts/Bad.cs").write_text("x", "utf-8")
+err_line = "Assets\\Scripts\\Bad.cs(12,5): error CS1002: ; expected"
+logs.write_text(f"{mark}success (1 seconds)\nAssets\\Scripts\\Gone.cs(1,1): error CS0001: чужая\n{err_line}\n{err_line}\n{mark}failed (2.35 seconds), 3 items updated\n{err_line}\n", "utf-8")
+check("script errors from the log of Unity itself", unity.script_errors(f.root, logs) == ["Assets/Scripts/Bad.cs(12,5): error CS1002: ; expected"], str(unity.script_errors(f.root, logs)))
+logs.write_text(logs.read_text("utf-8") + f"{mark}success (1 seconds)\n", "utf-8")
+check("script errors: the last build is fine", unity.script_errors(f.root, logs) == [] and unity.script_errors(f.root, WORK / "нет.log") == [])
+(f.root / "Assets/Scripts/Bad.cs").unlink()
+check("version as people say it", [unity.human(v) for v in ("6000.7.1f1", "6000.0.1f1", "7000.0.2f1", "2022.3.5f1")] == ["6.7", "6.0", "7.0", "2022.3.5f1"])
+check("texts go into C# quoted", unity.literal('а"б\\в\n\u2028') == '"а\\"б\\\\в\\n\\u2028"' and unity.literals(["a", "б"]) == 'new string[] { "a", "б" }')
+
 # ------------------------------------------------------------------ проверка кода
 for code in ('File.Delete("x");', 'System.IO.File.WriteAllText("a", "b");', "using F = System.IO.File;\nF.Delete(x);", "using static System.IO.File;",
              'var s = $"{File.ReadAllText(p)}";', "new StreamWriter(p);", "Directory.Delete(p, true);", "FileUtil.DeleteFileOrDirectory(p);",
@@ -99,13 +111,13 @@ for code in ('Debug.Log("File.Delete и Process.Start");', "// File.Delete(p)\nv
 check("progress of her own game may be erased in a script, but not in a step", not unity.danger("PlayerPrefs.DeleteAll();", run=False))
 check("the place is named", unity.danger('var a = 1;\n\nFile.Delete("x");').startswith("строка 3, File"), unity.danger('var a = 1;\n\nFile.Delete("x");'))
 code = 'using System.IO;\nusing UI = UnityEngine.UI;\nvar a = 1;\nusing (var z = Foo()) { }\nusing var q = Foo();\nreturn a;'
-full, head = unity.step_code(code, 'Репетитор: "пол"')
+full, head = unity.step_code(code, 'Репетитор: "пол"', "abc")
 rows = full.splitlines()
 check("using lines go to the top, the rest stays on its line", rows[0] == "using System.IO; using UI = UnityEngine.UI;" and rows[head:] == ["", "", "var a = 1;", "using (var z = Foo()) { }", "using var q = Foo();", "return a;"], str(rows[head:]))
 full, head = unity.step_code('Object.DestroyImmediate(go.GetComponent<Collider>());\nUnityEngine.Object.Destroy (a);\nUndo.DestroyObjectImmediate(b);\nvar s = "Object.DestroyImmediate(x)"; // Object.Destroy(y)\nmy.Destroy(z);', "x")
 check("deleting goes through R.Delete, texts stay", full.splitlines()[head:] == ["R.Delete(go.GetComponent<Collider>());", "R.Delete(a);", "R.Delete(b);", 'var s = "Object.DestroyImmediate(x)"; // Object.Destroy(y)', "my.Destroy(z);"], str(full.splitlines()[head:]))
 full, head = unity.step_code(code, 'Репетитор: "пол"')
-check("the step has a name in Undo", rows[head - 1] == 'R.Begin("Репетитор: \\"пол\\"");')
+check("the step has a name in Undo", rows[head - 1] == 'R.Begin("Репетитор: \\"пол\\"", "abc");')
 check("line numbers are her code's", unity.own_lines(f"line {head + 4}, col 2: error … in eval.cs:{head + 6} и eval.cs:line {head + 1}", head) == "line 4, col 2: error … in eval.cs:6 и eval.cs:line 1")
 for name in ("look.cs", "hands.cs"):
     text = unity.code_of(name)
@@ -115,7 +127,7 @@ for name in ("look.cs", "hands.cs"):
 f.start()
 link = unity.Link(pr)
 check("Unity is ready", link.look() == {"status": "ready"} and link.state()["playMode"] == "stopped")
-check("a value from the code comes back", link.eval('static class R\n{ }\nR.Begin("x");\nreturn "привет";') == "привет")
+check("a value from the code comes back", link.eval('static class R\n{ }\nR.Begin("x", "j");\nreturn "привет";') == "привет")
 f._end(False)
 e = err(link.call, "нет такой", kind=unity.CommandError)
 check("a failed command is told to the model", e is not None and "Unknown command" in str(e))
@@ -138,6 +150,15 @@ n = len(f.calls)
 e = err(link.eval, "return 1;", kind=unity.UnityError)
 check("a step that hangs is not sent twice", e is not None and e.kind == "slow" and len(f.calls) == n + 1)
 f.slow = ""
+keep = f.handle
+f.handle = lambda n, p: (504, {"success": False, "errorCode": "TIMEOUT", "errorDetails": "The Editor is waiting for user input", "dialogs": [{"title": "Импорт"}]})
+e = err(link.eval, "return 1;", kind=unity.UnityError)
+check("a question that opened during the step is named too", e is not None and e.kind == "dialog" and "«Импорт»" in str(e))
+f.handle = keep
+whole = f.place.read_text("utf-8")
+f.place.write_text(json.dumps({"pid": f.pid, "evalToken": f.token, "port": f.port}), "utf-8")
+check("older packages write only the port", link.state()["playMode"] == "stopped")
+f.place.write_text(whole, "utf-8")
 other = unity.Link(unity.Project(f.root, 0, 999))
 e = err(other.call, "editor status", patience=0.5, kind=unity.UnityError)
 check("the file of another run is not used", e is not None and e.kind == "away" and other.look()["status"] == "away")
@@ -238,7 +259,7 @@ check("what is remembered", hands.deeds(job, res[1]) == {"summary": "Пол ес
 
 r = hands.undo(job, pr)
 now = {p.relative_to(f.root).as_posix(): p.read_bytes() for p in (f.root / "Assets").rglob("*") if p.is_file()}
-check("«Вернуть как было»: scene and files are back", r == {"ok": True, "message": "Всё снова как было."} and f.scene == ["Main Camera", "Directional Light", "Player"] and now == before, str((r, f.scene, set(now) ^ set(before))))
+check("«Вернуть как было»: scene and files are back", r["ok"] and r["message"] == "Всё снова как было." and f.scene == ["Main Camera", "Directional Light", "Player"] and now == before, str((r, f.scene, set(now) ^ set(before))))
 check("new files went to the bin with their folder", sorted(f.bin) == ["Assets/Materials", "Assets/Materials/Green.mat", "Assets/Scripts/Move.cs"], str(f.bin))
 
 # ошибки: компиляция, падение, опасный код
@@ -296,6 +317,21 @@ r = hands.undo(job, pr)
 check("her file, the moved file and the settings are back", r["ok"] and (f.root / "Assets/Scripts/Old.cs").read_bytes() == "class Old { // её\n}\n".encode("utf-8")
       and (f.root / "Assets/Mat.mat").read_text("utf-8") == "old\n" and not (f.root / "Assets/Scripts/Mat.mat").exists()
       and (f.root / "ProjectSettings/TagManager.asset").read_text("utf-8") == "tags: []\n" and "перезапустишь Unity" in r["message"], str(r))
+
+# файл, который она добавила уже после начала, и огромный проект
+def add_late(turns):
+    (f.root / "Assets/Scripts/Late.cs").write_text("class Late { }\n", "utf-8")
+    return f"а\n{R3}look\nfile Assets/Scripts/Late.cs\n{R3}\n{R3}file Assets/Scripts/Late.cs\nclass Late {{ int a; }}\n{R3}"
+
+
+old, hands.COPY_TIME = hands.COPY_TIME, -1
+job, res, seen = work(f, pr, [add_late, f"а\n{R3}done\nок\n{R3}"])
+check("no general copy: the file is kept just before it is rewritten", "обновлён" in last(seen) and job.files.before("Assets/Scripts/Old.cs") is None and "int a" in (f.root / "Assets/Scripts/Late.cs").read_text("utf-8"), last(seen))
+r = hands.undo(job, pr)
+check("and comes back", r["ok"] and (f.root / "Assets/Scripts/Late.cs").read_text("utf-8") == "class Late { }\n", str(r))
+hands.COPY_TIME = old
+(f.root / "Assets/Scripts/Late.cs").unlink()
+link.compile()
 
 # границы
 for path, why in (("../evil.cs", "только внутри Assets"), ("Assets/../../evil.cs", "такое имя"), ("C:/x.cs", "только внутри Assets"), ("Assets/a:b.cs", "такое имя"), ("Assets/con.cs", "такое имя"),

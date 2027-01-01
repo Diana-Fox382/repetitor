@@ -72,6 +72,12 @@ class Project:
             return ""
 
 
+def human(version: str) -> str:
+    """Как версию называют люди: «6000.7.1f1» это Unity 6.7."""
+    v = numbers(version)
+    return f"{v[0] // 1000}.{v[1]}" if v[0] >= 6000 else str(version)
+
+
 def numbers(version: str) -> tuple[int, int, int]:
     """«6000.7.1f1» -> (6000, 7, 1)."""
     n = [int(x) for x in re.findall(r"\d+", str(version or ""))[:3]]
@@ -279,6 +285,21 @@ def add_package(root: Path) -> str:
     return version
 
 
+def script_errors(root: Path, path: Path | None = None) -> list[str]:
+    """Ошибки последней сборки скриптов из журнала самой Unity. Нужны, только пока связи ещё нет: с ошибками новый пакет не загрузится."""
+    try:
+        with open(path or Path(os.environ.get("LOCALAPPDATA", "")) / "Unity" / "Editor" / "Editor.log", "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 400_000))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    at = text.rfind("Tundra build ")
+    if at < 0 or not text.startswith("Tundra build failed", at):
+        return []
+    found = re.findall(r"^(Assets[\\/][^(\r\n]+)(\(\d+,\d+\): error \w+: [^\r\n]+)", text[max(0, text.rfind("Tundra build ", 0, at)):], re.M)
+    return list(dict.fromkeys(f.replace("\\", "/") + rest for f, rest in found if (root / f.replace("\\", "/")).is_file()))
+
+
 # ------------------------------------------------------------------ запросы к пакету
 
 class _Away(Exception):
@@ -294,7 +315,7 @@ class Link:
     def _place(self) -> tuple[int, str]:
         try:
             d = json.loads((self.project.path / PLACE).read_text("utf-8-sig"))
-            port = next((int(e["port"]) for e in d.get("endpoints") or [] if e.get("type") == "http"), 0)
+            port = next((int(e["port"]) for e in d["endpoints"] or [] if e.get("type") == "http"), 0) if "endpoints" in d else int(d.get("port") or 0)
             token, pid = str(d.get("evalToken") or ""), int(d.get("pid") or 0)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             raise _Away("no descriptor") from e
@@ -358,7 +379,7 @@ class Link:
                 code, data, lost = 0, {}, e
             if code == 200 and data.get("success"):
                 return data.get("result")
-            if code == 503 and (data.get("busyReason") == "blocked_by_dialog" or data.get("dialogs")):
+            if code in (503, 504) and (data.get("busyReason") == "blocked_by_dialog" or data.get("dialogs")):
                 raise UnityError(_dialog(data.get("dialogs")), "dialog")
             if code == 504 or data.get("errorCode") == "TIMEOUT":
                 raise UnityError(f"Unity не закончила шаг за {int(timeout)} секунд. Если она не отвечает, подожди или нажми в ней Esc.", "slow")
@@ -400,11 +421,11 @@ class Link:
                 raise
         errors, job = [], (r.get("operation") or {}).get("id")
         end = time.monotonic() + limit
-        while job and r.get("status") in ("compiling", "resolving", "triggered", "reloading", "superseded"):
+        while r.get("status") in ("compiling", "resolving", "triggered", "reloading", "superseded"):
             if time.monotonic() > end:
                 raise UnityError("Unity слишком долго собирает скрипты. Посмотри, что написано в её окне.", "slow")
             self._rest(0.5)
-            which = {} if r["status"] == "superseded" else {"id": job}  # вместо нашей сборки началась новая: ждём её
+            which = {"id": job} if job and r["status"] != "superseded" else {}  # вместо нашей сборки началась новая: ждём её
             r = self.call("script recompile_status", which, timeout=10, sure=True) or {}
             errors = [str(x.get("message") if isinstance(x, dict) else x) for x in r.get("errors") or []]
         if (r.get("failed") or r.get("status") == "failed") and not errors:
@@ -422,6 +443,9 @@ class Link:
                 self._place()
             if s["status"] == "blocked_by_dialog":
                 raise UnityError(_dialog([s.get("dialog")]), "dialog")
+            if time.monotonic() - started > 20 and (bad := script_errors(self.project.path)):
+                raise UnityError("В скриптах проекта есть ошибки, и пока они не исправлены, Unity не может загрузить новый пакет:\n" + "\n".join(bad[:3])
+                                 + "\nСпроси меня про них, исправим, и потом нажми ещё раз.", "errors")
             if time.monotonic() > end:
                 raise UnityError("Unity так и не ответила. Посмотри на её окно: нет ли там вопроса или красных ошибок в Console.", "away")
             spent = time.monotonic() - started
@@ -445,6 +469,15 @@ def _dialog(dialogs) -> str:
 
 def code_of(name: str) -> str:
     return (CODE_DIR / name).read_text("utf-8")
+
+
+def literal(text) -> str:
+    """Текст в кавычках для кода C#: кавычки, косые черты и переносы строк уже экранированы."""
+    return json.dumps(str(text), ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def literals(texts) -> str:
+    return "new string[] { " + ", ".join(map(literal, texts)) + " }"
 
 
 _STRING = re.compile(r'(\$@|@\$|\$|@)?"')
@@ -589,13 +622,13 @@ _DESTROY = re.compile(r"\b(?:UnityEngine\s*\.\s*)?(?:(?:Object|GameObject|Compon
 _USING = re.compile(r"^[ \t]*using[ \t]+(?:static[ \t]+)?[A-Za-z_][\w.]*(?:[ \t]*=[ \t]*[\w.<>, \t]+)?[ \t]*;[ \t]*(?=//|$)", re.M)
 
 
-def step_code(code: str, title: str) -> tuple[str, int]:
+def step_code(code: str, title: str, job: str = "") -> tuple[str, int]:
     """Код модели вместе с помощником R и сколько строк стоит перед ним. Строчки using уезжают в самый верх,
     на их месте остаётся пусто, чтобы номера строк не сбились. Удаление всегда идёт через R.Delete: иначе его не отменить."""
     for m in reversed(list(_DESTROY.finditer(bare(code)))):
         code = code[:m.start()] + "R.Delete" + "\n" * m[0].count("\n") + code[m.end():]
     using = [" ".join(m[0].split()) for m in _USING.finditer(code)]
-    head = " ".join(dict.fromkeys(using)) + "\n" + code_of("hands.cs").rstrip() + f"\nR.Begin({json.dumps(title, ensure_ascii=False)});\n"
+    head = " ".join(dict.fromkeys(using)) + "\n" + code_of("hands.cs").rstrip() + f"\nR.Begin({literal(title)}, {literal(job)});\n"
     return head + _USING.sub("", code), head.count("\n")
 
 

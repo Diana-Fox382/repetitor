@@ -586,6 +586,7 @@ body.voice .act[data-act=speak]{display:grid}
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="pomodoro.css">
 <link rel="stylesheet" href="eye.css">
+<link rel="stylesheet" href="unity.css">
 </head>
 <body>
 <div class="top">
@@ -922,7 +923,14 @@ body.voice .act[data-act=speak]{display:grid}
     <h3>Программа</h3>
     <div class="f"><label for="sProgram">Чему учит репетитор</label>
       <select id="sProgram"><option value="illustrator">Adobe Illustrator</option><option value="photoshop">Adobe Photoshop</option><option value="unity">Unity</option><option value="1c">1С: Зарплата и управление персоналом</option><option value="free">Свободный режим: просто общаться</option></select>
-      <small>От этого зависит, как он объясняет и какие кнопки под ответами. В 1С и Unity нет кнопок «Сделать за меня» и «Показать мышкой»: там репетитор только объясняет и показывает пометками. В свободном режиме можно говорить о чём угодно, а кнопка со звёздочками просто выбирает, кто отвечает: строгий, мягкий, любящий учитель или фанат.</small></div>
+      <small>От этого зависит, как он объясняет и какие кнопки под ответами. В Illustrator, Photoshop и Unity он может сделать сам или показать мышкой, когда ты об этом попросишь и нажмёшь кнопку. В 1С таких кнопок нет: там репетитор только объясняет и показывает пометками. В свободном режиме можно говорить о чём угодно, а кнопка со звёздочками просто выбирает, кто отвечает: строгий, мягкий, любящий учитель или фанат.</small></div>
+    <div id="sUnityBox" hidden>
+      <div class="f"><label>Связь с Unity</label>
+        <div class="unset"><span id="sUnityState"></span><button class="btn" type="button" id="sUnityConnect" hidden>Подключить</button></div>
+        <small>Через эту связь репетитор видит твой проект и работает в нём по кнопке «Сделать в Unity». Это бесплатный пакет самой Unity: он добавляется в проект один раз, отвечает только этому компьютеру и не попадает в готовую игру.</small></div>
+      <div class="f chk"><label><input type="checkbox" id="sUnitySee"> Видеть мой проект, когда я спрашиваю</label>
+        <small>Вместе с вопросом модель получит список объектов сцены, настройки выбранного объекта и ошибки из Console. Объяснения станут точнее, а снимок нужен будет реже.</small></div>
+    </div>
     <div class="f chk"><label><input type="checkbox" id="sFriendly"> Общаться нежно, как близкий друг</label>
       <small>Тёплые слова и иногда немного приятной отсебятины к месту: заметит, как быстро ты продвинулась, или какой милый получился персонаж. Объяснения остаются такими же точными.</small></div>
 
@@ -2106,6 +2114,7 @@ function wire(root){
   });
   root.querySelectorAll('a[href]').forEach(a => { a.title = a.href; });  // видно, куда она ведёт
   root.querySelectorAll('.aifile .airun').forEach(b => { b.onclick = () => showInside(b.closest('.aifile')); });
+  if (app.unityWire) app.unityWire(root);  // карточка «Сделать в Unity» живёт в unity.js
 }
 
 async function send(spoken, review){
@@ -2414,6 +2423,7 @@ async function openSettings(connectionsFirst = false, place = ''){  // place: р
   $('#sCapture').value = s.capture === 'screen' ? 'screen' : 'window';
   $('#sTheme').value = THEMES.indexOf(s.theme) >= 0 ? s.theme : 'classic';
   $('#sProgram').value = PROGRAMS.indexOf(s.program) >= 0 ? s.program : 'illustrator';
+  app.unitySettings(s);
   $('#sFriendly').checked = !!s.friendly;
   $('#sUpd').checked = s.update_check !== false;
   $('#sFrame').value = s.window_frame === 'system' ? 'system' : 'custom';
@@ -2549,7 +2559,7 @@ const formData = () => Object.assign({api_format: $('#sFmt').value, base_url: $(
                           guard_model: $('#sGuardModel').value.trim(), guard_base_url: $('#sGuardUrl').value.trim(),
                           guard_api_key: $('#sGuardKey').value.trim(), guard_price_in: $('#sGuardPin').value.trim(),
                           guard_price_out: $('#sGuardPout').value.trim(), hdd_target_dir: $('#sHddDir').value.trim(),
-                          answer_check: $('#sAnsCheck').value, answer_check_detail: $('#sAnsDetail').value}, painterForm(), lookForm(), voiceForm());
+                          answer_check: $('#sAnsCheck').value, answer_check_detail: $('#sAnsDetail').value}, painterForm(), lookForm(), unityForm(), voiceForm());
 function checkHtml(r){
   if (!r.text_ok) return '<span class="bad">✕ ' + esc(r.error || 'Нет ответа.') + '</span>';
   let h = '<span class="ok">✓ Связь есть.</span> Модель ответила: «' + esc(r.text) + '»';
@@ -4552,5 +4562,6 @@ applyHint(); renderVoice(); updateSend(); autosize();
 <script src="pomodoro.js"></script>
 <script src="eye.js"></script>
 <script src="butterfly.js"></script>
+<script src="unity.js"></script>
 </body>
 </html>
