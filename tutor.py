@@ -1620,13 +1620,13 @@ class Api:
             project = next((p for p in unity.opened() if p.path == job.link.project.path), None)
             if not project:
                 return {"ok": False, "message": f"Открой в Unity проект «{job.link.project.name}» и нажми ещё раз."}
-            r = unityhands.undo(job, project, sure, before=same[-2].key if len(same) > 1 else "")
+            r = unityhands.undo(job, project, sure)
             if r["ok"]:
                 self._unity_jobs.remove(job)
                 r["more"] = any(j.card == key for j in self._unity_jobs)
                 conv, turn, _ = self._unity_turn(job.task)
                 if turn is not None and (turn.data or {}).get("unity"):
-                    turn.data["unity"]["undone"] = True
+                    turn.data["unity"]["undone"] = r["message"]
                     self._save_where(conv)
                 card = self._unity_cards.get(key)
                 if card:

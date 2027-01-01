@@ -136,6 +136,7 @@ static class R
     static List<string> Changed => Kept<List<string>>("changed");
     static List<string> Odd => Kept<List<string>>("odd");
     static Dictionary<GameObject, object[]> Was => Kept<Dictionary<GameObject, object[]>>("was");
+    static Dictionary<GameObject, int> Row => Kept<Dictionary<GameObject, int>>("row");
     static string Title => Box.TryGetValue("title", out var t) ? (string)t : "Репетитор";
 
     static string Path(Transform t) => t.parent ? Path(t.parent) + "/" + t.name : t.name;
@@ -198,25 +199,76 @@ static class R
         }
     }
 
+    // ------------------------------------------------------------------ что чьё в Undo
+
     static string Key(string job, string what) => "Repetitor." + job + "." + what;
 
-    static void Mark(string job)   // докуда дошли: всё, что в Undo позже, сделали уже не мы
+    static bool Ours(string name) => name.StartsWith("Репетитор");
+
+    // Всё, что сейчас в Undo, от старого к новому, и то, что она уже отменила сама (Ctrl+Z): тот же список, что в окне Undo History.
+    // Щелчки по объектам Unity туда тоже пишет, но отменять там нечего. Список внутренний: не дадут его, обойдёмся номерами шагов (null)
+    static (List<string> done, List<string> redo)? Deeds()
+    {
+        try
+        {
+            var get = typeof(Undo).GetMethod("GetUndoList", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public, null,
+                new[] { typeof(List<string>), typeof(int).MakeByRefType(), typeof(bool) }, null);
+            if (get == null) return null;
+            var all = new List<string>();
+            var args = new object[] { all, 0, false };
+            get.Invoke(null, args);
+            List<string> Real(IEnumerable<string> names) => names.Where(n => n != null && !n.StartsWith("Select") && !n.StartsWith("Clear Selection")).ToList();
+            return (Real(all.Take((int)args[1])), Real(all.Skip((int)args[1])));
+        }
+        catch (Exception) { return null; }
+    }
+
+    // Что прибавилось в Undo с первого шага дела: и наше, и её
+    static List<string> Since(string job)
+    {
+        var from = SessionState.GetInt(Key(job, "base"), -1);
+        return from < 0 ? null : Deeds()?.done.Skip(from).ToList();
+    }
+
+    static void Mark(string job)
     {
         SessionState.SetInt(Key(job, "next"), Undo.GetCurrentGroup());
-        SessionState.SetInt(Key(job, "deeds"), Deeds());
+        SessionState.SetInt(Key(job, "ours"), Since(job)?.Count(Ours) ?? 0);
     }
+
+    // Сцены, с которой работали, больше нет: открыли другую (Unity при этом стирает весь Undo) или всё наше уже отменили и пошли дальше
+    static bool Astray(string job)
+    {
+        if (SessionState.GetInt(Key(job, "ours"), 0) > 0 && Since(job) is List<string> since) return !since.Any(Ours) && !Deeds().Value.redo.Any(Ours);
+        var scene = SessionState.GetString(Key(job, "scene"), "+").Substring(1);
+        return scene != "" && !Enumerable.Range(0, SceneManager.sceneCount).Any(i => SceneManager.GetSceneAt(i).path == scene);
+    }
+
+    // ------------------------------------------------------------------ один шаг
 
     public static void Begin(string title, string job)
     {
+        Box.Clear();
+        if (Astray(job)) throw new Exception("Repetitor.Astray");
+        Undo.FlushUndoRecordObjects();
+        var first = SessionState.GetInt(Key(job, "group"), -1);
+        if (first < 0)   // первый шаг: сюда потом и возвращаться
+        {
+            SessionState.SetInt(Key(job, "base"), Deeds()?.done.Count ?? -1);
+            SessionState.SetString(Key(job, "names"), Names());
+        }
         Undo.IncrementCurrentGroup();
         Undo.SetCurrentGroupName(title);
-        Box.Clear();
         Box["title"] = title;
         Box["job"] = job;
         Box["group"] = Undo.GetCurrentGroup();
-        if (SessionState.GetInt(Key(job, "group"), -1) < 0) SessionState.SetInt(Key(job, "group"), Undo.GetCurrentGroup());
+        if (first < 0 || first > Undo.GetCurrentGroup()) SessionState.SetInt(Key(job, "group"), Undo.GetCurrentGroup());   // после отмены номера могут пойти заново
         Mark(job);
-        foreach (var go in All().ToList()) Was[go] = Shot(go);
+        foreach (var go in All().ToList())
+        {
+            Row[go] = Row.Count;
+            Was[go] = Shot(go);
+        }
         Watch();
     }
 
@@ -313,10 +365,16 @@ static class R
         Undo.FlushUndoRecordObjects();
         Undo.SetCurrentGroupName(Title);
         Undo.CollapseUndoOperations(group);
-        if (broken) Undo.RevertAllDownToGroup(group);
+        var job = (string)Box["job"];
+        if (broken)
+        {
+            Undo.RevertAllDownToGroup(group);
+            Line(t => Row.TryGetValue(t.gameObject, out var i) ? i : int.MaxValue);
+            if (SessionState.GetInt(Key(job, "group"), -1) == group) SessionState.EraseInt(Key(job, "group"));   // этого шага как не было
+        }
         AssetDatabase.SaveAssets();
         Undo.IncrementCurrentGroup();
-        Mark((string)Box["job"]);
+        Mark(job);
         var report = new { said = Said.ToList(), made = Short(made), changed = Short(Changed.Distinct().ToList()), gone = Short(gone), odd = Short(Odd) };
         Box.Clear();
         return report;
@@ -324,26 +382,21 @@ static class R
 
     static List<string> Short(List<string> all) => all.Count <= 40 ? all : all.Take(40).Append($"… и ещё {all.Count - 40}").ToList();
 
-    // Сколько в Undo настоящих правок: щелчки по объектам Unity тоже туда пишет, но отменять там нечего.
-    // Список внутренний; если его не дадут, обойдёмся счётчиком шагов (-1)
-    static int Deeds()
-    {
-        try
-        {
-            var undo = new List<string>();
-            var get = typeof(Undo).GetMethod("GetRecords", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic, null,
-                new[] { typeof(List<string>), typeof(List<string>) }, null);
-            if (get == null) return -1;
-            get.Invoke(null, new object[] { undo, new List<string>() });
-            return undo.Count(n => !n.StartsWith("Select") && !n.StartsWith("Clear Selection"));
-        }
-        catch (Exception) { return -1; }
-    }
+    // ------------------------------------------------------------------ всё дело
 
     // Имена всех объектов по порядку: по ним видно, вся ли сцена вернулась
     static string Names() => string.Join("\n", All().Select(g => Path(g.transform)));
 
-    // Порядок детей внутри родителя: его Undo не помнит, а в интерфейсе от него зависит, кто поверх кого
+    // Ставит детей внутри каждого родителя по порядку: его Undo не помнит, а в интерфейсе от него зависит, кто поверх кого
+    static void Line(Func<Transform, int> place)
+    {
+        foreach (var row in All().Select(g => g.transform).GroupBy(t => (t.parent, t.gameObject.scene)).Where(r => r.Count() > 1).ToList())
+        {
+            var i = 0;
+            foreach (var t in row.OrderBy(place).ToList()) { if (t.GetSiblingIndex() != i) t.SetSiblingIndex(i); i++; }
+        }
+    }
+
     static void Order(List<string> want)
     {
         var at = new Dictionary<string, Queue<int>>();
@@ -352,45 +405,58 @@ static class R
             if (!at.TryGetValue(want[i], out var q)) at[want[i]] = q = new Queue<int>();
             q.Enqueue(i);
         }
-        var now = All().Select(g => g.transform).ToList();
-        var place = now.ToDictionary(t => t, t => at.TryGetValue(Path(t), out var q) && q.Count > 0 ? q.Dequeue() : int.MaxValue);
-        foreach (var row in now.GroupBy(t => (t.parent, t.gameObject.scene.name)).Where(r => r.Count() > 1))
-        {
-            var i = 0;
-            foreach (var t in row.OrderBy(t => place[t]).ToList()) { if (t.GetSiblingIndex() != i) t.SetSiblingIndex(i); i++; }
-        }
+        var place = All().Select(g => g.transform).ToDictionary(t => t, t => at.TryGetValue(Path(t), out var q) && q.Count > 0 ? q.Dequeue() : int.MaxValue);
+        Line(t => place[t]);
     }
 
-    // Перед первым шагом дела: сохраняем её недописанные материалы и настройки (не сцену) и запоминаем, что было в сцене
-    public static object Open(string job)
+    // Копии открытых сцен в стороне, в Library: сами сцены при этом не сохраняются. Пригодятся, если Undo чего-то не вернёт
+    static List<string> Copies(string folder)
+    {
+        var made = new List<string>();
+        for (var i = 0; folder != "" && i < SceneManager.sceneCount; i++)
+        {
+            try
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || scene.path != "" && new System.IO.FileInfo(scene.path).Length > 200_000_000) continue;
+                var file = $"{folder}/{(i > 0 ? i + 1 + " " : "")}{(scene.name == "" ? "Untitled" : scene.name)}.unity";
+                if (EditorSceneManager.SaveScene(scene, file, true)) made.Add(file);
+            }
+            catch (Exception) { }   // это только подстраховка
+        }
+        return made;
+    }
+
+    // Перед первым шагом дела: сохраняем её недописанные материалы и настройки (не сцену) и запоминаем, какая сцена открыта
+    public static object Open(string job, string copies = "")
     {
         AssetDatabase.SaveAssets();
-        SessionState.SetString(Key(job, "names"), "+" + Names());
-        return new { playing = EditorApplication.isPlayingOrWillChangePlaymode };
+        SessionState.SetString(Key(job, "scene"), "+" + SceneManager.GetActiveScene().path);
+        return new { copies = Copies(copies) };
     }
 
-    // «Вернуть как было»: отменяет всё, начиная с первого шага дела. sure: отменить и то, что сделали после нас.
-    // before: дело, которое было перед этим: теперь последнее оно
-    public static object Back(string job, bool sure, string before)
+    // «Вернуть как было»: отменяет всё, начиная с первого шага дела. sure: отменить и то, что за это время сделала она сама
+    public static object Back(string job, bool sure, string copies = "")
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) return new { state = "playing" };
-        var names = SessionState.GetString(Key(job, "names"), "");
-        if (names == "") return new { state = "lost" };   // Unity запускали заново: прошлых отмен в ней нет
+        if (SessionState.GetString(Key(job, "scene"), "") == "") return new { state = "lost" };   // Unity запускали заново: прошлых отмен в ней нет
         var group = SessionState.GetInt(Key(job, "group"), -1);
-        if (group < 0) return new { state = "ok", extra = new string[0], lost = new string[0] };   // до сцены дело не дошло
+        if (group < 0) return new { state = "ok" };   // до сцены дело не дошло
         Undo.FlushUndoRecordObjects();
-        int deeds = Deeds(), ours = SessionState.GetInt(Key(job, "deeds"), -1);
-        var later = Undo.GetCurrentGroup() > SessionState.GetInt(Key(job, "next"), 0) && (deeds < 0 || ours < 0 || deeds > ours);
-        if (later && !sure) return new { state = "later" };
+        if (Astray(job)) return new { state = "lost" };
+        var since = Since(job);
+        var hers = since == null ? new List<string>() : since.Where(n => !Ours(n)).ToList();
+        var later = since == null ? Undo.GetCurrentGroup() > SessionState.GetInt(Key(job, "next"), 0) : hers.Count > 0;
+        if (later && !sure) return new { state = "later", hers = Short(hers) };
         if (Undo.GetCurrentGroup() >= group) Undo.RevertAllDownToGroup(group);
         Undo.IncrementCurrentGroup();
-        SessionState.EraseString(Key(job, "names"));
-        if (before != "") Mark(before);
-        var was = names.Substring(1).Split('\n').ToList();
+        SessionState.EraseString(Key(job, "scene"));
+        List<string> Lines(string names) => names.Split('\n').Where(n => n != "").ToList();
+        var was = Lines(SessionState.GetString(Key(job, "names"), ""));
         Order(was);
-        var now = Names().Split('\n').ToList();
+        var now = Lines(Names());
         foreach (var n in now.ToList()) if (was.Remove(n)) now.Remove(n);
-        return new { state = "ok", extra = Short(now), lost = Short(was) };
+        return new { state = "ok", extra = Short(now), lost = Short(was), copies = Copies(copies) };
     }
 
     // Файлы этого дела: перенесённые на прежние места, новые в корзину Windows. Возвращает, что не получилось

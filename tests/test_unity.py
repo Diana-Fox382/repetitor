@@ -1,6 +1,7 @@
 """«Сделать в Unity»: поиск проекта, подключение пакета, запросы к нему, проверка кода, работа по шагам и «Вернуть как было».
 Вместо Unity поддельный сервер (unity_server.py), вместо модели готовые ответы."""
 import json
+import logging
 import re
 import shutil
 import sys
@@ -17,8 +18,14 @@ import unity  # noqa: E402
 import unityhands as hands  # noqa: E402
 from unity_server import FakeUnity  # noqa: E402
 
+unity.gone = lambda pid: False  # процесса поддельной Unity в Windows нет
 fails = 0
 WORK = Path(tempfile.mkdtemp(prefix="rep_unity_"))
+LOG: list[str] = []
+keep = logging.Handler()
+keep.emit = lambda rec: LOG.append(rec.getMessage())
+logging.getLogger("tutor").addHandler(keep)
+logging.getLogger("tutor").setLevel(logging.INFO)
 
 
 def check(name, cond, extra=""):
@@ -272,7 +279,11 @@ check("files of the job", sorted(job.files.made) == ["Assets/Materials/Green.mat
 check("her scenes are never saved", not any(n.startswith(("scene save", "editor save")) for n, _ in f.calls))
 check("what is remembered", hands.deeds(job, res[1]) == {"summary": "Пол есть, игрок ходит.", "files": ["Assets/Materials/Green.mat", "Assets/Scripts/Move.cs"], "scene": True})
 
+check("a copy of the scene is kept aside, the scene itself is not saved", len(job.copies) == 1 and re.fullmatch(r"Library/Repetitor/[\d -]+/before/SampleScene\.unity", job.copies[0]) is not None
+      and "Player" in (f.root / job.copies[0]).read_text("utf-8") and "Floor" not in (f.root / job.copies[0]).read_text("utf-8"), str(job.copies))
+LOG.clear()
 r = hands.undo(job, pr)
+check("the log tells whether the scene is the same", any("строчка в строчку" in x for x in LOG), str(LOG))
 now = {p.relative_to(f.root).as_posix(): p.read_bytes() for p in (f.root / "Assets").rglob("*") if p.is_file()}
 check("«Вернуть как было»: scene and files are back", r["ok"] and r["message"] == "Всё снова как было." and f.scene == ["Main Camera", "Directional Light", "Player"] and now == before, str((r, f.scene, set(now) ^ set(before))))
 check("new files went to the bin with their folder", sorted(f.bin) == ["Assets/Materials", "Assets/Materials/Green.mat", "Assets/Scripts/Move.cs"], str(f.bin))
@@ -305,7 +316,7 @@ job, res, seen = work(f, pr, [f"Пол.\n{R3}run Пол\n//@ make Floor\n{R3}\n{
 f.edit("Her tree")
 (f.root / "Assets/Scripts/Keep.cs").write_text("class Keep { int hers; }", "utf-8")
 r = hands.undo(job, pr)
-check("her later edits: asks first", r.get("confirm") and "отменится и это" in r["confirm"] and "Floor" in f.scene and (f.root / "Assets/Scripts/Other.cs").exists(), str(r))
+check("her later edits: asks first and names them", "(Create Her tree)" in r.get("confirm", "") and "отменится и это" in r["confirm"] and "Floor" in f.scene and (f.root / "Assets/Scripts/Other.cs").exists(), str(r))
 r = hands.undo(job, pr, sure=True)
 check("her later edits: goes back when she agrees, but her file stays", r["ok"] and "Floor" not in f.scene and "Her tree" not in f.scene and "Assets/Scripts/Keep.cs" in r["message"]
       and (f.root / "Assets/Scripts/Keep.cs").read_text("utf-8") == "class Keep { int hers; }" and not (f.root / "Assets/Scripts/Other.cs").exists(), str(r))
@@ -338,6 +349,60 @@ def add_late(turns):
     (f.root / "Assets/Scripts/Late.cs").write_text("class Late { }\n", "utf-8")
     return f"а\n{R3}look\nfile Assets/Scripts/Late.cs\n{R3}\n{R3}file Assets/Scripts/Late.cs\nclass Late {{ int a; }}\n{R3}"
 
+
+# она правит скрипты, пока помощник работает
+def saves(rel, text, reply):
+    """Ответ модели, перед которым она успела сохранить свой файл."""
+    def fn(turns):
+        (f.root / rel).write_text(text, "utf-8")
+        return reply
+    return fn
+
+
+S = "Assets/Scripts/"
+for name in ("Shared", "Ours", "Both"):
+    (f.root / (S + name + ".cs")).write_text(f"class {name} {{ }}\n", "utf-8")
+link.compile()
+writes = lambda name, body: f"а\n{R3}file {S}{name}.cs\n{body}\n{R3}"
+job, res, seen = work(f, pr, [
+    f"а\n{R3}look\nfile {S}Shared.cs\nfile {S}Ours.cs\nfile {S}Both.cs\n{R3}",
+    saves(S + "Shared.cs", "class Shared { int hers; }\n", writes("Shared", "class Shared { int ours; }")),
+    f"а\n{R3}look\nfile {S}Shared.cs\n{R3}",
+    writes("Shared", "class Shared { int hers, ours; }"),
+    writes("Ours", "class Ours { int ours; }"),
+    saves(S + "Ours.cs", "class Ours { int ours, hers; }\n", writes("Both", "class Both { int a; }")),
+    saves(S + "Both.cs", "class Both { int a, hers; }\n", f"а\n{R3}look\nfile {S}Both.cs\n{R3}"),
+    writes("Both", "class Both { int a, hers, b; }"),
+    f"а\n{R3}run Шаг\n//@ make Cube\n//@ hers {S}Hers.cs\n{R3}\n{R3}done\nок\n{R3}"])
+texts = [s[-1].text for s in seen]
+check("she saved the script after the model had read it: not overwritten", "за это время" in texts[2] and "int hers; }" in texts[3], texts[2])
+check("after reading it again the script is written", "обновлён" in texts[4], texts[4])
+check("her own script saved during a step is not ours", S + "Hers.cs" not in {**job.files.made, **job.files.changed} and sorted(job.files.changed) == [S + "Both.cs", S + "Ours.cs", S + "Shared.cs"], str(job.files.changed))
+r = hands.undo(job, pr)
+got = {n: (f.root / (S + n + ".cs")).read_text("utf-8") for n in ("Shared", "Ours", "Both", "Hers")}
+check("taking back: her version of the script returns, not the older one", got["Shared"] == "class Shared { int hers; }\n", got["Shared"])
+check("taking back: what she edited after us stays", r["ok"] and "ты тоже правила" in r["message"] and "int ours, hers" in got["Ours"] and "a, hers, b" in got["Both"] and "now" in got["Hers"] and "Cube" not in f.scene, str((r, got)))
+for name in got:
+    (f.root / (S + name + ".cs")).unlink()
+(f.root / (S + "Long.cs")).write_text("class Long\n{\n" + "    int a; // строка\n" * 2000 + "}\n", "utf-8")
+link.compile()
+job, res, seen = work(f, pr, [f"а\n{R3}look\nfile {S}Long.cs\n{R3}", writes("Long", "class Long { }"), f"а\n{R3}done\nок\n{R3}"])
+check("a script that is seen only in part cannot be rewritten", "виден не целиком" in seen[1][-1].text and "слишком длинный" in last(seen) and (f.root / (S + "Long.cs")).stat().st_size > 30_000, last(seen))
+(f.root / (S + "Long.cs")).unlink()
+link.compile()
+
+# пакет ставится минуты, и за это время она могла поправить что угодно
+part = hands.Files(f.root, "part")
+(f.root / "Assets/Sky.mat").write_text("old\n", "utf-8")
+was = part.list()
+(f.root / "Assets/Sky.mat").write_text("her new\n", "utf-8")
+(f.root / (S + "New.cs")).write_text("class New { }\n", "utf-8")
+(f.root / "Assets/Settings.asset").write_text("made by the package\n", "utf-8")
+(f.root / "Packages/manifest.json").write_text((f.root / "Packages/manifest.json").read_text("utf-8") + "\n", "utf-8")
+check("files saved while a package is being added are hers", part.noted(was, part.list(), package=True) == ["Assets/Settings.asset"] and list(part.changed) == ["Packages/manifest.json"], str((part.made, part.changed)))
+for name in ("Assets/Sky.mat", S + "New.cs", "Assets/Settings.asset"):
+    (f.root / name).unlink()
+link.compile()
 
 old, hands.COPY_TIME = hands.COPY_TIME, -1
 job, res, seen = work(f, pr, [add_late, f"а\n{R3}done\nок\n{R3}"])
@@ -432,15 +497,46 @@ f.restart()
 f.start()
 pr = unity.Project(f.root, 0, f.pid)
 r = hands.undo(job, pr)
-check("after a restart the scene cannot be undone: asks about the files", "запускали заново" in r.get("confirm", "") and (f.root / "Assets/Scripts/Tower.cs").exists(), str(r))
+check("after a restart the scene cannot be undone: asks about the files", "Unity их больше не помнит" in r.get("confirm", "") and job.copies[0] in r["confirm"] and "только файлы?" in r["confirm"] and (f.root / "Assets/Scripts/Tower.cs").exists(), str(r))
 r = hands.undo(job, pr, sure=True)
-check("after a restart the files still go back", r["ok"] and "Сцену отменить нельзя" in r["message"] and not (f.root / "Assets/Scripts/Tower.cs").exists(), str(r))
+check("after a restart the files still go back", r["ok"] and "Правки в сцене отменить нельзя" in r["message"] and not (f.root / "Assets/Scripts/Tower.cs").exists(), str(r))
+
+# Undo вернул не всё
+job, res, seen = work(f, pr, [f"а\n{R3}run Шаг\n//@ make Tower\n{R3}\n{R3}done\nну\n{R3}"])
+f.undo[-1] = (f.undo[-1][0], [*f.undo[-1][1], "Half"], f.undo[-1][2])
+LOG.clear()
+r = hands.undo(job, pr)
+check("something is left in the scene: said, with the place of the copy", r["ok"] and "В сцене осталось: Half." in r["message"] and job.copies[0] in r["message"], str(r))
+check("the log shows what differs", any("прибавилось 1" in x and "+m_Name: Half" in x for x in LOG), str(LOG))
+(f.root / job.copies[0]).unlink()
+check("no copy: nothing is promised", "копия" not in str(hands.undo(job, pr)).lower())
+f.scene.remove("Half")
+
+
+# другая сцена
+def other(turns):
+    f.open_scene("Assets/Scenes/Menu.unity", ["Canvas"])
+    return f"а\n{R3}run Ещё\n//@ make Late\n{R3}"
+
+
+job, res, seen = work(f, pr, [f"а\n{R3}run Шаг\n//@ make Tower\n{R3}", other])
+check("another scene was opened in the middle: the job stops and touches nothing there", getattr(res, "kind", "") == "scene" and "открыли другую сцену" in str(res) and f.scene == ["Canvas"], str((res, f.scene)))
+r = hands.undo(job, pr)
+check("another scene: nothing to take back, said plainly", r["ok"] is False and "confirm" not in r and "Unity их больше не помнит" in r["message"] and f.scene == ["Canvas"], str(r))
+job, res, seen = work(f, pr, [lambda turns: (f.open_scene("Assets/Scenes/SampleScene.unity", ["Main Camera", "Directional Light", "Player"]), f"а\n{R3}command gameobject create\n{{\"name\": \"Cube\"}}\n{R3}")[1]])
+check("another scene before the first step: a command stops too", getattr(res, "kind", "") == "scene" and "Cube" not in f.scene and not job.scene, str((res, f.scene)))
+
+# шаги, после которых в сцене ничего не осталось
+job, res, seen = work(f, pr, [f"а\n{R3}run Шаг\n//@ make Half\n//@ throw\n{R3}", f"а\n{R3}run Шаг\n//@ cs\n{R3}", f"а\n{R3}done\nне вышло\n{R3}"])
+check("only fallen steps: nothing to take back", job.scene is False and "Half" not in f.scene and not job.files.made, str(f.scene))
 
 # память о деле
 import core  # noqa: E402
-turns = [core.Turn("user", "сделай"), core.Turn("assistant", "Вот кнопка", data={"unity": {"summary": "Пол есть", "files": ["Assets/A.cs"]}}), core.Turn("user", "а теперь?")]
+turns = [core.Turn("user", "сделай"), core.Turn("assistant", "Вот кнопка", data={"unity": {"summary": "Пол есть", "files": ["Assets/A.cs"]}}), core.Turn("user", "а теперь?"),
+         core.Turn("assistant", "Кнопка", data={"unity": {"summary": "Куб есть", "undone": "Отменено. Правки в сцене отменить нельзя."}})]
 got = hands.with_deeds(turns)
 check("the next question knows what was done", "помощник поработал в её Unity. Итог: Пол есть Файлы: Assets/A.cs." in got[1].text and turns[1].text == "Вот кнопка" and got[0] is turns[0], got[1].text)
+check("and how it was taken back", got[3].text.endswith("Итог: Куб есть Потом она нажала «Вернуть как было». Итог: Отменено. Правки в сцене отменить нельзя.]"), got[3].text)
 keeps = [p for p in (f.root / "Library/Repetitor").iterdir() if p.is_dir()]
 check("old copies do not pile up", 1 <= len(keeps) <= hands.KEEP_JOBS + 1, str(len(keeps)))
 check("nothing of ours is left in Assets", not [p for p in (f.root / "Assets").rglob("*") if "repetitor" in p.name.lower()])

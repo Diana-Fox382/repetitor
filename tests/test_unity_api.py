@@ -48,6 +48,7 @@ api._js = lambda *a: js.append(a)
 tutor.wincapture.focus_window = focused.append
 open_now = []
 unity.opened = lambda: list(open_now)
+unity.gone = lambda pid: False  # процесса поддельной Unity в Windows нет
 
 
 def fake_ask(cfg, system, turns, *a, usage=None, **kw):
@@ -170,7 +171,7 @@ r = api.undo_unity(two)
 check("the newer job goes back", r["ok"] and r["message"] == "Всё снова как было." and "Enemy" not in f.scene and "Floor" in f.scene and r["more"] is False, str(r))
 r = api.undo_unity(key)
 check("then the older one, without questions", r["ok"] and "Floor" not in f.scene and not (f.root / "Assets/Scripts/Move.cs").exists(), str(r))
-check("the model knows that it was taken back", "Потом она вернула всё как было" in tutor.unityhands.with_deeds(api._conv.all_turns())[1].text)
+check("the model knows that it was taken back", "Потом она нажала «Вернуть как было». Итог: Всё снова как было." in tutor.unityhands.with_deeds(api._conv.all_turns())[1].text)
 html = [m["html"] for m in api._chat_payload()["messages"] if m["role"] == "assistant"][0]
 check("the card says so too", "вернули как было" in html and "✓" not in html.split("aires", 1)[1][:80])
 check("nothing left to take back", "уже нельзя" in api.undo_unity(key)["message"])
