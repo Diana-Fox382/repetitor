@@ -48,6 +48,7 @@ api._js = lambda *a: js.append(a)
 tutor.wincapture.focus_window = focused.append
 open_now = []
 unity.opened = lambda: list(open_now)
+unity.gone = lambda pid: False  # процесса поддельной Unity в Windows нет
 
 
 def fake_ask(cfg, system, turns, *a, usage=None, **kw):

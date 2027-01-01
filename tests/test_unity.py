@@ -17,6 +17,7 @@ import unity  # noqa: E402
 import unityhands as hands  # noqa: E402
 from unity_server import FakeUnity  # noqa: E402
 
+unity.gone = lambda pid: False  # процесса поддельной Unity в Windows нет
 fails = 0
 WORK = Path(tempfile.mkdtemp(prefix="rep_unity_"))
 

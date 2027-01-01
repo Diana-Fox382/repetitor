@@ -69,8 +69,9 @@ wait(lambda: not api._mouse_running, 10)
 tl = (APP / "tutor.log").read_text("utf-8", "replace")
 check("пропуска Unity Hub в журнале нет", "SECRETTOKEN123" not in tl and "accessToken" not in tl)
 print("журнал:", *[x for x in tl.splitlines() if "unity" in x][-14:], sep="\n  ")
+check("Unity открыта", unity.gone(p.pid) is False)
 p.terminate()
-time.sleep(1); check("закрыли: больше не видно", unity.opened() == [])
+time.sleep(1); check("закрыли: больше не видно", unity.opened() == [] and unity.gone(p.pid) is True)
 for t in ("test_unity", "test_unity_api", "test_mouse", "test_core"):
     r = subprocess.run([sys.executable, str(SRC / f"tests/{t}.py")], capture_output=True, timeout=600)
     out = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace"); fl = [x for x in out.splitlines() if x.startswith("FAIL")]
