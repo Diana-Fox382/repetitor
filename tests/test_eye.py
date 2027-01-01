@@ -29,6 +29,7 @@ from PIL import Image, ImageChops, ImageStat  # noqa: E402
 import chime  # noqa: E402
 import eye  # noqa: E402
 import eye_art as art  # noqa: E402
+import picker  # noqa: E402,F401  до подделки Windows: ему нужны настоящие описания её функций
 
 fails = 0
 
@@ -714,10 +715,19 @@ class Voice:
     def status(self):
         return {"state": "ready" if self.started else "off", "can_speak": bool(self.started), "can_listen": bool(self.started)}
 
+    woken = 0
+
+    def wake(self, what="speak"):
+        self.woken += 1
+        return True
+
     def can_speak(self):
         return bool(self.started)
 
     def stop_speaking(self):
+        pass
+
+    def close(self):
         pass
 
 
@@ -870,18 +880,18 @@ def launch(argv, busy=False, eye_ok=True, session=None):
         fn()
 
     keep = (tutor.instance.Lock, tutor.instance.Server, tutor.instance.hand_over, tutor.webview.create_window, tutor.webview.start,
-            tutor.os._exit, tutor.voice.VoiceEngine)
+            tutor.os._exit, tutor.voicehost.VoiceHost)
     tutor.instance.Lock, tutor.instance.Server = Lock, Server
     tutor.instance.hand_over = lambda d, msg, wait=0: handed.append(msg) or True
     tutor.webview.create_window, tutor.webview.start = create_window, start
     tutor.os._exit = lambda code: None
-    tutor.voice.VoiceEngine = lambda cfg, **k: Voice()
+    tutor.voicehost.VoiceHost = lambda cfg, **k: Voice()
     try:
         tutor.main()
     finally:
         sys.argv = old
         (tutor.instance.Lock, tutor.instance.Server, tutor.instance.hand_over, tutor.webview.create_window, tutor.webview.start,
-         tutor.os._exit, tutor.voice.VoiceEngine) = keep
+         tutor.os._exit, tutor.voicehost.VoiceHost) = keep
     return handed
 
 
@@ -911,7 +921,11 @@ a._open_window()
 check("the voice loads once", a._voice.started == 1)
 launch(["--eye"])
 made["api"]._eye_action("start")
-check("a pomodoro was started from the eye: the voice loads for its phrase", made["api"]._voice.started == 1 and made["api"]._folded)
+a = made["api"]
+check("a pomodoro was started from the eye: the voice sleeps on", a._voice.started == a._voice.woken == 0 and a._folded)
+a._cfg["voice_enabled"], a._voice.started = True, 1
+a._on_pomodoro("soon", a._pomo.state())
+check("it is woken just before the ring", a._voice.woken == 1 and a._folded)
 made["api"]._pomo.act("stop")
 launch(["--eye"], session={"v": 1, "day": "", "done": 0, "work": 0, "session": {
     "status": "run", "phase": "focus", "left": 900, "total": 1500, "over": 0, "series": 0, "counted": False, "at": time.time()}})

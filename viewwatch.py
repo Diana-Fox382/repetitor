@@ -28,6 +28,7 @@ DENSE = 0.55            # ...и в этой области поменялась 
 SCROLL_MIN = 0.03       # совсем мелочь сдвигом не считаем
 SHIFT_MAX = 32          # сдвиг ищем в пределах стольких пикселей уменьшенной картинки (около 12 %)
 SHIFT_GAIN = 0.45       # сдвиг найден, если с ним разница падает хотя бы до этой доли
+NOTICED, TINY = 48, 70  # картинка нетронута, если яркость сменилась больше чем на столько не больше чем у стольких точек
 
 
 def norm_title(title) -> str:
@@ -40,6 +41,13 @@ def small(img: Image.Image, width: int = SMALL_W) -> Image.Image:
     w, h = img.size
     height = max(GRID[1], round(h * width / max(1, w)))
     return img.convert("L").resize((width, height), Image.BOX)
+
+
+def untouched(a: Image.Image, b: Image.Image) -> bool:
+    """Точка в точку та же картинка. Мигающая палочка в поле ввода и мышь не в счёт, а новое слово уже в счёт."""
+    if a.size != b.size:
+        return False
+    return sum(ImageChops.difference(a.convert("L"), b.convert("L")).histogram()[NOTICED:]) <= TINY
 
 
 def _cells(img: Image.Image) -> list[float]:

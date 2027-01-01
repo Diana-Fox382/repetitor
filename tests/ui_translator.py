@@ -41,7 +41,7 @@ def check(name, ok, extra=""):
 pr, talk = Provider(), Provider()
 talk.models = ["claude-sonnet-5-6"]
 talk.words = "# Заголовок\n\nЭто перевод **словами**."
-(APP / "config.json").write_text(json.dumps({"update_check": False, "voice_enabled": False, "active_profile": "talk", "connection_profiles": [
+(APP / "config.json").write_text(json.dumps({"translator_reply": "picture", "update_check": False, "voice_enabled": False, "active_profile": "talk", "connection_profiles": [
     {"id": "talk", "name": "Для разговора", "api_format": "openai", "base_url": talk.url, "api_key": "k1", "active_model": "m",
      "models": [{"id": "m", "name": "Claude Sonnet", "model": "claude-sonnet-5-6"}]},
     {"id": "draw", "name": "Для картинок", "api_format": "openai", "base_url": pr.url, "api_key": "k2", "models": []}]}), "utf-8")
@@ -129,7 +129,7 @@ with sync_playwright() as p:
     pg.click("#bTr")
     live(500)
     check("the translator opens with the attached picture, the unfinished question stays in the chat", pg.is_visible("#tbar") and count("#atts .att") == 1 and pg.input_value("#in") == ""
-          and "верну его на русском" in pg.inner_text("#empty"))
+          and "Переведу на любой язык" in pg.inner_text("#empty"))
     check("the painter is found by itself and named", "gpt-image-2.6-sunburst" in pg.inner_text("#tMeta") and count(".trneed") == 0, pg.inner_text("#tMeta"))
     check("only what is needed here is shown", pg.is_visible("#trMode") and not pg.is_visible("#bTr") and not pg.is_visible("#bRate") and not pg.is_visible("#qConnection")
           and pg.get_attribute("#trMode [data-reply=picture]", "aria-checked") == "true")
@@ -146,6 +146,15 @@ with sync_playwright() as p:
     check("the picture has come", count(".trpic") == 1 and red(colour(".trfig .now", 200, 110)) and pg.locator(".msg.ai .act").evaluate_all("e => e.map(x => x.dataset.act)") == ["pcopy", "psave", "popen", "regen", "del"])
     box = lambda s: pg.locator(s).bounding_box()
     check("it fits the window and keeps its form", box(".trfig")["width"] <= 452 and abs(box(".trfig .now")["width"] / box(".trfig .now")["height"] - 1.6) < .02, str(box(".trfig .now")))
+    seen = lambda: float(pg.evaluate("getComputedStyle(document.querySelector('.trflip')).opacity"))
+    f = box(".trfig")
+    pg.mouse.move(f["x"] + 60, f["y"] + f["height"] / 2)
+    live(300)
+    far = seen()
+    pg.mouse.move(f["x"] + f["width"] - 90, f["y"] + 30)
+    live(300)
+    near = seen()
+    check("the button does not cover the picture: it appears, half transparent, only when the mouse comes to its corner", far == 0 and abs(near - .6) < .01, f"{far} {near}")
     pg.click(".trflip")
     n, w = box(".trfig .now"), box(".trfig .was")
     check("«Оригинал»: the same place, the original picture", pg.inner_text(".trflip") == "Перевод" and pg.evaluate("getComputedStyle(document.querySelector('.trfig .now')).visibility") == "hidden"
@@ -166,7 +175,7 @@ with sync_playwright() as p:
     pg.click("[data-act=popen]")
     live(200)
     check("the usual viewer: told that it is only in Windows", "Windows" in toast())
-    check("the hint in the input now mentions corrections", "правка" in pg.get_attribute("#in", "placeholder"))
+    check("the hint in the input says what can be sent", all(w in pg.get_attribute("#in", "placeholder").lower() for w in ("текст", "вопрос", "снимок")))
 
     # ---------------------------------------------------------------- правка и вопрос
     pg.fill("#in", "заголовок короче")
@@ -226,7 +235,7 @@ with sync_playwright() as p:
     pg.fill("#in", "")
     pg.click("#trMode [data-reply=text]")
     live(200)
-    check("the switch is remembered", json.loads((APP / "config.json").read_text("utf-8"))["translator_reply"] == "text" and "текст" in pg.get_attribute("#in", "placeholder"))
+    check("the switch is remembered", json.loads((APP / "config.json").read_text("utf-8"))["translator_reply"] == "text" and "переводит claude-sonnet-5-6" in pg.inner_text("#tMeta"), pg.inner_text("#tMeta"))
     n = len(pr.drawings())
     attach(page())
     pg.keyboard.press("Enter")
@@ -292,7 +301,7 @@ with sync_playwright() as p:
     pg.fill("#in", "")
     pg.click("#bNew")
     live(300)
-    check("«Новый разговор» stays here", pg.is_visible("#tbar") and pics() == 0 and "верну его на русском" in pg.inner_text("#empty"))
+    check("«Новый разговор» stays here", pg.is_visible("#tbar") and pics() == 0 and "Переведу на любой язык" in pg.inner_text("#empty"))
     pg.click("#bHist")
     live(300)
     item = pg.locator(".hitem").first
@@ -317,7 +326,7 @@ with sync_playwright() as p:
     pg.click("#tSet")
     live(700)
     top = box("#sTrHead")["y"]
-    check("«Настроить» opens the right place", pg.is_visible("#set.open") and 0 <= top < 300 and pg.input_value("#sTrConn") == "draw" and pg.input_value("#sTrModel") == "gpt-image-2.6-sunburst", str(top))
+    check("«Настроить» opens the right place", pg.is_visible("#set.open") and -1 <= top < 300 and pg.input_value("#sTrConn") == "draw" and pg.input_value("#sTrModel") == "gpt-image-2.6-sunburst", str(top))
     check("the models of the key are listed", pg.locator("#sTrModel option").all_inner_texts() == ["Лучшая из доступных", "gpt-image-2.6-sunburst", "gpt-image-2", "Вписать ID вручную…"] and "2 модели" in pg.inner_text("#sTrStatus"))
     pg.select_option("#sTrConn", "talk")
     live(500)
@@ -356,7 +365,7 @@ with sync_playwright() as p:
     live(700)
     pg.click("#bNew")
     live(300)
-    check("nobody draws: said at the top and on the clean sheet", "нужен ключ" in pg.inner_text("#tMeta") and pg.is_visible(".trneed") and pg.locator(".trneed button").all_inner_texts() == ["Добавить ключ", "Переводить словами"])
+    check("nobody draws: said at the top and on the clean sheet", "нужен ключ" in pg.inner_text("#tMeta") and pg.is_visible(".trneed") and pg.locator(".trneed button").all_inner_texts() == ["Добавить ключ", "Быстро"])
     attach(page())
     pg.keyboard.press("Enter")
     live(400)
@@ -365,11 +374,11 @@ with sync_playwright() as p:
     live(200)
     pg.click(".trneed button:has-text('Добавить ключ')")
     live(500)
-    check("«Добавить ключ» opens the settings", pg.is_visible("#set.open") and 0 <= box("#sTrHead")["y"] < 300)
+    check("«Добавить ключ» opens the settings", pg.is_visible("#set.open") and -1 <= box("#sTrHead")["y"] < 300)
     pg.click("#sClose")
-    pg.click(".trneed button:has-text('Переводить словами')")
+    pg.click(".trneed button:has-text('Быстро')")
     live(200)
-    check("«Переводить словами» turns the switch", pg.get_attribute("#trMode [data-reply=text]", "aria-checked") == "true")
+    check("«Быстро» turns the switch, and the note goes away", pg.get_attribute("#trMode [data-reply=fast]", "aria-checked") == "true" and count(".trneed") == 0)
     pg.click("#trMode [data-reply=picture]")
     live(100)
     pr.reset()

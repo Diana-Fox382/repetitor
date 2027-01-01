@@ -33,7 +33,7 @@ with sync_playwright() as p:
       }};""")
     pg.evaluate("app.addUser('где кнопка?', []); app.startAi();")
     pg.evaluate("h => app.onDone(h, '')", FIG)
-    btns = pg.query_selector_all(".onscreen")
+    btns = pg.query_selector_all("#log .onscreen")
     r["one button, only for the window snapshot"] = len(btns) == 1
     r["chip hidden at first"] = not pg.evaluate("document.querySelector('#mchip').classList.contains('show')")
     pg.evaluate("app.marksShown('k1', 30)")
@@ -104,6 +104,32 @@ with sync_playwright() as p:
     r["system 'reduce motion': no animation"] = "lm-" not in pg.evaluate(last)
     pg.emulate_media(reduced_motion="no-preference")
     r["animation setting shown as a choice"] = pg.evaluate("document.querySelector('#sAnim').value") == "live"
+
+    # второй взгляд: пока он идёт, пометки бледные, потом встают на место
+    pg.evaluate("document.querySelector('#set').classList.remove('open')")
+    one = lambda key, x, vb="0 0 1280 720": (f'<figure class="annot" data-screen="{key}"><svg viewBox="{vb}"><rect width="1280" height="720" fill="#35343a"/><g class="marks">'
+                                             f'<g data-what="кнопка"><circle class="t" cx="{x}" cy="300" r="60" stroke="#ff3b6b" stroke-width="5" fill="none"/></g></g></svg></figure>')
+    pg.evaluate("app.addUser('где она?', []); app.startAi();")
+    cost = {"in": 1000, "out": 100, "cached": 0, "cost": 0.2, "currency": "₽"}
+    pg.evaluate("([h, u]) => app.onDone(h, '', 77, u, {looking: true})", [one("a", 300) + "<p>и вторая</p>" + one("b", 900), cost])
+    get = "() => [...document.querySelectorAll('.msg[data-turn=\"77\"] figure.annot')].map(f => [f.classList.contains('looking'), f.dataset.screen, f.querySelector('.t').getAttribute('cx'), f.querySelector('svg').getAttribute('viewBox'), getComputedStyle(f.querySelector('.marks')).opacity, f.querySelector('.t').getAttribute('class')])"
+    st = pg.evaluate(get)
+    r["second look: marks are pale and still"] = [s[0] for s in st] == [True, True] and st[0][4] == "0.35" and "lm-" not in st[0][5]
+    pg.wait_for_timeout(200)
+    pg.screenshot(path=str(OUT / "ui_marks_looking.png"))
+    pg.evaluate("h => app.marksSettled(77, h, null, false)", [one("c", 320), one("d", 900)])
+    st = pg.evaluate(get)
+    r["second look goes on: marks are what is known so far"] = [s[:3] for s in st] == [[True, "c", "320"], [True, "d", "900"]]
+    pg.evaluate("([h, u]) => app.marksSettled(77, h, u, true)", [[one("e", 340, "100 100 640 360"), one("f", 900)], cost | {"in": 2100, "cost": 0.4, "looks": 1}])
+    st = pg.evaluate(get)
+    r["second look is over: marks stand in place and come alive"] = [s[:3] for s in st] == [[False, "e", "340"], [False, "f", "900"]] and st[0][3] == "100 100 640 360" and "lm-draw" in st[0][5]
+    r["the price includes the second look"] = pg.evaluate("(() => { const c = document.querySelector('.msg[data-turn=\"77\"] .cost'); return c.textContent.includes('0,4') && c.title.includes('вторым взглядом'); })()")
+    pg.click('.msg[data-turn="77"] .onscreen')
+    pg.wait_for_timeout(50)
+    r["the button shows the settled marks"] = pg.evaluate("CALLS").count(["show", "e"]) == 1 and pg.evaluate("document.querySelectorAll('.msg[data-turn=\"77\"] .onscreen').length") == 2
+    pg.evaluate("app.marksSettled(78, [], null, true)")
+    r["the setting is in the form"] = pg.evaluate("document.querySelector('#sLook').value") == "auto" and pg.evaluate("(()=>{document.querySelector('#sLook').value='off'; return formData().second_look})()") == "off"
+    r["the connection check tells about the eye"] = "точек" in pg.evaluate("checkHtml({text_ok: true, text: 'да', image_ok: true, image: 'красный', aim: 'ошибка около 2 точек'})")
     b.close()
 
 bad = [k for k, v in r.items() if not v]

@@ -42,20 +42,27 @@ SWIPE_DIR = APP_DIR / "swipe"  # Свайпалка: пометки по пап�
 LOG_PATH = APP_DIR / "tutor.log"
 TITLE = "Репетитор"
 RELOC_PATH = APP_DIR / "relocations.json"  # журнал переносов со ссылкой
+GLOSSARY_PATH = APP_DIR / "glossary.json"  # словарик переводчика и новеллы
 POMO_PATH = APP_DIR / "pomodoro.json"  # Помодоро: сегодняшние помидоры и тот, что идёт
 MOVER_REUSE_SECONDS = 30 * 60  # после поправки типа диска собранный список программ годится полчаса
 SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_marks", "theme", "program",
-                "update_check", "capture", "window_frame", "friendly", "marks_animation", "history",
+                "update_check", "capture", "window_frame", "friendly", "marks_animation", "second_look", "history",
                 "price_in", "price_out", "price_currency", "show_cost", "cleanup_tools", "quarantine_days",
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
                 "translator_connection", "translator_model", "translator_base_url", "translator_api_key", "translator_quality",
-                "translator_price", "translator_parts",
+                "translator_price", "translator_parts", "translator_words_connection", "translator_words_model", "screen_hotkey", "screen_again_hotkey",
+                "unity_see",
                 "answer_check", "answer_check_detail", "show_reasoning", "chat_memory_enabled", "chat_memory_text",
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 FILES_AT_ONCE, PICTURES_AT_ONCE = 10, 20  # столько файлов читаем за раз и столько картинок уходит с одним вопросом
-NO_PAINTER = "Чтобы вернуть картинку с русским текстом, нужна модель, которая рисует, например GPT Image. На сохранённых ключах такой не нашлось."
+LAID_MOST = 12  # столько последних снимков с экрана помогают переводить то же место ещё раз
+LOOK_SOON, LOOK_LONG = 12, 60  # столько секунд пометки ждут второго взгляда, чтобы встать на экран, и столько ещё его ждёт чат
+NO_PAINTER = ("Чтобы заново нарисовать картинку с переводом, нужна модель, которая рисует, например GPT Image. На сохранённых ключах такой не нашлось. "
+              "Можно выбрать «Быстро»: перевод ляжет поверх снимка, и рисовать ничего не нужно.")
+CHANGED = ("Страница после снимка поменялась (прокрутка, масштаб или другое окно), перевод встал бы мимо. "
+           "Верни её как на снимке или сделай новый.")
 ADV_STOPPED = "Оценка остановлена: окно закрыли. Выбери ещё раз, и я начну заново."
 # системный заголовок окна под тему: (светлые значки на тёмном?, фон, текст, рамка)
 THEME_CHROME = {
@@ -68,7 +75,7 @@ THEME_CHROME = {
 }
 # фон окна, пока страница ещё грузится: без вспышки чужого цвета
 WINDOW_BG = {"classic": "#1a191b", "glass": "#15112b", "soft": "#e8ebef", "soft-mint": "#e6e3dc", "clay": "#f3ede4", "sis": "#1a0508"}
-VOICE_SETTING_KEYS = ("voice_enabled", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
+VOICE_SETTING_KEYS = ("voice_enabled", "voice_keep", "voice_hotkey", "voice_reply", "voice_auto_send", "tts_speaker",
                       "rvc_model", "rvc_index", "rvc_pitch", "rvc_index_rate", "stt_model",
                       "tts_engine", "fish_api_key", "fish_voice", "fish_model", "fish_speed", "fish_pitch", "mic_silence_ms", "voice_gender")
 FISH_PHRASE = "Привет! Вот так теперь звучит мой голос. Подвинь высоту и темп, если что-то режет слух, и послушай ещё раз."
@@ -96,6 +103,7 @@ try:
     import wincapture
     wincapture.set_dpi_awareness()
     import advisor
+    import aim
     import autostart
     import chime
     import connections
@@ -103,29 +111,37 @@ try:
     import contents
     import filechat
     import dossier
+    import glossary
     import eye
     import history
     import illustrator
     import photoshop
     import instance
+    import livesheet
     import mouse
     import mover
     import relocate
+    import ocr
     import overlay
+    import picker
     import openrouter_catalog
     import ddtokens_catalog
     import pomodoro
     import safety
+    import screentext
     import shellmenu
     import spend
     import swipe
     import swipe_files
     import speech_text
     import translator
+    import unity
+    import unityhands
     import updates
     import viewwatch
     import voice
     import voice_presets
+    import voicehost
     import webview
     import winframe
     from PIL import Image
@@ -158,6 +174,7 @@ class Api:
         self._chrome_theme = None  # тема, которую сейчас примеряют в настройках
         self._overlay = overlay.ScreenOverlay(rect_of=wincapture.window_rect)
         self._overlay.on_hidden = self._marks_gone
+        self._overlay.on_esc = self._sheet_dismissed
         self._view_watch = None     # следит, тот ли вид в окне под пометками
         # живые пометки и голос: фразы устной части этого ответа и сколько из них уже зазвучало
         self._sync_lock = threading.Lock()
@@ -168,6 +185,13 @@ class Api:
         self._ps_action_lock = threading.Lock()
         self._ps_confirmation = None
         self._mouse_running = False
+        # «Сделать в Unity»: какая карточка сейчас работает, что в карточках написано и какие дела ещё можно вернуть
+        self._unity_lock = threading.Lock()
+        self._unity_stop = threading.Event()
+        self._unity_now = ""
+        self._unity_leaving = False  # окно закрыли: в карточку уже не пишем, только убираем за собой
+        self._unity_cards: dict[str, dict] = {}
+        self._unity_jobs: list[unityhands.Job] = []
         self._answer_gen = 0        # номер последнего начатого ответа
         self._cleaner = None        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
         self._drop_hooked = False
@@ -206,8 +230,26 @@ class Api:
                         "journal": {"store": self._journals, "conv": core.Conversation(), "id": None, "meta": {}},
                         "file": self._new_file_chat(), "translate": self._new_translation()}
         self._space = "chat"
-        self._big = {}              # последние снимки в полном размере: вдруг их понесут в переводчик
+        self._big = {}              # последние снимки в полном размере: для второго взгляда на пометки и для переводчика
+        self._aim_lock = threading.Lock()  # глазомер модели узнаём по одной
+        self._aim_tries = {}        # сколько раз в этот запуск уже пробовали
         self._painter_state = ""    # search: ищем, на каком ключе есть модель для картинок, none: не нашли
+        self._words_found = None    # какие модели на сохранённых ключах хорошо переводят (None: ещё не смотрели)
+        self._reader = ocr.Host()  # читает текст со снимков для экранного перевода, живёт отдельным процессом
+        self._picker = picker.Picker()
+        self._glossary = glossary.Glossary(GLOSSARY_PATH)
+        self._painters = {}         # последний перевод снимка: его можно поправить и сразу перерисовать
+        self._painter_rest = None   # когда его пора отпустить
+        self._sheet_busy = False    # перевод на экране ещё готовится
+        self._place_was = None, None, None  # что выделяли на экране в прошлый раз: место, окно и где оно тогда было
+        self._again = load_again()  # место, которое переводит F8: то же самое, только сюда входит и весь экран
+        self._laid = {}             # последние снимки, переведённые быстро: номер -> (как переводили, что переводить не надо, всё ли вышло)
+        self._on_screen = ""        # номер перевода, который сейчас лежит поверх экрана
+        self._screen_ids = set()    # снимки, которые выбраны прямо на экране: перевод ложится поверх него
+        self._setup = None          # как идёт установка чтения: {"state": "load" или "error", "text", "done", "total", "link"}
+        self._setup_stop = threading.Event()
+        self._screen_hotkey, self._screen_hotkey_error = None, ""
+        self._again_hotkey, self._again_hotkey_error = None, ""
         self._chat_lock = threading.Lock()
         self._resumed = False
         self._ledger = spend.Ledger(USAGE_PATH)  # сколько токенов и денег ушло, по дням
@@ -246,7 +288,8 @@ class Api:
         self._eye = eye.EyeWindow(self._eye_action, load_eye_place())
         self._folded = False
         self._fold_lock = threading.RLock()
-        self._voice_asleep = False  # запустились значком: модели голоса ещё не грузили
+        self._voice_asleep = False  # запустились значком: голос ждёт, пока откроют окно
+        self._voice_waits = 0       # сколько готовых фраз ждут, пока голос загрузится
         self._pomo_text = ""        # чем закончился последний помидор: эту фразу повторит значок
 
     # ------------------------------------------------------------ открытый разговор
@@ -431,12 +474,14 @@ class Api:
                     msgs[-1]["kind"] = t.kind
             elif t.kind != filechat.ADVICE:
                 keys: list = []
-                html = core.render_reply(t.text, last_imgs, keys, actions=self._actions(self._space), next_out=[],
-                                         files=self._file_block(start))
+                html = core.render_reply(aim.put(t.text, (t.data or {}).get("marks")), last_imgs, keys, actions=self._actions(self._space), next_out=[],
+                                         files=self._file_block(start), deed=(t.data or {}).get("unity"))
                 msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": t.review or review,
                              "usage": t.usage, "check": t.check})
                 if self._space == "translate" and (t.data or {}).get("pictures"):
                     msgs[-1]["pictures"] = self._pictures(t)
+                if self._space == "translate" and (t.data or {}).get("words"):
+                    msgs[-1]["words"] = self._still_noted(t.data["words"])
             prev_role = t.role
         b = brief or {}
         out = {"id": self._chat_id, "title": b.get("title", ""), "updated": b.get("updated", 0), "messages": msgs}
@@ -1025,7 +1070,7 @@ class Api:
         # у каждого ответа свой номер: прошлый ответ, дописывая историю и пометки уже после конца,
         # не должен снять «занято» с нового (иначе новый вопрос пустили бы посреди ответа)
         self._answer_gen += 1
-        threading.Thread(target=self._draw if self._draws() else self._answer, args=(self._answer_gen,), daemon=True).start()
+        threading.Thread(target=self._worker(), args=(self._answer_gen,), daemon=True).start()
 
     def show_marks(self, key: str, anim: str = "fade", sync: bool = False) -> dict:
         """Показать пометки из ответа поверх настоящего окна. anim: fade (обычный ответ) или draw
@@ -1197,9 +1242,14 @@ class Api:
             return {"ok": False, "message": "Эта задача уже недоступна: она из старого ответа."}
         if not mouse.IS_WINDOWS:
             return {"ok": False, "message": "Показ мышкой работает только в Windows."}
-        if self._mouse_running or self._busy:
+        if self._mouse_running or self._busy or self._unity_now:
             return {"ok": False, "message": "Подожди, репетитор ещё занят."}
         task, hwnd, label = item
+        if "unity" in self._actions() and hwnd not in [p.hwnd for p in unity.opened()]:  # на снимке мог быть урок в браузере
+            hwnd = next((p.hwnd for p in unity.opened()), None)
+            label = "окно Unity"
+            if not hwnd:
+                return {"ok": False, "message": "Не вижу открытой Unity. Открой свой проект и нажми ещё раз."}
         if not hwnd or not wincapture.user32.IsWindow(hwnd):
             hwnd = self._work_window()
             label = "окно, где ты работала"
@@ -1265,7 +1315,7 @@ class Api:
         try:
             pid = inp.pid_of(hwnd)
             is_ps = target is not None
-            guide = mouse.PHOTOSHOP_PROMPT if is_ps else mouse.AGENT_PROMPT
+            guide = mouse.PHOTOSHOP_PROMPT if is_ps else mouse.UNITY_PROMPT if "unity" in self._actions() else mouse.AGENT_PROMPT
 
             def check_target():
                 if not is_ps:
@@ -1277,6 +1327,9 @@ class Api:
                     raise mouse.Stopped("в Photoshop сменился активный документ")
 
 
+            if not aim.load(self._cfg.get("aims"), self._cfg):  # мышка поедет туда, куда скажет модель: сначала узнаём, как она это говорит
+                self._mouse_caption(wincapture.window_rect(hwnd), "Проверяю, как модель видит экран. Это один раз. Esc: стоп")
+            seen = self._learn_aim(self._cfg, self._mouse_stop.is_set)
             for n in range(1, mouse.MAX_ROUNDS + 1):
                 if self._mouse_stop.is_set():
                     raise mouse.Stopped(ex.stop_reason if ex else "остановлено")
@@ -1291,7 +1344,7 @@ class Api:
                 rect = wincapture.window_rect(hwnd)
                 self._hide_overlay(wait=True)
                 img = wincapture.grab(rect)
-                rec = self._store.add(img, label)
+                rec = self._store.add(img, label, self._shot_bounds())
                 rec.screen, rec.hwnd = tuple(rect), hwnd
                 self._mouse_caption(rect, f"Шаг {n}: смотрю на экран и думаю… Esc: стоп")
                 done_text = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)) or "пока ничего"
@@ -1307,7 +1360,7 @@ class Api:
                 problem = ""
                 try:
                     reply = mouse.parse_reply(text)
-                    actions = mouse.validate(reply["do"], rec.w, rec.h)
+                    actions = mouse.validate(aim.rescale_actions(reply["do"], *seen.factor(rec.w, rec.h)) if seen else reply["do"], rec.w, rec.h)
                 except mouse.ActionError as e:
                     problem = str(e)
                     log.warning("mouse round %s: %s", n, e)
@@ -1349,6 +1402,262 @@ class Api:
             self._mouse_running = False
             self._js("mouseDone", key, ok, summary, len(steps))
 
+    # ------------------------------------------------------------ «Сделать в Unity»
+    @staticmethod
+    def _unity_project(hwnd=None) -> unity.Project:
+        """Открытый проект, с которым получится работать, или UnityError с объяснением для неё."""
+        project = unity.find(hwnd)
+        old = unity.too_old(project.version)
+        if old:
+            raise unity.UnityError(old, "old")
+        return project
+
+    @staticmethod
+    def _unity_hello(project: unity.Project, link: unity.Link, say) -> None:
+        """Связь с проектом: ставит пакет, если его нет (она уже согласилась), и ждёт, пока Unity ответит."""
+        have = unity.package_of(project.path)
+        fresh = not have or have.startswith("0.")
+        if fresh:
+            say("Добавляю в проект пакет Unity Pipeline.")
+            unity.add_package(project.path)
+        if link.look()["status"] not in ("ready", "off"):
+            wincapture.focus_window(project.hwnd)  # новый пакет и файлы Unity замечает, когда её окно выходит вперёд
+            say("Жду, пока Unity его подключит. В первый раз это минута-две." if fresh else "Жду ответа от Unity.")
+        link.wait_ready(unity.CONNECT if fresh else 90, say)
+
+    def unity_state(self) -> dict:
+        """Строчка в настройках: какой проект открыт и есть ли с ним связь."""
+        try:
+            project = self._unity_project()
+        except unity.UnityError as e:
+            return {"state": e.kind, "text": str(e)}
+        name, have = f"«{project.name}» (Unity {unity.human(project.version)})", unity.package_of(project.path)
+        if not have or have.startswith("0."):
+            return {"state": "connect", "text": f"Открыт проект {name}, но связи с ним ещё нет."}
+        s = unity.Link(project).look()["status"]
+        return {"state": s, "text": f"Проект {name}: " + {"ready": "связь есть.", "settling": "Unity ещё загружается.",
+                "blocked_by_dialog": "в Unity открыто окно с вопросом, ответь в нём.", "off": "связь выключена в Project Settings → Pipeline."}.get(s, "пакет стоит, но Unity сейчас не отвечает.")}
+
+    def unity_connect(self) -> dict:
+        """Кнопка «Подключить» в настройках: только пакет, без дела."""
+        with self._unity_lock:
+            if self._unity_now:
+                return {"error": "Подожди, прошлое дело в Unity ещё не закончилось."}
+            try:
+                project = self._unity_project()
+            except unity.UnityError as e:
+                return {"error": str(e)}
+            self._unity_now = "connect"
+            self._unity_stop.clear()
+
+        def work():
+            try:
+                self._unity_hello(project, unity.Link(project, self._unity_stop.is_set), lambda text: self._js("unityState", {"state": "wait", "text": text}))
+                out = self.unity_state()
+            except unity.UnityError as e:
+                out = {"state": e.kind or "away", "text": str(e)}
+            except Exception as e:
+                log.exception("unity connect")
+                out = {"state": "away", "text": f"Не получилось: {e}"}
+            finally:
+                self._unity_now = ""
+            self._js("unityState", out)
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def unity_card(self, key: str) -> dict:
+        """Ход работы для карточки, которую нарисовали заново: разговор могли закрыть и открыть."""
+        card = self._unity_cards.get(str(key))
+        return dict(card, running=self._unity_now == str(key)) if card else {}
+
+    def run_unity(self, key: str, install: bool = False) -> dict:
+        """Кнопка «Сделать в Unity». Пакета связи в проекте ещё нет: сначала спрашиваем. install: она согласна."""
+        key = str(key)
+        item = core.UNITY_TASKS.get(key)
+        if "unity" not in self._actions(self._space):
+            return {"ok": False, "message": "Эта кнопка работает в разделе Unity."}
+        if not item:
+            return {"ok": False, "message": "Эта задача уже недоступна: она из старого ответа. Попроси ещё раз."}
+        problem = self._setup_text()
+        if problem:
+            return {"ok": False, "message": problem}
+        with self._unity_lock:
+            if self._unity_now or self._mouse_running or self._busy:
+                return {"ok": False, "message": "Подожди, репетитор ещё занят."}
+            try:
+                project = self._unity_project(item[1])
+            except unity.UnityError as e:
+                return {"ok": False, "message": str(e)}
+            have = unity.package_of(project.path)
+            if (not have or have.startswith("0.")) and not install:
+                return {"ok": False, "need": "package", "message":
+                        f"Чтобы работать в проекте «{project.name}», нужна связь с ним. Это бесплатный пакет самой Unity, Unity Pipeline: он добавляется в проект один раз, "
+                        "отвечает только этому компьютеру и не попадает в готовую игру. Unity минуту-две подумает."}
+            self._unity_now = key
+            self._unity_stop.clear()
+        threading.Thread(target=self._unity_worker, args=(key, project, item[0]), daemon=True).start()
+        return {"ok": True}
+
+    def stop_unity(self) -> bool:
+        self._unity_stop.set()
+        return True
+
+    def _unity_turn(self, task: str) -> tuple:
+        """(разговор, ответ с этой кнопкой, вопрос к нему)."""
+        for sp in self._spaces.values():
+            question = None
+            found = None
+            for t in sp["conv"].all_turns():
+                if t.role == "user":
+                    question = t
+                elif re.search(r"```[ \t]*unity\b", t.text, re.I) and task in " ".join(t.text.split()):
+                    found = (sp["conv"], t, question)
+            if found:
+                return found
+        return None, None, None
+
+    def _unity_worker(self, key: str, project: unity.Project, task: str) -> None:
+        conv, turn, question = self._unity_turn(task)
+        card = self._unity_cards[key] = {"log": [], "ok": False, "summary": "", "end": None}
+        while len(self._unity_cards) > 40:
+            self._unity_cards.pop(next(iter(self._unity_cards)))
+        ok, summary, job, spent = False, "", None, []
+        cfg = dict(self._cfg)
+        cfg["max_tokens"] = max(int(cfg.get("max_tokens") or 0), 8192)  # скрипт целиком длиннее обычного ответа
+
+        def tell(*a) -> None:
+            if not self._unity_leaving:
+                self._js(*a)
+
+        def say(n: int, text: str) -> None:
+            card["log"].append({"n": n, "say": text, "steps": {}})
+            tell("unitySay", key, n, text)
+
+        def step(n: int, i: int, text: str, state: str, code: str = "") -> None:
+            s = {"text": text, "state": state, "code": code[:6000]}
+            if card["log"]:
+                card["log"][-1]["steps"][i] = s
+            tell("unityStep", key, n, i, s)
+
+        def ask(turns: list) -> tuple[str, bool]:
+            usage: dict = {}
+            prompt = (APP_DIR / "unity_hands_prompt.txt").read_text("utf-8")
+            try:
+                return core.ask(cfg, prompt, turns, should_stop=self._unity_stop.is_set, usage=usage,
+                                on_retry=lambda i, n: tell("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…"))
+            finally:
+                rec = spend.record(usage, cfg)
+                self._ledger.add(rec, kind="unity")
+                if rec:
+                    spent.append(rec)
+
+        def picture(b64: str, label: str):
+            import base64
+            import io
+            return self._store.add(Image.open(io.BytesIO(base64.b64decode(b64))), label, self._shot_bounds(cfg))
+        try:
+            link = unity.Link(project, self._unity_stop.is_set)
+            self._unity_hello(project, link, lambda text: say(0, text))
+            about = [f"Она спросила: «{question.text.strip()}»"] if question else []
+            if turn:
+                about.append("Ответ репетитора, под которым она нажала кнопку:\n" + unityhands.cut(re.sub(r"```[ \t]*(?:unity|mouse|overlay|svg|next|speak)\b.*?(?:```|$)", "", turn.text, flags=re.S), 12000))
+            job = unityhands.Job(link, task, "\n\n".join(about), ask, say, step, picture, self._unity_stop,
+                                 pictures=[r for r in (question.images if question else [])][-3:])
+            job.card = key
+            self._unity_jobs = self._unity_jobs[-19:] + [job]
+            ok, summary = job.run()
+        except unity.UnityError as e:
+            summary = str(e)
+        except unity.CommandError as e:
+            summary = f"Unity не выполнила шаг: {unityhands.cut(e, 300)}"
+        except core.ApiError as e:
+            summary = f"Модель не ответила: {e}"
+        except Exception as e:
+            log.exception("unity worker")
+            summary = f"Что-то пошло не так: {e}. Подробности в tutor.log."
+        try:
+            self._unity_done(key, card, job, ok, summary, spent, conv, turn, task)
+        finally:
+            self._unity_now = ""
+
+    def _unity_done(self, key, card, job, ok, summary, spent, conv, turn, task) -> None:
+        deed = unityhands.deeds(job, summary) if job else {}
+        touched = bool(deed.get("files") or deed.get("scene") or (job and job.files.moved))
+        end = {"back": touched, "save": bool(deed.get("scene")), "files": deed.get("files") or [], "pic": job.shot.url if job and job.shot else ""}
+        total = spend.together(None, spent)
+        if total and total.get("cost") and self._cfg.get("show_cost", True):
+            end["cost"] = f"{total['cost']:.2f} {total['currency']}".replace(".", ",")
+        card.update(ok=ok, summary=summary, end=end)
+        if job and not touched:
+            self._unity_jobs.remove(job)
+        if turn is not None and touched:
+            turn.data = (turn.data or {}) | {"unity": deed | {"task": task, "ok": ok}}
+            self._save_where(conv)
+        log.info("unity job: ok=%s rounds=%s files=%s", ok, job.rounds if job else 0, len(end["files"]))
+        if not self._unity_leaving:
+            self._js("unityDone", key, ok, summary, end)
+
+    def _save_where(self, conv) -> None:
+        """Сохраняет тот разговор, где это произошло: открыть за это время могли и другой."""
+        space = next((k for k, v in self._spaces.items() if v["conv"] is conv), None)
+        if space:
+            self._save_chat(space)
+
+    def undo_unity(self, key: str, sure: bool = False) -> dict:
+        """«Вернуть как было». sure: она согласна отменить и то, что сделали уже после."""
+        key = str(key)
+        with self._unity_lock:
+            if self._unity_now or self._mouse_running:
+                return {"ok": False, "message": "Подожди, репетитор ещё занят."}
+            job = next((j for j in reversed(self._unity_jobs) if j.card == key), None)
+            if not job:
+                return {"ok": False, "message": "Это дело вернуть уже нельзя: репетитор с тех пор запускали заново. В Unity помогает Ctrl+Z."}
+            same = [j for j in self._unity_jobs if j.link.project.path == job.link.project.path]
+            if same[-1] is not job:
+                return {"ok": False, "message": f"После этого в проекте сделано ещё одно дело: «{unityhands.cut(same[-1].task, 80)}». Сначала верни его."}
+            self._unity_now = key
+        try:
+            project = next((p for p in unity.opened() if p.path == job.link.project.path), None)
+            if not project:
+                return {"ok": False, "message": f"Открой в Unity проект «{job.link.project.name}» и нажми ещё раз."}
+            r = unityhands.undo(job, project, sure)
+            if r["ok"]:
+                self._unity_jobs.remove(job)
+                r["more"] = any(j.card == key for j in self._unity_jobs)
+                conv, turn, _ = self._unity_turn(job.task)
+                if turn is not None and (turn.data or {}).get("unity"):
+                    turn.data["unity"]["undone"] = r["message"]
+                    self._save_where(conv)
+                card = self._unity_cards.get(key)
+                if card:
+                    card.update(log=[], ok=True, summary=r["message"], end={"back": r["more"]})
+            return r
+        except (unity.UnityError, unity.CommandError) as e:
+            return {"ok": False, "message": str(e)}
+        except Exception as e:
+            log.exception("unity undo")
+            return {"ok": False, "message": f"Не получилось вернуть: {e}"}
+        finally:
+            self._unity_now = ""
+
+    def _unity_glance(self, hwnd=None) -> str:
+        """Что сейчас в её проекте: уходит вместе с вопросом. Быстро или никак: ответ из-за Unity не ждёт."""
+        if "unity" not in self._actions() or not self._cfg.get("unity_see", True) or self._unity_now:
+            return ""
+        out: list[str] = []
+
+        def look():
+            try:
+                out.append(unityhands.glance(unity.find(hwnd)))
+            except (unity.UnityError, unity.CommandError) as e:
+                log.info("unity glance: %s", getattr(e, "kind", "") or type(e).__name__)
+            except Exception:
+                log.exception("unity glance")
+        t = threading.Thread(target=look, daemon=True)
+        t.start()
+        t.join(4)
+        return out[0] if out else ""
+
     def hide_marks(self) -> bool:
         self._hide_overlay()
         return True
@@ -1361,6 +1670,11 @@ class Api:
         w, self._view_watch = self._view_watch, None
         if w:
             w.stop()
+
+    def _sheet_dismissed(self) -> None:
+        """Esc, пока перевод на экране. Если он ещё не готов, то и продолжать его незачем."""
+        if self._sheet_busy:
+            self._cancel.set()
 
     def _marks_gone(self) -> None:
         """Пометки исчезли сами (время вышло, окно закрыли или поменяли размер)."""
@@ -1439,11 +1753,112 @@ class Api:
             rec = translator.keep(img, label, TMP_DIR)
             self._store.put(rec)
             return rec
-        rec = self._store.add(img, label)
+        rec = self._store.add(img, label, self._shot_bounds())
         self._big[rec.id] = img
         while len(self._big) > 2:
             self._big.pop(next(iter(self._big)))
         return rec
+
+    def _shot_bounds(self, cfg: dict | None = None) -> tuple[int, int, int]:
+        """Какого размера снимок отправлять модели (выбранной или из cfg), чтобы её сервер не сжал его ещё раз."""
+        side, pixels = int(self._cfg["max_image_side"]), int(self._cfg["max_image_pixels"])
+        known = aim.load(self._cfg.get("aims"), cfg or self._cfg)
+        return known.bounds(side, pixels) if known else (side, pixels, 0)
+
+    # ------------------------------------------------------------ точность пометок (aim.py)
+
+    def _ask_aside(self, cfg: dict, should_stop, spent: list | None = None):
+        """Вопрос модели о картинке в стороне от разговора: лист с мишенями или увеличенный снимок.
+        Возвращает ask(правила, вопрос, картинка, пределы) -> (ответ, размер отправленной картинки)."""
+        cfg = cfg | {"max_tokens": max(int(cfg.get("max_tokens") or 0), core.DEFAULTS["max_tokens"]),
+                     "retry_attempts": min(int(cfg.get("retry_attempts", 20)), 3)}
+
+        def ask(system: str, text: str, img, bounds=None) -> tuple[str, tuple[int, int]]:
+            side, pixels, short = bounds or self._shot_bounds(cfg)
+            rec = core.make_image_rec(img, "для точности пометок", side, pixels, short=short)
+            usage: dict = {}
+            try:
+                said, _ = core.ask(cfg, system, [core.Turn("user", text, [rec])], should_stop=should_stop, usage=usage)
+            finally:
+                cost = spend.record(usage, cfg)
+                self._ledger.add(cost, kind="look")
+                if spent is not None and cost:
+                    spent.append(cost)
+            return said, (rec.w, rec.h)
+        return ask
+
+    def _learn_aim(self, cfg: dict, should_stop=lambda: False, again: bool = False):
+        """Глазомер модели: один раз показываем ей лист с мишенями и смотрим, как она называет их места. again: узнать
+        заново, даже если уже знаем. None: не вышло. Кто пришёл вторым, дождётся первого, а не спросит ещё раз."""
+        key = aim.model_key(cfg)
+        with self._aim_lock:
+            known = None if again else aim.load(self._cfg.get("aims"), cfg)
+            if known or (not again and self._aim_tries.get(key, 0) >= 2):
+                return known
+            self._aim_tries[key] = self._aim_tries.get(key, 0) + 1
+            ask = self._ask_aside(cfg, should_stop)
+
+            def show(size):
+                page, where = aim.sheet(size=size)
+                said, _ = ask(aim.SHEET_RULES, aim.SHEET_ASK, page, (max(size), size[0] * size[1], 0))
+                return where, aim.read_sheet(said)
+            try:
+                found = aim.judge(*show(aim.SHEET))
+                if found and found.rule not in ("exact", "loose"):  # необычное правило проверяем ещё раз, на листе другой формы
+                    found = aim.confirm(found, *show(aim.SHEET2))
+            except core.ApiError as e:
+                log.info("aim of %s: %s", key, e)
+                return None
+            log.info("aim of %s: %s", key, found)
+            if found:
+                with self._config_lock:
+                    self._cfg["aims"] = aim.remember(self._cfg.get("aims"), cfg, found)
+                    self._save_cfg()
+            return found
+
+    def _eye_on(self, cfg: dict, images: list, gen, spent: list):
+        """Присмотр за пометками этого ответа. Закончится, если нажать «Стоп» или задать новый вопрос."""
+        def stale() -> bool:
+            return self._cancel.is_set() or (gen is not None and gen != self._answer_gen)
+        mode = self._cfg.get("second_look")
+        return aim.Eye(images, {r.id: self._big[r.id] for r in images if r.id in self._big}, aim.load(self._cfg.get("aims"), cfg),
+                       lambda: self._learn_aim(cfg), self._ask_aside(cfg, stale, spent),
+                       mode if mode in aim.LOOKS else "auto", stale)
+
+    def _marks_settled(self, watcher, conv, turn, images: list, usage: dict | None, looks: list, anim: str) -> None:
+        """Ответ уже в чате. Дождаться второго взгляда, переставить пометки в чате и показать их на экране. Если второй взгляд
+        долгий, на экран они встанут раньше, а потом поправятся. usage: цена самого ответа, looks: цена второго взгляда."""
+        def refresh(final: bool) -> list[str]:
+            marks, keys = watcher.marks(), []
+            figures = core.overlay_figures(aim.put(turn.text, marks), images, keys)
+            if marks:
+                turn.data = (turn.data or {}) | {"marks": marks}
+            turn.usage = spend.together(usage, looks)
+            if conv is self._conv:  # в другом разговоре под тем же номером чужой ответ
+                self._js("marksSettled", turn.id, figures, turn.usage, final)
+            space = next((k for k, v in self._spaces.items() if v["conv"] is conv), None)
+            if final and space:
+                self._save_chat(space)
+            return keys
+        done = watcher.wait(LOOK_SOON) or watcher.stale()
+        before = watcher.marks()
+        self._marks_on_screen(refresh(done), anim, watcher)
+        if done:
+            return
+        watcher.wait(LOOK_LONG)
+        keys = refresh(True)
+        if watcher.marks() != before and self._overlay.visible:
+            self._marks_on_screen(keys, "fade", watcher, sync=False)
+
+    def _marks_on_screen(self, keys: list, anim: str, watcher=None, sync: bool = True) -> None:
+        """Пометки свежего ответа поверх окна программы, если это включено и она ещё не спросила что-то новое."""
+        if not keys or not self._cfg.get("screen_marks", True) or (watcher and watcher.stale()):
+            return
+        res = self.show_marks(keys[0], anim, sync=sync)
+        if res.get("ok"):
+            self._js("marksShown", keys[0], res["seconds"])
+        elif res.get("error"):
+            self._js("notice", res["error"])
 
     def snap(self) -> dict:
         target = self._watcher.last if self._watcher else None
@@ -1547,12 +1962,13 @@ class Api:
                 new = connections.reset_edited_roles(self._cfg, connections.update_legacy(self._cfg, new, data or {}))
             except ValueError as e:
                 return {"error": str(e)}
-            old_program, program = core.program_of(self._cfg), core.program_of(new)
+            old, old_program, program = self._cfg, core.program_of(self._cfg), core.program_of(new)
             changed = old_program != program
             leave = changed and self._space != "chat"
-            if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked()):
+            if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked() or self._unity_now):
                 return {"error": "Подожди, пока я договорю или закончу показ и запись, потом смени программу."}
             hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
+            screen_hotkey_changed = any(new.get(k) != self._cfg.get(k) for k in ("screen_hotkey", "screen_again_hotkey"))
             voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
                                     or new["voice_enabled"] != self._cfg.get("voice_enabled"))
             try:
@@ -1580,6 +1996,8 @@ class Api:
         clean_chat_bg(new.get("chat_bg", ""))
         if hotkey_changed:
             self._restart_hotkey(push=False)
+        if screen_hotkey_changed:
+            self._restart_screen_hotkey()
         if voice_hotkey_changed:
             self._restart_voice_hotkey(push=False)
         if self._space == "translate":
@@ -1593,6 +2011,7 @@ class Api:
                     cfg = cfg | getattr(self, "_runtime_voice_fields", {})
                 self._runtime_voice_fields = voice_presets.values(cfg)
                 self._voice.apply(cfg)
+            self._check_fish(old, new)
         self._chrome_theme = None
         self._apply_chrome()
         info = self._info()
@@ -1644,7 +2063,11 @@ class Api:
         if core.needs_setup(cfg):
             return {"text_ok": False, "error": "Заполни адрес, ключ и модель."}
         try:
-            return core.check_connection(cfg)
+            out = core.check_connection(cfg)
+            if out.get("image_ok"):  # заодно узнаём, как модель называет места на снимке: от этого зависят пометки
+                found = self._learn_aim(cfg, again=True)
+                out["aim"] = found.said if found else ""
+            return out
         except Exception as e:
             log.exception("check")
             return {"text_ok": False, "error": str(e)}
@@ -1661,6 +2084,12 @@ class Api:
             return {"error": problem}
         threading.Thread(target=self._listen_flow, daemon=True).start()
         return {"ok": True}
+
+    def voice_soon(self) -> bool:
+        """Она начала печатать вопрос, а ответы звучат вслух: голос успеет проснуться к первой фразе."""
+        if self._voice and self._space != "translate" and self._speech_mode() != "off":
+            self._voice.wake("speak")
+        return True
 
     def stop_speaking(self) -> bool:
         with self._config_lock:
@@ -1679,6 +2108,12 @@ class Api:
     def _voice_preset_state(self, cfg: dict) -> dict:
         return {"voice_presets": voice_presets.public(cfg), "fields": voice_presets.values(cfg),
                 "voice": self._voice_status(), "files": voice.list_voice_files()}
+
+    def _check_fish(self, old: dict, new: dict) -> None:
+        """Голос Fish Audio поменялся: подключиться сразу, чтобы ошибка в ключе или ссылке была видна в настройках. Это быстро и
+        почти без памяти, а голоса на компьютере подождут, пока понадобятся."""
+        if new.get("tts_engine") == "fish" and any(old.get(k) != new.get(k) for k in voice.FISH_KEYS):
+            self._voice.wake("speak")
 
     def _change_voice_preset(self, ident: str, name: str | None, data: dict) -> dict:
         with self._ask_lock, self._config_lock:
@@ -1713,6 +2148,7 @@ class Api:
             self._load_prompts()
             if self._voice:
                 self._activate_teacher_voice(None, refresh=True)
+                self._check_fish(old, new)
             return self._voice_preset_state(new)
 
     def teacher_voice_set(self, role: str, ident: str) -> dict:
@@ -1781,6 +2217,8 @@ class Api:
     def fish_try(self, pitch: float, speed: float) -> dict:
         """«Послушать» под ползунками Fish Audio: та же фраза с новой высотой и темпом, настройки не сохраняются."""
         end = time.monotonic() + 25
+        if self._voice:
+            self._voice.wake("speak")
         while self._voice and self._voice.loading() and time.monotonic() < end:
             time.sleep(0.1)     # голос только что сохранили, и он подключается
         with self._ask_lock:
@@ -1855,8 +2293,8 @@ class Api:
             if k not in data:
                 continue
             v = data[k]
-            if k in ("voice_enabled", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
-                     "show_cost", "show_reasoning", "cleanup_tools", "pixel_headings", "translator_parts"):
+            if k in ("voice_enabled", "voice_keep", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
+                     "show_cost", "show_reasoning", "cleanup_tools", "pixel_headings", "translator_parts", "unity_see"):
                 new[k] = bool(v)
             elif k == "chat_memory_enabled":
                 new[k] = v is True
@@ -1888,6 +2326,8 @@ class Api:
                 new[k] = str(v or "").strip()[:4] or "₽"
             elif k == "marks_animation":
                 new[k] = core.marks_animation(v)
+            elif k == "second_look":
+                new[k] = v if v in aim.LOOKS else "auto"
             elif k == "rvc_pitch":
                 new[k] = _clamp(v, -24, 24, 0, int)
             elif k == "fish_pitch":
@@ -1937,19 +2377,32 @@ class Api:
                 return new, f"Голосовая клавиша: {e}."
             if voice_hk[:2] == snap_hk[:2]:
                 return new, "Голосовая клавиша должна отличаться от клавиши снимка."
+        try:
+            screen_hk = core.parse_hotkey(new.get("screen_hotkey") or "Shift+F9")
+        except ValueError as e:
+            return new, f"Клавиша перевода с экрана: {e}."
+        if screen_hk[:2] in (snap_hk[:2], voice_hk[:2] if new.get("voice_enabled") else None):
+            return new, "Клавиша перевода с экрана должна отличаться от клавиши снимка и голосовой."
+        try:
+            again_hk = core.parse_hotkey(new.get("screen_again_hotkey") or "F8")
+        except ValueError as e:
+            return new, f"Клавиша «То же место ещё раз»: {e}."
+        if again_hk[:2] in (snap_hk[:2], screen_hk[:2], voice_hk[:2] if new.get("voice_enabled") else None):
+            return new, "Клавиша «То же место ещё раз» должна отличаться от остальных клавиш."
         return new, ""
 
-    def _info(self) -> dict:
-        def shown(key, default):
-            try:
-                return core.parse_hotkey(self._cfg.get(key, default))[2]
-            except ValueError:
-                return str(self._cfg.get(key, ""))
+    def _key_name(self, key: str, default: str) -> str:
+        """Горячая клавиша так, как её показывают."""
+        try:
+            return core.parse_hotkey(self._cfg.get(key) or default)[2]
+        except ValueError:
+            return str(self._cfg.get(key, ""))
 
+    def _info(self) -> dict:
         return {
-            "hotkey_display": shown("hotkey", "F9"),
+            "hotkey_display": self._key_name("hotkey", "F9"),
             "hotkey_error": self._hotkey_error,
-            "voice_hotkey_display": shown("voice_hotkey", "F10"),
+            "voice_hotkey_display": self._key_name("voice_hotkey", "F10"),
             "voice_hotkey_error": self._voice_hotkey_error,
             "on_top": bool(self._cfg.get("always_on_top", True)),
             "needs_setup": core.needs_setup(self._cfg),
@@ -2085,7 +2538,7 @@ class Api:
         with self._update_lock:
             if self._update_busy:
                 return {"error": "Обновление уже идёт."}
-            if self._busy or self._mouse_running:
+            if self._busy or self._mouse_running or self._unity_now:
                 return {"error": "Подожди, пока репетитор закончит, и нажми ещё раз."}
             info = self._update_seen
             if (not info or offer_id != info["offer_id"] or info["channel"] != self._update_channel
@@ -2572,6 +3025,7 @@ class Api:
             return {"error": "Подожди, я ещё отвечаю."}
         self._switch_space("translate")
         self._find_painter()
+        self._find_words()
         return {"ok": True, "chat": self._chat_payload(), "atts": [self._enlarged(r).public() for r in map(self._store.get, ids or []) if r],
                 "translator": self._painter_info()}
 
@@ -2600,6 +3054,7 @@ class Api:
         self._leave_space()
         self._spaces["translate"], self._space = chat, "translate"
         self._find_painter()
+        self._find_words()
         return {"ok": True, "chat": self._chat_payload()}
 
     def translator_reply(self, mode: str) -> dict:
@@ -2608,11 +3063,63 @@ class Api:
         self._save_cfg()
         return self._painter_info()
 
+    def translator_lang(self, code: str) -> dict:
+        """На какой язык переводить."""
+        self._cfg["translator_lang"] = code if code in translator.LANGS else "ru"
+        self._save_cfg()
+        return self._painter_info()
+
+    def translator_words(self, connection: str = "", model: str = "") -> dict:
+        """Какой моделью переводить словами. Пустая модель: той же, что в обычном чате."""
+        with self._ask_lock, self._config_lock:
+            if self._busy and self._space == "translate":
+                return {"error": self._busy_text()}
+            self._cfg |= {"translator_words_connection": str(connection or "") if model else "", "translator_words_model": str(model or "").strip()}
+            self._save_cfg()
+        return self._painter_info()
+
+    def words_later(self) -> dict:
+        """Совет взять другую модель прочитан: про эту больше не напоминаем."""
+        best = translator.advice(self._cfg, self._words_found or [])
+        if best:
+            self._cfg["translator_words_skip"] = best["model"]
+            self._save_cfg()
+        return self._painter_info()
+
+    def words_models(self) -> dict:
+        """Для настроек: какие модели на сохранённых ключах хорошо переводят, лучшие первыми."""
+        try:
+            self._words_found = translator.words_search(self._cfg)
+        except Exception as e:
+            log.exception("words models")
+            return {"error": f"Не получилось загрузить списки моделей: {e}"}
+        return {"items": self._words_found}
+
+    def _find_words(self) -> None:
+        """Посмотреть, нет ли на сохранённых ключах модели, которая переводит заметно лучше. Это только списки, они бесплатные."""
+        if self._words_found is not None or str(self._cfg.get("translator_words_model") or ""):
+            return
+        self._words_found = []
+
+        def look():
+            self.words_models()
+            self._js("painter", self._painter_info())
+        threading.Thread(target=look, daemon=True).start()
+
     def _painter_info(self) -> dict:
-        who = translator.painter(self._cfg)
+        """Всё, что окну нужно знать о переводчике: чем рисует, чем переводит, на какой язык, готов ли экранный перевод."""
+        who, words = translator.painter(self._cfg), translator.speaker(self._cfg)
         reply = self._cfg.get("translator_reply")
+        best = translator.advice(self._cfg, self._words_found or [])
         return {"state": "ready" if who else self._painter_state, "model": who["model"] if who else "", "name": who["name"] if who else "",
-                "reply": reply if reply in translator.REPLIES else "picture"}
+                "reply": reply if reply in translator.REPLIES else "fast", "lang": translator.language(self._cfg),
+                "book": {k: v for k, v in (self._glossary.book(self._book()) or {}).items() if k in ("id", "name")},
+                "langs": [[k, v[0]] for k, v in translator.LANGS.items()],
+                "words": {"model": words.get("model") or "", "own": bool(self._cfg.get("translator_words_model")),
+                          "best": best if best and best["model"] != self._cfg.get("translator_words_skip") else None},
+                "screen": {"can": self._overlay.available, "ready": ocr.ready(), "size": max(1, round(ocr.left_to_load() / 1_000_000)), "setup": self._setup,
+                           "hotkey": self._key_name("screen_hotkey", "Shift+F9"), "hotkey_error": self._screen_hotkey_error,
+                           "again": self._key_name("screen_again_hotkey", "F8"), "again_error": self._again_hotkey_error, "place": bool(self._again)}}
 
     def _find_painter(self) -> None:
         """Рисовать ещё некем: поискать на сохранённых ключах модель для картинок. Это только списки моделей, они бесплатные."""
@@ -2671,20 +3178,25 @@ class Api:
         return ""
 
     def _ask_translator(self, text: str, images: list) -> dict:
-        mode = self._painter_info()["reply"]
-        reply = translator.reply_kind(text, bool(images), translator.job(self._conv.snapshot()) is not None, mode)
+        shown = bool(images) and images[0].id in self._screen_ids  # место выбрано прямо на экране
+        job = translator.job(self._conv.snapshot())
+        reply = "fast" if shown else translator.reply_kind(text, bool(images), job.kind if job else "", self._painter_info()["reply"])
         if reply == "picture" and translator.painter(self._cfg) is None and self._painter_state != "search":
             return {"error": NO_PAINTER, "fix": "setup"}
-        if reply == "text" and core.needs_setup(self._cfg):
-            return {"error": "Чтобы перевести текстом, сначала заполни подключение к модели: кнопка с ползунками вверху."}
-        turn = self._conv.add(core.Turn("user", text or translator.CAPTION, images, data={"reply": reply}))
+        if reply == "fast" and not ocr.ready():
+            return {"error": "Чтобы перевести снимок быстро, нужно один раз скачать модуль, который читает текст.", "fix": "reader"}
+        if reply != "picture" and core.needs_setup(translator.speaker(self._cfg)):
+            return {"error": "Чтобы переводить, сначала заполни подключение к модели: кнопка с ползунками вверху."}
+        text = text or (translator.SCREEN if shown else translator.CAPTION)
+        turn = self._conv.add(core.Turn("user", text, images, data={"reply": reply} | ({"show": True} if shown else {})))
         self._start_answer()
         return {"ok": True, "turn": turn}
 
-    def _draws(self) -> bool:
-        """Последний вопрос ждёт картинку, а не слова."""
+    def _worker(self):
+        """Кто отвечает на последний вопрос: словами, перевод поверх снимка или новая картинка."""
         last = next((t for t in reversed(self._conv.snapshot()) if t.role == "user"), None)
-        return self._space == "translate" and last is not None and (last.data or {}).get("reply") == "picture"
+        reply = (last.data or {}).get("reply") if self._space == "translate" and last else ""
+        return {"picture": self._draw, "fast": self._lay}.get(reply, self._answer)
 
     def _draw(self, gen: int) -> None:
         """Ответ картинкой."""
@@ -2727,7 +3239,10 @@ class Api:
             img, (before, was) = translator.opened(r), job.before.get(r.id, (None, 0))
             cut = (parts or was) and translator.rough(who) or translator.scale_of(*img.size) < translator.ALWAYS_CUT
             pages.append(translator.Page(img, translator.opened(before) if before else None, translator.parts(img) if cut else []))
-        got = translator.translate(who, pages, self._translator_prompts, job.wishes, self._cancel.is_set,
+        code = translator.language(self._cfg)
+        prompts = translator.worded(self._translator_prompts, code)
+        prompts |= {"picture": self._with_words(prompts.get("picture", ""), prompts, self._glossary.words(self._book(), code), None, tail=False, learn=False)}
+        got = translator.translate(who, pages, prompts, job.wishes, self._cancel.is_set,
                                    lambda i, n: self._js("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…"),
                                    lambda n, total: self._js("drawn", n, total))
         failed = [d for d in got if isinstance(d, Exception)]
@@ -2761,9 +3276,642 @@ class Api:
         for p in turn.data["pictures"]:
             rec, old = recs.get(p["id"]), self._store.get(p["from"])
             if rec:  # картинку могли удалить из папки истории руками
-                out.append(rec.public() | {"from": old.public() if old else None, "finer": int(p.get("finer") or 0), "fits": bool(p.get("fits")),
+                out.append(rec.public() | {"from": old.public() if old else None, "finer": int(p.get("finer") or 0), "fits": bool(p.get("fits")), "pairs": p.get("pairs"),
                                            "screen": bool(old and old.screen and p.get("fits") and self._overlay.available)})
         return out
+
+    # ------------------------------------------------------------ словарик и новеллы (glossary.py)
+
+    def _book(self) -> str:
+        """Новелла, которую сейчас переводим. Пусто: обычный перевод."""
+        ident = str(self._cfg.get("translator_book") or "")
+        return ident if ident != glossary.COMMON and self._glossary.has(ident) else ""
+
+    def _with_words(self, base: str, sections: dict, rules: list, text: str | None, remember: bool = False, langs: dict | None = None, tail: bool = True,
+                    learn: bool = True) -> str:
+        """Инструкция вместе со словариком и новеллой. text: в нём ищем слова, остальные модели не нужны. None: текста не знаем
+        (он на картинке), поэтому отправляем самые важные."""
+        novel = self._glossary.book(self._book())
+        return translator.with_book(base, sections, glossary.rules(glossary.among(rules, text), langs), novel, self._glossary.tail(novel["id"]) if novel and tail else (),
+                                    learn=bool(learn and novel and novel["learn"]), remember=remember)
+
+    def _talk_rules(self, turns: list) -> str:
+        """Инструкция для разговора в переводчике. На какой язык переводить, решает она, поэтому словарик берём целиком, а если
+        он большой, то слова из последних реплик."""
+        prompts = translator.worded(self._translator_prompts, translator.language(self._cfg))
+        rules, fresh = self._glossary.words(self._book(), None), [t for t in turns if t.role in ("user", "assistant")][-4:]
+        text = None if len(rules) <= glossary.SHOWN_MOST or any(t.images for t in fresh) else "\n".join(t.text for t in fresh)
+        return self._with_words(prompts.get("text", ""), prompts, rules, text, remember=True, langs={k: v[0] for k, v in translator.LANGS.items()}, tail=len(turns) <= 2)
+
+    def _note_words(self, found: list, book: str, code: str = "") -> list[dict]:
+        """Записать в словарик то, что модель прислала строчками «[+]» и «[*]». Имена, которые она нашла сама, нужны только новелле."""
+        out, learn = [], bool(book and self._glossary.book(book)["learn"])
+        for source, target, note, by in found[:30]:
+            if by == glossary.FOUND and not learn:
+                continue
+            w = self._glossary.put(book or glossary.COMMON, source, target, note, by, glossary.language_of(target, code) if code else "")
+            if w:
+                out.append(w | {"book": book or glossary.COMMON})
+        if out:
+            self._js("glossaryChanged")
+        return out
+
+    def _still_noted(self, words: list) -> list[dict]:
+        """Из записанного при этом ответе то, что в словарике ещё есть."""
+        return [w for w in words if any(x["source"] == w["source"] and x["target"] == w["target"] for x in (self._glossary.book(w.get("book")) or {}).get("words", ()))]
+
+    def glossary_state(self) -> dict:
+        """Словарик для окна: общие слова, все новеллы и та, что выбрана."""
+        book = self._book()
+        return {"books": self._glossary.books()[1:], "active": book, "common": self._glossary.book(glossary.COMMON), "novel": self._glossary.book(book) if book else None}
+
+    def _changed_glossary(self) -> dict:
+        self._js("painter", self._painter_info())
+        return self.glossary_state()
+
+    def glossary_use(self, ident: str = "") -> dict:
+        """Включить новеллу. Пусто: обычный перевод."""
+        self._cfg["translator_book"] = str(ident or "") if self._glossary.has(ident) and ident != glossary.COMMON else ""
+        self._save_cfg()
+        return self._changed_glossary()
+
+    def glossary_add(self, name: str) -> dict:
+        """Новая новелла, сразу и включённая."""
+        return self.glossary_use(self._glossary.add(str(name or "")))
+
+    def glossary_edit(self, ident: str, data: dict) -> dict:
+        data = data if isinstance(data, dict) else {}
+        self._glossary.edit(ident, data.get("name"), data.get("about"), data.get("learn"))
+        return self._changed_glossary()
+
+    def glossary_drop(self, ident: str) -> dict:
+        self._glossary.drop(ident)
+        return self.glossary_use("")
+
+    def glossary_forget(self, ident: str) -> dict:
+        self._glossary.forget(ident)
+        return self._changed_glossary()
+
+    def word_put(self, book: str, source: str, target: str = "", note: str = "", old: str = "") -> dict:
+        """Записать или исправить слово. Пустой перевод: не переводить."""
+        code = translator.language(self._cfg)
+        w = self._glossary.put(book or glossary.COMMON, source, target, note, glossary.ME, glossary.language_of(str(target or ""), code), old)
+        if w is None:
+            return {"error": "Впиши слово, как оно выглядит в оригинале." if not glossary.key(source) else "Не получилось записать слово."}
+        return self._changed_glossary() | {"word": w | {"book": book or glossary.COMMON}}
+
+    def word_remove(self, book: str, source: str) -> dict:
+        self._glossary.remove(book or glossary.COMMON, source)
+        return self._changed_glossary()
+
+    def _keep_painter(self, pid: str, painter) -> None:
+        """Последнюю картинку можно поправить сразу, не читая снимок заново. Больше одной не храним, и ту недолго: с большим
+        экраном это 30 МБ."""
+        self._painters.clear()
+        self._painters[pid] = painter
+        if self._painter_rest:
+            self._painter_rest.cancel()
+        self._painter_rest = threading.Timer(ocr.IDLE, self._painters.clear)
+        self._painter_rest.daemon = True
+        self._painter_rest.start()
+
+    def pair_edit(self, pid: str, index: int, text: str) -> dict:
+        """Она поправила перевод одной надписи. Снимок рисуем заново с её словами: модель для этого не нужна."""
+        with self._ask_lock:
+            if self._busy:
+                return {"error": self._busy_text()}
+            conv, turn = self._conv, next((t for t in self._conv.all_turns() for p in (t.data or {}).get("pictures") or [] if p["id"] == pid), None)
+            p = next((p for p in turn.data["pictures"] if p["id"] == pid), None) if turn else None
+            old = self._store.get(p["from"]) if p else None
+            text = " / ".join(x.strip() for x in str(text or "").replace("\r", "").split("\n") if x.strip())
+            if old is None or not p.get("pairs") or not 0 <= index < len(p["pairs"]):
+                return {"error": "Этого снимка уже нет, поправить его не получится."}
+            if not text:
+                return {"error": "Впиши перевод."}
+            pairs = [list(x) for x in p["pairs"]]
+            was, pairs[index][1] = pairs[index][1], text
+            try:
+                painter = self._painter_again(old, pairs, self._painters.get(pid))
+                rec = translator.keep(painter.result(), "перевод: " + old.label, TMP_DIR)
+            except (ocr.OcrError, ocr.Stopped) as e:
+                return {"error": str(e) or "Не получилось прочитать снимок."}
+            except Exception as e:
+                log.exception("pair edit")
+                return {"error": f"Не получилось перерисовать: {e}"}
+            self._store.put(rec)
+            self._painters.pop(pid, None)
+            self._keep_painter(rec.id, painter)
+            turn.images = [rec if r.id == pid else r for r in turn.images]
+            p |= {"id": rec.id, "pairs": pairs}
+            turn.text = translator.pairs_text([x for q in turn.data["pictures"] for x in q.get("pairs") or []]) or translator.DONE
+            if self._on_screen == pid:                    # этот перевод сейчас лежит поверх экрана: поправим и там
+                self._on_screen = rec.id
+                if self._overlay.visible and isinstance(self._view_watch, livesheet.LiveSheet):
+                    self._view_watch.paint(painter, True)
+        book = self._book()
+        self._glossary.remember(book, [pairs[index][:2]])
+        self._save_chat("translate")
+        card = next(x for x in self._pictures(turn) if x["id"] == rec.id)
+        return {"ok": True, "picture": card, "suggest": glossary.suggest(pairs[index][0], was, text)}
+
+    def _painter_again(self, old, pairs: list, painter=None):
+        """Нарисовать перевод снимка old заново, без модели. painter: художник, который его уже рисовал. Если его нет, снимок
+        читается ещё раз: надо знать, где какая надпись."""
+        if painter is None:
+            img = translator.opened(old)
+            painter = screentext.Painter(img, screentext.blocks(img, self._read_lines(old, img, lambda: False)), translator.language(self._cfg))
+        left, said = list(painter.found), {}
+        for a, b, *n in pairs:                            # тот же кусок ищем по словам, а из одинаковых берём с тем же номером
+            same = [x for x in left if x.text == a]
+            block = next((x for x in same if n and x.n == n[0]), same[0] if same else None)
+            if block:
+                left.remove(block)
+                said[block.n] = b
+        painter.again(said)
+        return painter
+
+    # ------------------------------------------------------------ быстрый перевод: поверх снимка и поверх экрана
+
+    def screen_setup(self) -> dict:
+        """«Скачать»: поставить то, что читает текст с экрана (ocr.py)."""
+        if self._setup and self._setup["state"] == "load":
+            return self._painter_info()
+        self._setup = {"state": "load", "text": "Готовлюсь…", "done": 0, "total": 1}
+        self._setup_stop.clear()
+
+        def tell(text, done, total):
+            self._setup = {"state": "load", "text": text, "done": done, "total": total}
+            self._js("screenSetup", self._setup)
+
+        def run():
+            try:
+                self._reader.close()  # старые библиотеки не должны быть заняты
+                ocr.install(updates.interpreters()[0], tell, self._setup_stop.is_set)
+                self._reader.warm()  # не хватает части Windows: лучше узнать сейчас
+                self._setup = None
+                log.info("ocr: installed")
+                self._restart_screen_hotkey()
+            except ocr.Stopped:
+                self._setup = None
+            except ocr.OcrError as e:
+                self._setup = {"state": "error", "text": str(e), "link": e.link}
+            except Exception as e:
+                log.exception("ocr setup")
+                self._setup = {"state": "error", "text": f"Не получилось: {e}", "link": ""}
+            self._js("painter", self._painter_info())
+        threading.Thread(target=run, daemon=True).start()
+        return self._painter_info()
+
+    def screen_setup_stop(self) -> dict:
+        self._setup_stop.set()
+        if self._setup and self._setup["state"] == "error":
+            self._setup = None
+        return self._painter_info()
+
+    def _screen_problem(self) -> dict | None:
+        """Что мешает перевести экран прямо сейчас."""
+        if not self._overlay.available:
+            return {"error": "Перевод поверх экрана работает только в Windows."}
+        if not ocr.ready():
+            return {"error": "Чтобы читать текст с экрана, нужно один раз скачать модуль. Открой переводчик и нажми «Скачать».", "fix": "reader"}
+        if core.needs_setup(translator.speaker(self._cfg)):
+            return {"error": "Чтобы переводить, сначала заполни подключение к модели: кнопка с ползунками вверху."}
+        return {"error": self._busy_text()} if self._busy else None
+
+    def screen_translate(self, what: str = "region") -> dict:
+        """Кнопки «Область», «Весь экран» и «Ещё раз» (again)."""
+        if what == "again" and self._sheet_off():
+            return {"ok": True}
+        problem = self._screen_problem()
+        if problem:
+            return problem
+        threading.Thread(target=self._screen_flow, args=(what,), daemon=True).start()
+        return {"ok": True}
+
+    def _on_screen_hotkey(self) -> None:
+        if self._picker.open:                  # нажали ещё раз, пока выбирают место: то же, что в прошлый раз
+            self._picker.same()
+            return
+        threading.Thread(target=self._screen_flow, args=("region",), daemon=True).start()
+
+    def _on_again_hotkey(self) -> None:
+        """Одно нажатие переводит место, которое выделили в прошлый раз, следующее убирает перевод с экрана."""
+        if self._picker.open:
+            self._picker.same()
+        elif not self._sheet_off():
+            threading.Thread(target=self._screen_flow, args=("again",), daemon=True).start()
+
+    def _sheet_off(self) -> bool:
+        """Убрать перевод, который лежит на экране или ещё готовится. False: убирать нечего. Если под переводом уже другая
+        страница и большая часть надписей спряталась, это тоже «нечего»: место пора переводить заново."""
+        live = self._view_watch
+        if self._sheet_busy and not self._cancel.is_set():
+            self._cancel.set()
+        elif not (isinstance(live, livesheet.LiveSheet) and self._overlay.visible and live.fits):
+            return False
+        self._hide_overlay()
+        self._js("marksShown", False)
+        return True
+
+    def _again_rect(self) -> tuple | None:
+        """Где сейчас то место, которое переводит F8. Окно сдвинули: место едет за ним. Окно закрыли или поменяли ему размер:
+        место остаётся там же на экране. None: его ещё не выбирали или его экран отключили."""
+        if not self._again:
+            return None
+        rect, hwnd, win = self._again
+        if hwnd and wincapture.IS_WINDOWS and wincapture.user32.IsWindow(hwnd) and not wincapture.user32.IsIconic(hwnd):
+            now = tuple(wincapture.window_rect(hwnd))
+            if (now[2] - now[0], now[3] - now[1]) == (win[2] - win[0], win[3] - win[1]):
+                dx, dy = now[0] - win[0], now[1] - win[1]
+                rect = rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
+            self._again = rect, hwnd, now
+        rects = [m["rect"] for m in wincapture.monitors()]
+        if not any(wincapture.rects_overlap(rect, r) for r in rects):
+            return None
+        whole = min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects)
+        rect = max(rect[0], whole[0]), max(rect[1], whole[1]), min(rect[2], whole[2]), min(rect[3], whole[3])
+        return rect if min(rect[2] - rect[0], rect[3] - rect[1]) >= picker.LEAST else None
+
+    def _last_place(self) -> tuple | None:
+        """Где сейчас то место, которое выделяли в прошлый раз: его окно могли сдвинуть или закрыть."""
+        rect, hwnd, win = self._place_was
+        if not hwnd or not wincapture.IS_WINDOWS:
+            return rect
+        if not wincapture.user32.IsWindow(hwnd) or wincapture.user32.IsIconic(hwnd):
+            return None
+        now = wincapture.window_rect(hwnd)
+        if (now[2] - now[0], now[3] - now[1]) != (win[2] - win[0], win[3] - win[1]):
+            return None
+        dx, dy = now[0] - win[0], now[1] - win[1]
+        return rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
+
+    def _screen_flow(self, what: str) -> None:
+        """Выбрать место на экране и перевести его. region: выделить мышкой, screen: весь экран, где открыта программа, again: то
+        же место, что в прошлый раз, сразу, ничего не спрашивая."""
+        if not self._capture_lock.acquire(blocking=False):
+            return
+        rec = None
+        try:
+            if what == "again" and self._cancel.is_set():  # прошлый перевод только что убрали, не дождавшись: ему нужно мгновение
+                late = time.monotonic() + 6
+                while self._busy and time.monotonic() < late:
+                    time.sleep(.05)
+            problem = self._screen_problem()
+            if problem:
+                self._say_on_screen(problem["error"])
+                self._js("notice", problem["error"])
+                return
+            self._reader.wake()  # пока она выделяет место, чтение успеет загрузиться
+            rec = self._pick_screen(what)
+        except Exception as e:
+            log.exception("screen translation")
+            self._js("notice", f"Не получилось сделать снимок экрана: {e}")
+        finally:
+            self._capture_lock.release()
+        if rec is None:
+            return
+        if what == "again" and rec.id in self._laid:       # с прошлого раза там ничего не поменялось: перевод уже есть
+            self._lay_ready(rec)
+            return
+        self._screen_ids.add(rec.id)
+        if self._space == "translate" and what != "again":  # переводчик открыт: вопрос задаст само окно, и в ленте всё будет как обычно
+            self._js("screenShot", rec.public())
+            return
+        with self._ask_lock:
+            if self._busy:
+                self._say_on_screen(self._busy_text())
+                return
+            self._spaces["translate"]["conv"].add(core.Turn("user", translator.SCREEN, [rec], data={"reply": "fast", "show": True}))
+            self._busy = True
+            self._cancel.clear()
+            self._answer_gen += 1
+            threading.Thread(target=self._lay, args=(self._answer_gen, True, what == "again"), daemon=True).start()
+
+    def _lay_ready(self, rec) -> None:
+        """Положить на экран готовый перевод снимка rec."""
+        try:
+            pid, pairs = self._translation_of(rec.id)
+            got = self._lay_pairs(rec, pid, pairs)
+        except (ocr.OcrError, ocr.Stopped) as e:
+            got = {"error": str(e) or "Не получилось прочитать снимок."}
+        except Exception as e:
+            log.exception("ready translation")
+            got = {"error": f"Что-то пошло не так: {e}. Подробности в tutor.log."}
+        if got.get("error"):
+            self._say_on_screen(got["error"])
+            self._js("notice", got["error"])
+        else:
+            self._js("marksShown", "tr:screen", 0)
+
+    def _translation_of(self, rid: str) -> tuple:
+        """Последний быстрый перевод снимка: (номер картинки, надписи) или ("", [])."""
+        for t in reversed(self._spaces["translate"]["conv"].all_turns()):
+            for p in (t.data or {}).get("pictures") or []:
+                if p["from"] == rid and p.get("pairs"):
+                    return p["id"], p["pairs"]
+        return "", []
+
+    def _how(self) -> tuple:
+        """Чем и как сейчас переводим: язык, модель, новелла и словарик. Поменялось что-то из этого, и прежний перевод не годится."""
+        code, book = translator.language(self._cfg), self._book()
+        return code, translator.speaker(self._cfg).get("model"), book, tuple(self._glossary.words(book, code))
+
+    def _untouched(self, img):
+        """Прошлый снимок этого же места, если там с тех пор ничего не поменялось и его перевод ещё годится."""
+        rid = next(reversed(self._laid), None)
+        old = self._store.get(rid) if rid else None
+        if old is None or self._laid[rid][0] != self._how() or not self._laid[rid][2] or not self._translation_of(rid)[0]:
+            return None
+        if (old.w, old.h) != img.size:
+            img = core.fit_image(img, translator.SIDE, translator.PIXELS)
+        return old if viewwatch.untouched(translator.opened(old), img) else None
+
+    def _said_before(self) -> dict:
+        """Что на снимках уже переводили при тех же настройках: {текст: перевод}. Исправленное руками тоже здесь."""
+        out, how = {}, self._how()
+        for rid, (was, same, _) in self._laid.items():
+            if was == how:
+                out |= {text: "=" for text in same} | {p[0]: p[1] for p in self._translation_of(rid)[1]}
+        return out
+
+    def _pick_screen(self, what: str):
+        """Снимок места, которое выбрали на экране, или None, если передумали."""
+        target, _ = self._work_target()
+        own = None if self._folded else self._own()
+        with wincapture.physical_pixels():
+            place = self._again_rect() if what == "again" else None
+            if place and own and not wincapture.rects_overlap(wincapture.window_rect(own), place):
+                own = None                         # окно репетитора в стороне: прятать его незачем
+            if self._overlay.visible:
+                self._hide_overlay(wait=True)
+                self._js("marksShown", False)
+            if own:  # окно репетитора на снимке и под рукой не нужно
+                wincapture.hide_quietly(own)
+                time.sleep(.3)
+            try:
+                rects = [m["rect"] for m in wincapture.monitors()]
+                whole = place or (min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects))
+                with self._eye.unseen(whole):
+                    shot = wincapture.grab(whole)  # до затемнения: каким экран был, когда попросили
+                if place:
+                    rect = place
+                elif what == "screen":
+                    rect = wincapture.monitor_rect_of(wincapture.window_rect(target)) if target else wincapture.cursor_monitor_rect()
+                else:
+                    last = self._last_place()
+                    then = "" if last else f"Потом это место переведёт {self._key_name('screen_again_hotkey', 'F8')}. "
+                    rect = self._picker.pick(f"Выдели мышкой, что перевести. {then}{'Пробел: то же место, ' if last else ''}Enter: весь экран, Esc: отмена", last)
+                    if rect is None:
+                        return None
+                    rect = last if rect == picker.SAME else rect
+                    rect = rect or wincapture.cursor_monitor_rect()
+                hwnd = wincapture.window_around(rect) if what != "screen" else None
+            finally:
+                if own:
+                    wincapture.show_quietly(own)
+            img = shot.crop((rect[0] - whole[0], rect[1] - whole[1], rect[2] - whole[0], rect[3] - whole[1]))
+            title = wincapture.window_title(hwnd or target)
+            rec = self._untouched(img) if place else None
+            if rec is None:
+                rec = translator.keep(img, "весь экран" if tuple(rect) in map(tuple, rects) else f"место в окне «{title}»" if title else "место на экране", TMP_DIR)
+                self._store.put(rec)
+            rec.screen, rec.hwnd, rec.title = tuple(rect), hwnd, wincapture.window_title(hwnd) if hwnd else ""
+            rec.win = tuple(wincapture.window_rect(hwnd)) if hwnd else None
+            if not place:
+                if what != "screen" and tuple(rect) not in map(tuple, rects):
+                    self._place_was = rec.screen, rec.hwnd, rec.win
+                self._again = rec.screen, rec.hwnd, rec.win
+                save_state(again=list(rec.screen))
+                self._js("painter", self._painter_info())
+            self._overlay.prepare()
+            if hwnd and not self._overlay.capture_safe:
+                rec.peek = self._can_peek(img, rect, hwnd)
+            log.info("screen translation: %s rect=%s window=%s%s", what, rect, wincapture.window_info(hwnd), "" if self._overlay.capture_safe else f" peek={rec.peek}")
+            return rec
+
+    @staticmethod
+    def _can_peek(img, rect: tuple, hwnd: int) -> bool:
+        """Отдаёт ли Windows верную картинку этого окна: по ней видно, что сейчас под переводом. img: снимок этого же места."""
+        try:
+            got = wincapture.window_picture(hwnd)
+            if not got:
+                return False
+            pic, (l, t) = got
+            same = viewwatch.compare(viewwatch.small(img), viewwatch.small(pic.crop((rect[0] - l, rect[1] - t, rect[2] - l, rect[3] - t))))
+            return same["verdict"] is None and same["changed"] < .1
+        except Exception:
+            log.exception("window picture")
+            return False
+
+    def _say_on_screen(self, text: str) -> None:
+        """Короткая надпись у мыши: окно репетитора может быть свёрнуто, и подсказку в нём не увидят."""
+        if not self._overlay.available:
+            return
+        with wincapture.physical_pixels():
+            l, t, r, _ = wincapture.cursor_monitor_rect()
+            scale = next((m["scale"] for m in wincapture.monitors() if tuple(m["rect"])[:2] == (l, t)), 1.0)
+        tip = picker.hint_image(text, scale)
+        self._stop_watch()
+        self._overlay.show(tip, (l + r - tip.width) // 2, t + round(28 * scale), seconds=4, anim="fade")
+
+    def _lay(self, gen: int, quiet: bool = False, again: bool = False) -> None:
+        """Ответ «быстро»: текст читает сама программа, слова переводит модель, а перевод ложится на те же места снимка. Если
+        место выбирали на экране, то сразу и поверх него. quiet: лента в окне ответа не ждёт. again: место то же, что в прошлый
+        раз, и знакомые надписи модель второй раз не переводит."""
+        conv = self._spaces["translate"]["conv"]
+
+        def done(fn: str, *args) -> None:
+            if gen == self._answer_gen:
+                self._busy = False
+            if not quiet:
+                self._js(fn, *args)
+
+        def failed(text: str, fix: str) -> None:
+            conv.pop_last_user()
+            done("onError", text, True, fix)
+            if quiet:
+                self._say_on_screen(text)
+                self._js("notice", text)
+        last = next((t for t in reversed(conv.snapshot()) if t.role == "user"), None)
+        show = bool(last and (last.data or {}).get("show"))
+        try:
+            turn, note = self._lay_out(translator.job(conv.snapshot()), show, quiet, again)
+            conv.add(turn)
+            done("onDrawn", turn.id, self._pictures(turn), note, turn.usage, turn.data.get("words") or [])
+            if quiet and note:
+                self._js("notice", note)
+        except (translator.Stopped, ocr.Stopped):
+            conv.pop_last_user()
+            done("onStopped")
+        except core.ApiError as e:
+            failed(str(e), getattr(e, "fix", "") or "")
+        except ocr.OcrError as e:
+            failed(str(e), "reader")
+        except Exception as e:
+            log.exception("quick translation")
+            failed(f"Что-то пошло не так: {e}. Подробности в tutor.log.", "")
+        finally:
+            if gen == self._answer_gen:
+                self._busy = False
+        if quiet and self._space == "translate":  # переводчик открыт, а вопрос задала клавиша: лента узнаёт о нём сейчас
+            self._js("screenDone", self._chat_payload())
+        self._save_chat("translate")
+
+    def _lay_out(self, job, show: bool, quiet: bool, again: bool = False) -> tuple:
+        """Перевести снимки быстро: (готовый ответ, приписка к нему)."""
+        if job is None:
+            raise translator.DrawError("Снимка, который надо перевести, уже нет.")
+        words, code, stop = translator.speaker(self._cfg), translator.language(self._cfg), self._cancel.is_set
+        words["max_tokens"] = max(int(words.get("max_tokens") or 0), 8192)
+        prompts, spent, noted, book = translator.worded(self._translator_prompts, code), [], [], self._book()
+        rules = self._glossary.words(book, code)
+        before = self._said_before() if again else {}
+        if not quiet:
+            self._js("drawing", [r.public() for r in job.originals])
+
+        def ask(kind, text, pic, take):
+            recs = [core.make_image_rec(pic, "строки со снимка", translator.TEXT_SIDE, translator.TEXT_PIXELS)] if pic else []
+            usage: dict = {}
+            system = self._with_words(prompts.get(kind, ""), prompts, rules, None if pic else text.replace(screentext.BREAK, " "), remember=bool(job.wishes))
+            try:
+                core.ask(words, system, [core.Turn("user", text, recs)], take, stop, usage=usage)
+            finally:
+                spent.append(spend.record(usage, words))
+        turn, notes, pairs = core.Turn("assistant", "", data={"pictures": []}), [], []
+        for r in job.originals:
+            img = translator.opened(r)
+            self._sheet_busy = show
+            sheet = self._sheet(r) if show else None
+            try:
+                lines = self._read_lines(r, img, stop)
+                if not any(x.text for x in lines) and not screentext.unread(lines):
+                    raise translator.DrawError("Текста на этом месте не нашлось. Выдели место побольше или приблизь его.")
+                if sheet:
+                    sheet("Перевожу…")
+                got = screentext.translate(img, lines, ask, code, r.title or "", job.wishes, sheet or (lambda painter: None), stop, rules, before)
+                if stop():
+                    raise translator.Stopped
+                if sheet:
+                    sheet(got.painter, True)
+            except BaseException:
+                if show:
+                    self._hide_overlay()
+                raise
+            finally:
+                self._sheet_busy = False
+            if not got.pairs:
+                notes.append(f"Переводить здесь нечего: всё уже на {translator.LANGS[code][1]} или это не слова.")
+            if got.error or got.lost > 2:
+                notes.append(f"Перевелось не всё: {got.error}" if got.error else f"Модель пропустила надписей: {got.lost}. Нажми «Ответить заново», если среди них нужные.")
+            rec = translator.keep(got.painter.result(), "перевод: " + r.label, TMP_DIR)
+            self._store.put(rec)
+            self._keep_painter(rec.id, got.painter)
+            if show:
+                self._on_screen = rec.id
+            turn.images.append(rec)
+            turn.data["pictures"].append({"id": rec.id, "from": r.id, "fits": True, "parts": 0, "finer": 0, "pairs": [list(p) for p in got.pairs]})
+            pairs += got.pairs
+            noted += self._note_words(got.words, book, code)
+            self._glossary.remember(book, [p[:2] for p in got.pairs])
+            self._laid.pop(r.id, None)
+            self._laid[r.id] = self._how(), got.same, not got.error and not got.lost
+            for old in list(self._laid)[:-LAID_MOST]:
+                del self._laid[old]
+        if noted:
+            turn.data["words"] = noted
+        turn.text = translator.pairs_text(pairs) or translator.DONE
+        turn.usage = spend.together(None, [u for u in spent if u])
+        if turn.usage:
+            turn.usage.pop("looks", None)
+            self._ledger.add(turn.usage)
+        return turn, " ".join(notes)
+
+    def _read_lines(self, rec, img, stop) -> list:
+        """Строки на снимке."""
+        scale = 1.0
+        if rec.screen:
+            x, y = (rec.screen[0] + rec.screen[2]) / 2, (rec.screen[1] + rec.screen[3]) / 2
+            with wincapture.physical_pixels():
+                scale = next((m["scale"] for m in wincapture.monitors() if m["rect"][0] <= x < m["rect"][2] and m["rect"][1] <= y < m["rect"][3]), 1.0)
+        started = time.monotonic()
+        lines = self._reader.lines(img, scale, stop)
+        log.info("ocr: %d lines on %dx%d in %.1f s", len(lines), img.width, img.height, time.monotonic() - started)
+        return lines
+
+    def _sheet(self, rec):
+        """Прозрачный лист поверх выбранного места: перевод появляется на нём по мере готовности. Возвращает функцию: ей дают
+        надпись о том, что сейчас происходит, или художника (screentext.Painter), у которого на листе прибавилось."""
+        live = self._live(rec)
+        live.tell("Читаю текст…")
+        got = self._lay_over(rec, live)
+        if got.get("error"):
+            self._js("notice", got["error"])
+
+        def change(what, final: bool = False) -> None:
+            if isinstance(what, str):
+                live.tell(what)
+            else:
+                live.paint(what, final)
+            if final and self._view_watch is live and self._overlay.visible:
+                self._js("marksShown", "tr:screen", 0)
+        return change
+
+    def _live(self, rec) -> livesheet.LiveSheet:
+        """Лист для перевода снимка rec. На нём видны только те надписи, под которыми сейчас тот же текст, что на снимке."""
+        snap, base, hwnd = tuple(rec.screen), tuple(rec.win or rec.screen), rec.hwnd
+        with wincapture.physical_pixels():
+            scale = next((m["scale"] for m in wincapture.monitors() if wincapture.rects_overlap(m["rect"], snap)), 1.0)
+
+        def look():
+            where = snap
+            if hwnd and wincapture.IS_WINDOWS:
+                if not wincapture.user32.IsWindow(hwnd) or wincapture.user32.IsIconic(hwnd):
+                    return None
+                now = wincapture.window_rect(hwnd)
+                if (now[2] - now[0], now[3] - now[1]) != (base[2] - base[0], base[3] - base[1]):
+                    return None                # размер окна поменялся: перевод сейчас уберётся сам
+                where = snap[0] + now[0] - base[0], snap[1] + now[1] - base[1], snap[2] + now[0] - base[0], snap[3] + now[1] - base[1]
+            if self._overlay.capture_safe or not self._overlay.visible:
+                return wincapture.grab(where), True, None
+
+            def who(x, y):
+                top = wincapture.window_at(where[0] + x, where[1] + y)
+                return 0 if top == own else top
+            own = self._own()
+            got = wincapture.window_picture(hwnd) if rec.peek else None
+            if got:
+                img, (l, t) = got
+                return img.crop((where[0] - l, where[1] - t, where[2] - l, where[3] - t)), True, who
+            return wincapture.grab(where), False, who
+
+        def gone():
+            if self._view_watch is live:
+                self._view_watch = None
+                self._overlay.hide()
+                self._js("marksShown", False)
+        live = livesheet.LiveSheet(translator.opened(rec), look, self._overlay.update, gone, lambda text: picker.hint_image(text, scale),
+                                   wincapture.last_input, wincapture.physical_pixels)
+        return live
+
+    def _lay_over(self, rec, live) -> dict:
+        """Положить лист live на экран, туда, откуда был снимок rec."""
+        if not self._overlay.available:
+            return {"error": "Поверх окна перевод показывается только в Windows."}
+        spot = self._where_now(rec, "Окна, с которого был снимок, сейчас не видно", "перевод на нём уже не совпадёт")
+        if isinstance(spot, str):
+            return {"error": spot}
+        where, follow = spot
+        self._overlay.prepare()
+        self._hide_overlay(wait=True)          # прошлая картинка помешала бы посмотреть на страницу
+        with wincapture.physical_pixels():
+            if not live.check():
+                live.stop()
+                return {"error": CHANGED}
+        under = None if self._folded or not self._cfg.get("always_on_top", True) else self._own()
+        self._overlay.show(live.picture(), where[0], where[1], rec.hwnd, follow, 0, anim="fade" if live.done else None, under=under, esc=True)
+        self._view_watch = live
+        live.start()
+        return {"ok": True, "seconds": 0}
 
     def picture_parts(self, turn_id) -> dict:
         """«Чётче»: те же снимки ещё раз, но по частям. Готовое встаёт на место прежнего, а если не вышло, прежнее остаётся."""
@@ -2816,6 +3964,12 @@ class Api:
         new, old = self._picture(pid)
         if new is None or old is None or not old.screen:
             return {"error": "Показать поверх окна можно только снимок, сделанный сейчас, пока Репетитор не закрывали."}
+        pairs = next((p["pairs"] for t in self._conv.all_turns() for p in (t.data or {}).get("pictures") or [] if p["id"] == pid and p.get("pairs")), None)
+        if pairs and (pid in self._painters or ocr.ready()):
+            try:
+                return self._lay_pairs(old, pid, pairs)
+            except (ocr.OcrError, ocr.Stopped):
+                log.exception("sheet again")   # прочитать снимок не вышло: покажем готовую картинку
         if not self._overlay.available:
             return {"error": "Поверх окна перевод показывается только в Windows."}
         spot = self._where_now(old, "Окна, с которого был снимок, сейчас не видно", "перевод на нём уже не совпадёт")
@@ -2825,8 +3979,7 @@ class Api:
         self._overlay.prepare()
         watch = self._make_watch(old, tuple(old.screen), tuple(old.win or old.screen))
         if self._view_moved(watch):
-            return {"error": "Страница после снимка поменялась (прокрутка, масштаб или другое окно), перевод встал бы мимо. "
-                             "Верни её как на снимке или сделай новый."}
+            return {"error": CHANGED}
         img = translator.opened(new).resize((where[2] - where[0], where[3] - where[1]), Image.LANCZOS).convert("RGBA")
         own, under = None if self._folded else self._own(), None
         if own and self._cfg.get("always_on_top", True):
@@ -2838,9 +3991,22 @@ class Api:
         self._stop_watch()
         # без сравнения вида страницы не узнать, что её прокрутили: тогда перевод уйдёт сам
         seconds = 0 if self._overlay.capture_safe else 60
-        self._overlay.show(img, where[0], where[1], old.hwnd, follow, seconds, anim="fade", under=under)
+        self._overlay.show(img, where[0], where[1], old.hwnd, follow, seconds, anim="fade", under=under, esc=True)
         self._keep_watch(watch, "Страница под переводом поменялась, поэтому с экрана он убран. В чате он остался.")
         return {"ok": True, "seconds": seconds}
+
+    def _lay_pairs(self, old, pid: str, pairs: list) -> dict:
+        """Готовые надписи поверх того места, с которого был снимок old."""
+        painter = self._painters.get(pid)
+        if painter is None:
+            painter = self._painter_again(old, pairs)
+            self._keep_painter(pid, painter)
+        live = self._live(old)
+        live.paint(painter, True)
+        got = self._lay_over(old, live)
+        if got.get("ok"):
+            self._on_screen = pid
+        return got
 
     def picture_open(self, pid) -> dict:
         """Открыть перевод в обычном просмотрщике картинок."""
@@ -3469,6 +4635,10 @@ class Api:
 
     def _on_pomodoro(self, event: str, state: dict) -> None:
         """Время вышло (или компьютер спал): показать в окне, позвонить, мигнуть и сказать вслух."""
+        if event == "soon":  # до звонка меньше минуты: голос успеет проснуться
+            if state["opts"]["voice"] and self._voice and self._speech_mode() != "off":
+                self._voice.wake("speak")
+            return
         rang = event in ("focus_end", "break_end")
         role = core.review_mode(self._cfg.get("review_mode"))
         text = self._pomo_text = self._pomo_phrase(state) if rang else ""
@@ -3504,11 +4674,12 @@ class Api:
         time.sleep(delay)  # сначала звонок
         v = self._voice
         with self._ask_lock:
-            # голос ещё не загружен: хватит звонка, а то пропал бы ответ, который ждёт этот голос
-            if self._speech_mode() == "off" or self._busy or self._listening or v.speaking or not v.can_speak():
+            # голоса ждёт готовый ответ: хватит звонка, а то он пропал бы
+            if self._speech_mode() == "off" or self._busy or self._listening or v.speaking or self._voice_waits:
                 return
             epoch = self._activate_teacher_voice(role)
-        end = time.monotonic() + 20  # голос учителя может ещё загружаться
+            v.wake("speak")
+        end = time.monotonic() + 20  # голос может ещё загружаться
         while epoch is not None and time.monotonic() < end:
             with self._config_lock:
                 if epoch != self._voice_epoch or self._busy or self._listening or self._cfg.get("voice_muted"):
@@ -3608,7 +4779,8 @@ class Api:
         buf: list[str] = []
         last = [time.monotonic()]
         cfg = dict(self._cfg)
-        if self._space == "translate":  # перевод страницы длиннее обычного ответа
+        if self._space == "translate":  # у переводчика своя модель, а перевод страницы длиннее обычного ответа
+            cfg = translator.speaker(self._cfg)
             cfg["max_tokens"] = max(int(cfg.get("max_tokens") or 0), 8192)
         summary, shown, summary_at = "", "", 0.0
         summary_limit = 16_000
@@ -3619,6 +4791,8 @@ class Api:
         # ответ ложится в тот разговор, где задан вопрос (обычный или журнал оценок)
         space = self._space
         conv = self._spaces[space]["conv"]
+        images, looks = conv.last_images(), []  # второй взгляд на пометки: чьи они и во что он обошёлся
+        watcher = self._eye_on(cfg, images, gen, looks) if images and space != "translate" else None
 
         def speak(sentences: list[str]) -> None:
             with self._config_lock:
@@ -3639,6 +4813,8 @@ class Api:
             buf.append(d)
             if feeder:
                 speak(feeder.feed(d))
+            if watcher:
+                watcher.feed(d)
             now = time.monotonic()
             if now - last[0] > 0.06:
                 self._js("onChunk", "".join(buf))
@@ -3679,20 +4855,24 @@ class Api:
                 voice_epoch = self._activate_teacher_voice(review)
                 if voice_epoch is not None:
                     mode = self._speech_mode()
+                if mode != "off":
+                    v.wake("speak")  # проснётся, пока модель думает
                 feeder = speech_text.SpeechFeeder(mode) if mode != "off" else None
             start = filechat.start_of(turns)  # разговор о файле: досье и лист с картинками модель видит всегда
-            system = (self._translator_prompts.get("text", "") if space == "translate"
+            system = (self._talk_rules(turns) if space == "translate"
                       else self._system_prompt(mode, review, self._space_blocks(last_user), about_file=bool(start)))
             # снимок последней оценки виден и после других снимков: «было и стало», «почему второе?»
             # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем;
             # к «Моему прогрессу» нужные снимки уже приложены)
             pin = ({r.id for r in start.images} if start
-                   else core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop")
+                   else core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop", "unity")
                    and not getattr(last_user, "kind", "") else None)
             if space == "translate":  # одному переводу заметки и время ни к чему, а картинки нужны поменьше
                 turns = translator.for_words(turns, int(cfg.get("keep_images_in_last_turns", 2)))
             elif space != "journal":  # проверить исходный вопрос до добавления строки о времени
                 turns = core.with_chat_memory(turns, cfg)
+            if "unity" in self._actions(space):  # что уже сделано по кнопке и что сейчас в проекте
+                turns = unityhands.with_glance(unityhands.with_deeds(turns), self._unity_glance(next((r.hwnd for r in images if r.hwnd), None)) if space == "chat" else "")
             if self._warm(review) and space != "translate":  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
             usage: dict = {}
@@ -3736,10 +4916,24 @@ class Api:
                 return
             if deferred_speech and not stopped:
                 self._queue_teacher_voice(v, voice_epoch, deferred_speech, track=True)
-            turn = conv.add(core.Turn("assistant", text, review=review, usage=spent))
+            if watcher and not stopped:
+                watcher.finish(text)
+            data = {}
+            if space == "translate":  # строчки для словарика в ответе не нужны
+                clean, found = glossary.take(text)
+                noted = self._note_words(found, self._book()) if found and not stopped else []
+                text = clean if clean.strip() else "Готово." if noted else text
+                if noted:
+                    data["words"] = noted
+                if not stopped and last_user and translator.material(last_user.text):
+                    self._glossary.remember(self._book(), [(last_user.text[-600:], text[-600:])])
+            looking = bool(watcher and not stopped and watcher.busy)
+            marks = watcher.marks() if watcher else None  # пометки, поправленные к этой минуте
+            said = core.Turn("assistant", text, review=review, usage=spend.together(spent, looks), data=(data | ({"marks": marks} if marks else {})) or None)
+            turn = conv.add(said)
             keys: list[str] = []
             steps: list[str] = []
-            html = core.render_reply(text, conv.last_images(), keys, actions=self._actions(space), next_out=steps,
+            html = core.render_reply(aim.put(text, marks), images, keys, actions=self._actions(space), next_out=steps,
                                      files=self._file_block(start))
             self._next_step = steps[-1] if steps and not stopped else None
             self._next_turn = turn if self._next_step else None
@@ -3749,20 +4943,27 @@ class Api:
             elif truncated:
                 note = "Ответ обрезан: модели не хватило лимита. Увеличь max_tokens в config.json."
             # в журнале полоска над лентой узнаёт, сколько теперь оценок
-            extra = ({"journal": self._journal_brief()},) if space == "journal" else ()
-            done("onDone", html, note, turn, spent, *extra)
+            extra = {"journal": self._journal_brief()} if space == "journal" else {}
+            if looking:
+                extra["looking"] = True
+            if data.get("words"):
+                extra["words"] = data["words"]
+            done("onDone", html, note, turn, said.usage, *([extra] if extra else []))
             self._save_chat(space)
             if (str(self._cfg.get("answer_check") or "") == "always" and not stopped and not truncated
                     and conv is self._conv and space != "translate"):
                 self.recheck(turn, auto=True)  # «проверять каждый ответ»: подстраховщик смотрит сам
-            if keys and self._cfg.get("screen_marks", True) and not stopped:
-                # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
-                # пометки просто плавно проявляются: номера не приходится ждать
-                res = self.show_marks(keys[0], "draw" if steps else "fade", sync=True)
-                if res.get("ok"):
-                    self._js("marksShown", keys[0], res["seconds"])
-                elif res.get("error"):
-                    self._js("notice", res["error"])
+            # в пошаговом показе линия к следующему шагу прорисовывается, в остальных ответах
+            # пометки просто плавно проявляются: номера не приходится ждать
+            anim = "draw" if steps else "fade"
+            if looking:
+                try:
+                    self._marks_settled(watcher, conv, said, images, spent, looks, anim)
+                except Exception:  # ответ уже в чате: из-за пометок его не теряем
+                    log.exception("second look")
+                    self._js("marksSettled", turn, [], None, True)
+            elif not stopped:
+                self._marks_on_screen(keys, anim)
         except core.ApiError as e:
             conv.pop_last_user()
             done("onError", str(e), True)
@@ -3843,6 +5044,7 @@ class Api:
             else:
                 wincapture.focus_window(own)
             self._js("addAttachment", rec.public())
+            self.voice_soon()  # сейчас будет вопрос
             if self._cfg.get("auto_send"):
                 self._js("sendNow")
         except Exception as e:
@@ -3875,7 +5077,16 @@ class Api:
     def _queue_teacher_voice(self, v, epoch, sentences, *, track=False, manual=False):
         """Не задерживает вывод текста, пока грузится назначенная модель голоса."""
         pending = [s.strip() for s in sentences if s.strip()]
+        v.wake("speak")
+
         def play():
+            self._voice_waits += 1
+            try:
+                wait()
+            finally:
+                self._voice_waits -= 1
+
+        def wait():
             end = time.monotonic() + 120
             while time.monotonic() < end:
                 with self._config_lock:
@@ -3903,9 +5114,8 @@ class Api:
         if st["state"] == "missing":
             return "Голосовая часть не установлена: закрой репетитор и запусти install_voice.bat."
         if listen and not st.get("can_listen"):
-            if st["state"] == "loading" or "загружа" in str(st.get("stt", "")):
-                return "Распознавание речи ещё загружается, подожди немного."
-            return "Распознавание речи не загрузилось: " + str(st.get("stt") or st.get("note") or "")
+            v.wake("listen")
+            return "Распознавание речи не загрузилось: " + (str(st.get("stt") or st.get("note") or "") or "причина в tutor.log") + ". Пробую ещё раз."
         return ""
 
     def _on_voice_hotkey(self) -> None:
@@ -4039,6 +5249,19 @@ class Api:
     def _start_hotkey(self) -> None:
         self._hotkey, self._hotkey_error = self._register("hotkey", "F9", self._on_hotkey, 1)
 
+    def _start_screen_hotkey(self) -> None:
+        """Клавиши экранного перевода. Пока читать текст нечем, их не занимаем."""
+        self._screen_hotkey, self._screen_hotkey_error = None, ""
+        self._again_hotkey, self._again_hotkey_error = None, ""
+        if ocr.ready():
+            self._screen_hotkey, self._screen_hotkey_error = self._register("screen_hotkey", "Shift+F9", self._on_screen_hotkey, 3)
+            self._again_hotkey, self._again_hotkey_error = self._register("screen_again_hotkey", "F8", self._on_again_hotkey, 4)
+
+    def _restart_screen_hotkey(self) -> None:
+        self._stop_thread(self._screen_hotkey)
+        self._stop_thread(self._again_hotkey)
+        self._start_screen_hotkey()
+
     def _start_voice_hotkey(self) -> None:
         self._voice_hotkey, self._voice_hotkey_error = None, ""
         if self._cfg.get("voice_enabled", True):
@@ -4144,16 +5367,18 @@ class Api:
         return {"ok": True}
 
     def _start_frame_drag(self, hwnd: int, edge: str | None) -> None:
-        """Двигать окно (edge=None) или менять размер: просим Windows, а если её цикл
-        перемещения почему-то не начался, окно поедет за мышью из запасного потока."""
+        """Двигать окно (edge=None) или менять размер. За шапку его тянет сама Windows, а если её цикл перемещения почему-то
+        не начался, окно поедет за мышью из запасного потока. За край окно без системной рамки она не тянет никогда, поэтому
+        там ждать её нечего: размер меняем сами и сразу."""
         start = (winframe.cursor(), winframe.window_rect(hwnd))
-        self._on_ui(lambda: winframe.begin(hwnd, edge))
+        if not edge:
+            self._on_ui(lambda: winframe.begin(hwnd))
 
         def fallback():
             try:
-                how = winframe.follow_if_needed(hwnd, edge, *start)
-                if how == "by hand":
-                    log.warning("window %s: Windows did not take over, moved by hand", "drag" if not edge else "resize " + edge)
+                how = winframe.follow_if_needed(hwnd, edge, *start, wait=0 if edge else .3)
+                if how == "by hand" and not edge:
+                    log.warning("window drag: Windows did not take over, moved by hand")
             except Exception:
                 log.exception("frame drag fallback")
         threading.Thread(target=fallback, daemon=True).start()
@@ -4216,7 +5441,17 @@ class Api:
                 return False
             self._folded = True
             self._window.hide()
+            self._page_rests(True)
         return True
+
+    def _page_rests(self, rests: bool) -> None:
+        """Окно спрятано: страница отдаёт память, которая ей пока не нужна. Окно открыли: забирает обратно."""
+        def go():
+            page = getattr(getattr(getattr(self._window, "native", None), "browser", None), "webview", None)
+            if page is not None:
+                level = type(page.CoreWebView2.MemoryUsageTargetLevel)
+                page.CoreWebView2.MemoryUsageTargetLevel = level.Low if rests else level.Normal
+        self._on_ui(go)
 
     def _start_folded(self) -> None:
         """Запустились вместе с Windows: окно создано спрятанным, показываем значок. Если он не появился,
@@ -4245,6 +5480,8 @@ class Api:
             folded, self._folded = self._folded, False
             try:
                 if self._window:
+                    if folded:
+                        self._page_rests(False)
                     if not folded or winframe.is_minimized(self._own()):
                         self._window.restore()
                     self._window.show()
@@ -4258,7 +5495,7 @@ class Api:
         self._wake_voice()
 
     def _wake_voice(self) -> None:
-        """Загрузить модели голоса, если их отложили при запуске значком."""
+        """Запустились значком, и вот окно открыли: голос, который просили держать наготове, пора загрузить."""
         with self._fold_lock:
             asleep, self._voice_asleep = self._voice_asleep, False
             if asleep and self._voice:
@@ -4275,8 +5512,6 @@ class Api:
                 save_state(eye=[round(v) for v in self._eye.mind.home])
             else:
                 state = self._pomo.act(name)
-                if state["status"] == "run" and state["opts"]["voice"]:
-                    self._wake_voice()  # к звонку голос успеет загрузиться
                 self._eye.timer(state)
                 self._js("pomodoro", state)
         except Exception:
@@ -4337,12 +5572,13 @@ class Api:
             if wincapture.IS_WINDOWS:
                 threading.Thread(target=self._check_on_screen, daemon=True).start()
             self._start_hotkey()
+            self._start_screen_hotkey()
             if wincapture.IS_WINDOWS:
                 self._watcher = wincapture.ForegroundWatcher()
                 self._watcher.start()
             self._auto_pick_voice()
-            self._voice = voice.VoiceEngine(self._cfg, on_status=self._on_voice_status,
-                                            on_speaking=self._on_speaking, on_sentence=self._on_sentence)
+            self._voice = voicehost.VoiceHost(self._cfg, on_status=self._on_voice_status,
+                                              on_speaking=self._on_speaking, on_sentence=self._on_sentence)
             self._start_voice_hotkey()
             with self._fold_lock:
                 if not self._voice_asleep:
@@ -4370,15 +5606,24 @@ class Api:
             log.exception("save window state")
 
     def _on_closed(self) -> None:
+        self._unity_leaving = True
+        self._unity_stop.set()
+        end = time.monotonic() + 5  # помощник в Unity успеет остановить игру, которую запустил
+        while self._unity_now and time.monotonic() < end:
+            time.sleep(0.05)
         for sw in self._swipers.values():
             sw.close()
-        for t in (self._hotkey, self._voice_hotkey):
+        self._setup_stop.set()
+        self._picker.cancel()
+        for t in (self._hotkey, self._voice_hotkey, self._screen_hotkey, self._again_hotkey):
             if t:
                 t.stop()
         if self._watcher:
             self._watcher.stop()
         self._listen_stop.set()
-        self.stop_speaking()
+        if self._voice:
+            self._voice.close()
+        self._reader.close()
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 
 
@@ -4481,6 +5726,14 @@ def save_state(**part) -> None:
             STATE_PATH.write_text(json.dumps(read_state() | part | {"v": 2}), "utf-8")
         except OSError:
             log.exception("save window state")
+
+
+def load_again() -> tuple | None:
+    """Какое место на экране переводит F8: его выделяли до перезапуска. Окна с тех пор другие, поэтому помним только место."""
+    r = read_state().get("again")
+    if isinstance(r, list) and len(r) == 4 and all(type(v) is int for v in r) and min(r[2] - r[0], r[3] - r[1]) >= picker.LEAST:
+        return tuple(r), None, None
+    return None
 
 
 def load_window_state() -> tuple | None:

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import base64
-from html import escape as html_escape
+from html import escape as html_escape, unescape as html_unescape
 from html.parser import HTMLParser
 import io
 import json
@@ -60,6 +60,13 @@ PROGRAMS: dict = {
         "actions": (),  # в 1С настоящий учёт: только объяснения и пометки на экране
         "question": "Посмотри на мой экран: что здесь происходит и что мне делать дальше?",
     },
+    "unity": {
+        "title": "Unity",
+        "prompt": "prompt_unity.txt", "voice_prompt": "voice_prompt_unity.txt",
+        "friend_prompt": "friend_prompt_unity.txt", "review_subject": "review_unity.txt",
+        "actions": ("unity", "mouse"),
+        "question": "Посмотри на мой экран в Unity: что здесь происходит и что мне делать дальше?",
+    },
     "free": {
         "title": "Свободный режим: просто общаться",
         "prompt": "prompt_free.txt", "voice_prompt": "voice_prompt_free.txt",
@@ -74,7 +81,7 @@ CHAT_ROLE_COMMON = "common"  # раздел chat_roles.txt с общими пр�
 
 
 # Кнопка «Оценить работу»: роли. Инструкция для модели собирается из трёх файлов:
-# общие правила (review_common.txt), предмет (review_illustrator.txt, review_photoshop.txt или review_1c.txt)
+# общие правила (review_common.txt), предмет (review_illustrator.txt, review_photoshop.txt, review_1c.txt или review_unity.txt)
 # и сама роль (review_strict.txt и так далее).
 REVIEW_MODES: dict = {
     "strict": "Строгий учитель",
@@ -342,7 +349,15 @@ DEFAULTS: dict = {
     "guard_api_key": "",
     "guard_price_in": 0,
     "guard_price_out": 0,
-    "translator_reply": "picture",   # переводчик: чем отвечать на снимок: picture (та же картинка на русском) или text (словами)
+    "translator_reply": "fast",      # переводчик: чем отвечать на снимок: fast (перевод поверх снимка), picture (картинку заново нарисует модель) или text (словами)
+    "translator_lang": "ru",         # переводчик: на какой язык переводить (translator.LANGS)
+    "translator_words_connection": "",  # переводчик: на каком сохранённом подключении модель, которая переводит словами
+    "translator_words_model": "",    # переводчик: сама эта модель (пусто: та же, что в обычном чате)
+    "translator_words_skip": "",     # какую модель больше не советовать для перевода
+    "translator_book": "",           # новелла, которую сейчас переводим (glossary.json), пусто: обычный перевод
+    "screen_hotkey": "Shift+F9",     # выделить место на экране и перевести его
+    "unity_see": True,               # раздел Unity: вместе с вопросом уходит, что сейчас в открытом проекте (сцена, выбранный объект, Console)
+    "screen_again_hotkey": "F8",     # перевести то же место ещё раз, а если перевод уже лежит на экране, убрать его
     "translator_connection": "",     # переводчик: чьим ключом рисовать: номер сохранённого подключения, own (свой ключ), пусто: найти самому
     "translator_model": "",          # переводчик: модель, которая рисует (пусто: найти самому)
     "translator_base_url": "",       # переводчик: свой адрес и ключ, если translator_connection это own
@@ -366,6 +381,8 @@ DEFAULTS: dict = {
     "screen_marks": True,            # показывать пометки прямо поверх окна программы
     "screen_marks_seconds": 30,      # через сколько секунд они исчезают сами (0: пока не уберёшь)
     "marks_animation": "live",       # live: пометки появляются по очереди и рисуются; calm: проявляются; off
+    "second_look": "auto",           # проверять помеченное место ещё раз, крупно: auto (мелкое), always, off
+    "aims": {},                      # как каждая модель называет места на снимке (aim.py узнаёт сам)
     "default_question": "Посмотри на мой экран: что здесь не так и что можно сделать лучше?",
     "max_image_side": 1568,
     "max_image_pixels": 1150000,
@@ -375,6 +392,7 @@ DEFAULTS: dict = {
     "height": 800,
     # голос (нужен install_voice.bat)
     "voice_enabled": True,
+    "voice_keep": False,             # держать голос наготове: без пауз, но всё время занимает несколько гигабайт памяти
     "voice_hotkey": "F10",           # надиктовать вопрос без снимка
     "voice_reply": "short",          # short: короткая устная версия, full: весь ответ, off: молча
     "voice_muted": False,
@@ -497,13 +515,27 @@ class ImageRec:
     hwnd: int | None = None       # окно, которое снимали
     win: tuple | None = None      # где было это окно целиком в момент снимка
     title: str = ""               # заголовок окна в момент снимка: поменялся, значит, вид другой
+    peek: bool = False            # Windows отдаёт верную картинку этого окна, даже если поверх него что-то лежит
 
     def public(self) -> dict:
         return {"id": self.id, "url": self.url, "w": self.w, "h": self.h, "label": self.label}
 
+    def rest(self, folder: Path) -> None:
+        """Картинка давно не нужна: в памяти её не держим, остаётся файл. Понадобится, прочитается оттуда."""
+        path = folder / Path(self.url).name
+        if self.__dict__.get("b64") and path.is_file() and path.stat().st_size == len(self.b64) * 3 // 4 - self.b64[-2:].count("="):
+            self.path = path
+            del self.b64
 
-def fit_image(img: Image.Image, max_side: int, max_pixels: int) -> Image.Image:
-    """Приводит картинку к RGB и уменьшает так, чтобы модель не уменьшала её сама.
+    def __getattr__(self, name: str):  # сюда попадают, только если такого поля сейчас нет
+        if name == "b64" and "path" in self.__dict__:
+            return base64.b64encode(self.path.read_bytes()).decode("ascii")
+        raise AttributeError(name)
+
+
+def fit_image(img: Image.Image, max_side: int, max_pixels: int, short: int = 0) -> Image.Image:
+    """Приводит картинку к RGB и уменьшает так, чтобы модель не уменьшала её сама. short: сколько точек
+    оставить по короткой стороне (0: сколько получится), это правило части серверов, см. aim.py.
 
     Это важно для пометок: если сервер сам сожмёт картинку, координаты кружков
     разъедутся с тем, что видит модель.
@@ -516,9 +548,9 @@ def fit_image(img: Image.Image, max_side: int, max_pixels: int) -> Image.Image:
     else:
         img = img.convert("RGB")
     w, h = img.size
-    scale = min(1.0, max_side / max(w, h), (max_pixels / float(w * h)) ** 0.5)
+    scale = min(1.0, max_side / max(w, h), (max_pixels / float(w * h)) ** 0.5, short / min(w, h) if short else 1.0)
     if scale < 1.0:
-        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.LANCZOS)
+        img = img.resize((max(1, int(w * scale + 1e-6)), max(1, int(h * scale + 1e-6))), Image.LANCZOS)
     return img
 
 
@@ -536,8 +568,8 @@ def encode_image(img: Image.Image) -> tuple[bytes, str]:
 
 
 def make_image_rec(img: Image.Image, label: str, max_side: int = 1568,
-                   max_pixels: int = 1150000, folder: Path | None = None) -> ImageRec:
-    img = fit_image(img, max_side, max_pixels)
+                   max_pixels: int = 1150000, folder: Path | None = None, short: int = 0) -> ImageRec:
+    img = fit_image(img, max_side, max_pixels, short)
     data, media_type = encode_image(img)
     id_ = uuid.uuid4().hex[:12]
     ext = "png" if media_type == "image/png" else "jpg"
@@ -558,7 +590,10 @@ def open_data_url(data_url: str) -> Image.Image:
 
 
 class ImageStore:
-    """Хранит картинки текущего сеанса: файлы для интерфейса и base64 для модели."""
+    """Хранит картинки текущего сеанса: файлы для интерфейса и base64 для модели. Сами картинки в памяти только последние:
+    за день снимков набирается не одна сотня мегабайт."""
+
+    KEPT = 8
 
     def __init__(self, folder: Path, max_side: int = 1568, max_pixels: int = 1150000):
         self.folder = folder
@@ -567,10 +602,11 @@ class ImageStore:
         self._items: dict[str, ImageRec] = {}
         self._lock = threading.Lock()
 
-    def add(self, img: Image.Image, label: str) -> ImageRec:
-        rec = make_image_rec(img, label, self.max_side, self.max_pixels, self.folder)
-        with self._lock:
-            self._items[rec.id] = rec
+    def add(self, img: Image.Image, label: str, bounds: tuple[int, int, int] | None = None) -> ImageRec:
+        """bounds: (длинная сторона, всего точек, короткая сторона), если выбранной модели нужен свой размер снимка."""
+        side, pixels, short = bounds or (self.max_side, self.max_pixels, 0)
+        rec = make_image_rec(img, label, side, pixels, self.folder, short)
+        self.put(rec)
         return rec
 
     def add_data_url(self, data_url: str, label: str) -> ImageRec:
@@ -581,9 +617,12 @@ class ImageStore:
             return self._items.get(id_)
 
     def put(self, rec: ImageRec) -> None:
-        """Картинка из истории: снова доступна по номеру."""
+        """Картинка из истории или перевод: доступна по номеру."""
         with self._lock:
             self._items[rec.id] = rec
+            awake = [r for r in self._items.values() if r.__dict__.get("b64")]
+            for r in awake[:-self.KEPT]:
+                r.rest(self.folder)
 
 
 # --------------------------------------------------------------------------
@@ -1394,9 +1433,13 @@ def diagram_html(src: str) -> str:
     return f'<figure class="diagram"><img alt="схема" src="data:image/svg+xml;base64,{b64}"></figure>'
 
 
+# описание предмета словами: модель может поставить в нём обычные кавычки или «<», и рисунок перестал бы разбираться
+_WHAT = re.compile(r"""(\bdata-what\s*=\s*)(["'])(.*?)\2(?=\s*/?>|\s+[\w:-]+\s*=)""", re.S)
+
+
 def _svg_inner(src: str) -> str:
     m = re.search(r"<svg\b[^>]*>([\s\S]*)</svg\s*>", src, re.I)
-    return m.group(1) if m else src
+    return _WHAT.sub(lambda w: w[1] + '"' + html_escape(html_unescape(w[3])) + '"', m.group(1) if m else src)
 
 
 # Пометки, которые можно показать поверх настоящего экрана: ключ -> (снимок, SVG пометок).
@@ -1444,6 +1487,12 @@ def overlay_html(params: str, body: str, images: list[ImageRec], keys_out: list 
             f'width="{W}" height="{H}"/><g class="marks">{marks}</g></svg></figure>')
 
 
+def overlay_figures(text: str, images: list[ImageRec], keys_out: list | None = None) -> list[str]:
+    """Только картинки с пометками из ответа, по порядку: когда пометки уточнились, в чате меняются одни они."""
+    return [overlay_html(m.group(2), m.group(3), images, keys_out) for m in _FENCE_RE.finditer(_SPEAK_RE.sub("", text or ""))
+            if m.group(1).lower() == "overlay"]
+
+
 # По кнопке доступны только действия своей программы. Планы Photoshop не являются скриптами.
 SCRIPTS: dict[str, str] = {}
 PHOTOSHOP_PLANS: dict[str, str] = {}
@@ -1489,6 +1538,31 @@ def mouse_html(body: str, images: list[ImageRec], *, is_ps: bool = False) -> str
             f'<ol class="ailog"></ol><div class="aires"></div></div>')
 
 
+# Задачи для кнопки «Сделать в Unity»: ключ -> (задача, окно, которое она показывала).
+UNITY_TASKS: dict[str, tuple[str, int | None]] = {}
+
+
+def unity_html(body: str, images: list[ImageRec], deed: dict | None = None) -> str:
+    """Карточка «Сделать в Unity». deed: чем это дело закончилось, если его уже делали. Разговор открыли заново, а задача
+    та же: ключ остаётся прежним, и карточка найдёт свой ход работы."""
+    task = " ".join(body.strip().split())
+    win = next((r.hwnd for r in images if r.hwnd), None)
+    key = next((k for k, v in UNITY_TASKS.items() if v == (task, win)), None) or uuid.uuid4().hex[:10]
+    UNITY_TASKS[key] = (task, win)
+    while len(UNITY_TASKS) > 100:
+        UNITY_TASKS.pop(next(iter(UNITY_TASKS)))
+    how, said = "", ""
+    if deed and deed.get("task") == task:
+        how = " ok" if deed.get("ok") and not deed.get("undone") else ""
+        said = "Это уже делали, а потом вернули как было." if deed.get("undone") else ("✓ " if deed.get("ok") else "■ ") + str(deed.get("summary") or "")
+    return (f'<div class="aiscript aiunity" data-unity="{key}">'
+            f'<div class="aititle">Сделать в Unity</div><div class="untask">{html_escape(task)}</div>'
+            f'<div class="aibtns"><button type="button" class="airun">Сделать в Unity</button></div>'
+            f'<div class="aihelp">Репетитор сам поработает в твоём открытом проекте и покажет каждый шаг. Сцену он не сохраняет, '
+            f'твои файлы не удаляет, а сделанное можно вернуть одной кнопкой.</div>'
+            f'<ol class="ailog"></ol><div class="aires{how}">{html_escape(said)}</div></div>')
+
+
 def next_html(body: str) -> tuple[str, str]:
     """Блок next: что ей сделать, чтобы на экране появился следующий шаг (открыть меню, окно)."""
     step = " ".join((body or "").split())[:160].rstrip(" .")
@@ -1502,11 +1576,12 @@ def next_html(body: str) -> tuple[str, str]:
 
 def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None,
                  actions: tuple = ("script", "mouse"), next_out: list | None = None,
-                 files: Callable[[str], str] | None = None) -> str:
+                 files: Callable[[str], str] | None = None, deed: dict | None = None) -> str:
     """Markdown-ответ модели -> HTML со схемами и пометками.
     actions: какие кнопки действий разрешены; остальные блоки показываются просто кодом.
     next_out: сюда попадает шаг из блока next, если модель ведёт пошагово.
-    files: в разговоре о файле рисует блок file, где модель просит показать ей что-то внутри папки."""
+    files: в разговоре о файле рисует блок file, где модель просит показать ей что-то внутри папки.
+    deed: чем закончилось дело в Unity, которое уже делали по этому ответу."""
     blocks: list[str] = []
     codes: list[str] = []
 
@@ -1524,6 +1599,8 @@ def render_reply(text: str, images: list[ImageRec], keys_out: list | None = None
             return block(script_html(body))
         if lang == "photoshop" and "photoshop" in actions:
             return block(script_html(body, is_ps=True))
+        if lang == "unity" and "unity" in actions:
+            return block(unity_html(body, images, deed)) if body.strip() else ""
         if lang == "mouse" and "mouse" in actions:
             return block(mouse_html(body, images, is_ps="photoshop" in actions))
         if lang == "next":

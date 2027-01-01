@@ -99,11 +99,23 @@ with sync_playwright() as p:
     opts = pg.evaluate("[...document.querySelectorAll('#sProgram option')].map(o => [o.value, o.textContent])")
     r["settings: the free mode in the list"] = (pg.input_value("#sProgram") == "free"
                                                 and ["free", "Свободный режим: просто общаться"] in opts
-                                                and ["photoshop", "Adobe Photoshop"] in opts and len(opts) == 4)
+                                                and ["photoshop", "Adobe Photoshop"] in opts and ["unity", "Unity"] in opts and len(opts) == 5)
     pg.select_option("#sProgram", "1c")
     r["the broom follows: off for 1С"] = not pg.is_checked("#sClean")
     pg.select_option("#sProgram", "free")
     r["the broom follows: on for the free mode"] = pg.is_checked("#sClean")
+    pg.select_option("#sProgram", "unity")
+    r["the broom follows: on for Unity"] = pg.is_checked("#sClean")
+    pg.click("#sSave")
+    pg.wait_for_timeout(250)
+    pg.click("#bRate")
+    pg.wait_for_timeout(100)
+    r["Unity: its own title, the roles speak about the game"] = (["save", "unity", True] in calls() and pg.evaluate("(clearChat(), document.querySelector('#empty h2.nofree').textContent)") == "Покажи, что у тебя в Unity"
+                                                                 and pg.inner_text("#rateTitle") == "Оценить работу" and "сцене" in pg.inner_text("#ratePop") and "поиграть" in pg.inner_text("#ratePop") and "«свет»" in pg.inner_text("#rateFoot"))
+    pg.keyboard.press("Escape")
+    pg.click("#bSet")
+    pg.wait_for_timeout(200)
+    r["Unity is chosen in the settings"] = pg.input_value("#sProgram") == "unity"
     pg.select_option("#sProgram", "illustrator")
     pg.click("#sSave")
     pg.wait_for_timeout(250)

@@ -14,6 +14,10 @@ swipe/
 # Помодоро: сегодняшние помидоры
 pomodoro.json
 pomodoro.json.part
+# Словарик переводчика и новеллы
+glossary.json
+glossary.json.part
+glossary.broken.json
 
 # Логи
 *.log

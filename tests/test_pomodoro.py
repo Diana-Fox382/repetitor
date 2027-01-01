@@ -265,7 +265,11 @@ class FakeVoice:
     speaking, ready = False, True
 
     def __init__(self):
-        self.said, self.applied = [], []
+        self.said, self.applied, self.woken = [], [], 0
+
+    def wake(self, what="speak"):
+        self.woken += what == "speak"
+        return True
 
     def status(self):
         return {"state": "ready", "can_speak": self.ready, "can_listen": True}
@@ -369,16 +373,29 @@ api._busy = False
 fv.speaking = True
 silent("an answer is being spoken: it is not interrupted")
 fv.speaking = False
-epoch = api._voice_epoch
-fv.ready = False
-silent("the voice is still loading: only the ring")
-check("and an answer that waits for that voice is not lost", api._voice_epoch == epoch)
+epoch, api._voice_waits = api._voice_epoch, 1
+silent("an answer waits for the voice to load: only the ring")
+check("and that answer is not lost", api._voice_epoch == epoch)
+api._voice_waits = 0
+fv.ready, fv.woken = False, 0
+ring()
+time.sleep(.3)
+check("the voice sleeps: it is woken", fv.woken and fv.said == [], f"{fv.woken} {fv.said}")
 fv.ready = True
+check("and speaks as soon as it can", wait_for(lambda: fv.said), fv.said)
+fv.said.clear()
 api._listening = True
 silent("she is dictating: no ring into the microphone either", sound=False)
 api._listening = False
 ring()
 check("and when nothing is in the way, it speaks", wait_for(lambda: fv.said), fv.said)
+fv.woken = 0
+api._on_pomodoro("soon", api._pomo.state())
+check("less than a minute left: the voice is woken beforehand, nothing else happens", fv.woken == 1)
+api._cfg["voice_muted"] = True
+api._on_pomodoro("soon", api._pomo.state())
+api._cfg["voice_muted"] = False
+check("answers are muted: it is left to sleep", fv.woken == 1)
 
 api.pomo_do("next")
 win.calls.clear()

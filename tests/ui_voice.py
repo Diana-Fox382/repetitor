@@ -60,7 +60,25 @@ with sync_playwright() as p:
     r["'Готово' stops recording"] = pg.evaluate("calls.some(c => c[0] === 'mic')")
     pg.evaluate("app.voiceState('recognizing')")
     r["recognizing bar"] = pg.inner_text("#vtxt").startswith("Разбираю") and not pg.evaluate(f"({vis})('#vbtn')")
+    asleep = dict(READY, state="sleep", can_speak=False, can_listen=True, stt="", note="")
+    pg.evaluate("s => app.setVoice(Object.assign({}, s, {state: 'loading'}))", asleep)
+    r["recognizing, but the voice is still waking up: said so"] = pg.inner_text("#vtxt").startswith("Вопрос записан. Просыпаюсь")
+    pg.evaluate("s => app.setVoice(s)", READY)
+    r["awake: the bar goes on by itself"] = pg.inner_text("#vtxt").startswith("Разбираю")
     pg.evaluate("app.voiceState('idle')")
+    pg.evaluate("s => app.setVoice(s)", asleep)
+    r["asleep: one can ask by voice as usual"] = "F10 спросить голосом" in pg.inner_text("#hint") and pg.evaluate(f"({vis})('#bMic')") and not pg.evaluate("document.querySelector('#bMic').classList.contains('off') || document.querySelector('#bVoice').classList.contains('muted')")
+    pg.evaluate("calls.length = 0; window.pywebview.api.voice_soon = async () => { calls.push(['voice_soon']); return true; }; 0")
+    pg.keyboard.press("Escape")
+    pg.focus("#in")
+    pg.keyboard.type("Как сделать")
+    r["asleep and she types a question: woken once, beforehand"] = pg.evaluate("calls.filter(c => c[0] === 'voice_soon').length") == 1
+    pg.evaluate("S.woken = 0; S.info.voice_muted = true; calls.length = 0")
+    pg.keyboard.type(" тень")
+    r["answers are silent: left to sleep"] = pg.evaluate("calls.filter(c => c[0] === 'voice_soon').length") == 0
+    pg.evaluate("S.info.voice_muted = false")
+    pg.fill("#in", "")
+    pg.evaluate("s => app.setVoice(s)", READY)
     r["bar hidden when idle"] = not pg.evaluate("document.querySelector('#vbar').classList.contains('show')")
 
     # вопрос голосом: картинка + текст сразу уходят
@@ -134,15 +152,22 @@ with sync_playwright() as p:
     pg.click("#sSave")
     pg.wait_for_timeout(100)
     saved = pg.evaluate("calls.filter(c => c[0] === 'save_settings').slice(-1)[0]")
+    r["the voice is not kept ready unless asked"] = bool(saved) and saved[1]["voice_keep"] is False
     r["save includes voice fields"] = bool(saved) and saved[1]["voice_hotkey"] == "F10" and saved[1]["rvc_model"] == "ivan_300e.pth" and saved[1]["model"] == "m"
     r["program defaults to illustrator"] = bool(saved) and saved[1]["program"] == "illustrator"
-    pg.evaluate("s => { window.SETTINGS = s; }", dict(settings, program="1c"))
+    pg.evaluate("s => { window.SETTINGS = s; }", dict(settings, program="1c", voice_keep=True, voice=asleep))
     pg.click("#bSet")
     pg.wait_for_timeout(150)
+    r["asleep: the settings say it in words"] = "спит и не занимает память" in pg.inner_text("#vStatus") and pg.is_checked("#vKeep") and "bad" not in pg.get_attribute("#vStatus", "class")
+    pg.evaluate("s => { app.setVoice(s); document.querySelector('#vOn').scrollIntoView({block: 'start'}); }", dict(asleep, note="голос неожиданно закрылся. Он запустится снова, когда понадобится"))
+    r["and what went wrong last time"] = "В прошлый раз голос неожиданно закрылся" in pg.inner_text("#vStatus")
+    pg.evaluate("s => app.setVoice(s)", asleep)
+    pg.screenshot(path=str(OUT / "voice_keep.png"))
     r["program 1c shown in settings"] = pg.input_value("#sProgram") == "1c"
     pg.click("#sSave")
     pg.wait_for_timeout(100)
     saved = pg.evaluate("calls.filter(c => c[0] === 'save_settings').slice(-1)[0]")
+    r["kept ready: saved"] = bool(saved) and saved[1]["voice_keep"] is True
     r["program 1c saved"] = bool(saved) and saved[1]["program"] == "1c"
 
     # движок Fish Audio

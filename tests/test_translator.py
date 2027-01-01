@@ -40,7 +40,7 @@ def check(name, cond, extra=""):
 pr, plain, other = Provider(), Provider(), Provider()
 plain.models = ["claude-sonnet-5-6", "gpt-5-mini"]  # на этом ключе картинок не рисуют
 other.models = ["gpt-image-2.5-flare", "claude-haiku-5-5"]
-(APP / "config.json").write_text(json.dumps({"update_check": False, "voice_enabled": False, "active_profile": "talk", "connection_profiles": [
+(APP / "config.json").write_text(json.dumps({"translator_reply": "picture", "update_check": False, "voice_enabled": False, "active_profile": "talk", "connection_profiles": [
     {"id": "talk", "name": "Для разговора", "api_format": "openai", "base_url": plain.url, "api_key": "key-talk", "active_model": "m",
      "models": [{"id": "m", "model": "claude-sonnet-5-6"}]},
     {"id": "old", "name": "", "api_format": "openai", "base_url": other.url, "api_key": "key-old", "models": []},
@@ -53,7 +53,7 @@ import tutor  # noqa: E402
 assert tutor.IMPORT_ERROR is None, tutor.IMPORT_ERROR
 T.PAUSE = .05
 near = lambda a, b, d=40: all(abs(x - y) <= d for x, y in zip(a, b))
-SECTIONS = core.split_sections((APP / "translator_prompt.txt").read_text("utf-8"))[1]
+SECTIONS = T.worded(core.split_sections((APP / "translator_prompt.txt").read_text("utf-8"))[1], "ru")
 WHO = {"id": "draw", "name": "x", "base_url": pr.url, "api_key": "key-draw", "model": "gpt-image-2.6-sunburst", "quality": "high"}
 
 
@@ -107,11 +107,15 @@ check("painter: own key", T.painter(cfg | own) == {"id": "own", "name": "my.exam
 
 # ------------------------------------------------------------------ чем отвечать
 K = T.reply_kind
-check("a new picture is answered the way it is chosen", K("", True, False, "picture") == "picture" and K("что тут?", True, True, "picture") == "picture" and K("", True, True, "text") == "text")
-check("a wish redraws the last picture", K("кнопку Save назови «Сохранить»", False, True, "picture") == "picture")
-check("a question, a pasted text and talk without pictures are answered with words", K("что значит churn?", False, True, "picture") == "text"
-      and K("The quick brown fox jumps over the lazy dog", False, True, "picture") == "text" and K("переведи по-другому", False, False, "picture") == "text"
-      and K("слово " * 80, False, True, "picture") == "text" and K("заголовок короче", False, True, "text") == "text")
+check("a new picture is answered the way it is chosen", K("", True, False, "picture") == "picture" and K("что тут?", True, "fast", "picture") == "picture" and K("", True, "picture", "text") == "text"
+      and K("", True, "", "fast") == "fast")
+check("a wish redoes the last picture the way it was made", K("кнопку Save назови «Сохранить»", False, "picture", "fast") == "picture" and K("сделай на ты", False, "fast", "picture") == "fast"
+      and K("Имена не переводи", False, "picture", "picture") == "picture" and K("вместо «Готово» напиши «Сделано»", False, "fast", "fast") == "fast")
+check("a request to translate something else is a conversation, not a wish", all(K(q, False, "picture", "picture") == "text" for q in (
+    "переведи на английский", "Переведи: завтра будет дождь, возьми зонт", "как сказать по-немецки «с лёгким паром»", "расскажи про слово churn", "спасибо, ты чудо", "а теперь на японский")))
+check("a question, a pasted text and talk without pictures are answered with words", K("что значит churn?", False, "picture", "picture") == "text"
+      and K("The quick brown fox jumps over the lazy dog", False, "picture", "picture") == "text" and K("переведи по-другому", False, "", "picture") == "text"
+      and K("слово " * 80, False, "picture", "picture") == "text" and K("заголовок короче", False, "picture", "text") == "text")
 check("foreign text", T.foreign("これは日本語のテキストで、翻訳が必要です") and T.foreign("Hello there, general") and not T.foreign("Hello") and not T.foreign("Кнопку Subscribe переведи иначе"))
 
 # ------------------------------------------------------------------ листы
@@ -427,7 +431,7 @@ def paste(img_):
 fresh()
 api = start_app()
 info = api.ready()
-check("the window knows about the translator, nothing is searched before it is opened", info["translator"] == {"state": "", "model": "", "name": "", "reply": "picture"} and not pr.seen, str(info["translator"]))
+check("the window knows about the translator, nothing is searched before it is opened", {k: info["translator"][k] for k in ("state", "model", "name", "reply", "lang")} == {"state": "", "model": "", "name": "", "reply": "picture", "lang": "ru"} and not pr.seen, str(info["translator"]))
 api.send("Привет", [])
 wait(lambda: not api._busy)
 talk_id = api._chat_id
@@ -437,8 +441,8 @@ check("in an ordinary chat pictures are made smaller, as before", a1["w"] < 1600
 fresh()
 r = api.translator_open([a1["id"]])
 check("the attached snapshot comes along at its full size", r["ok"] and r["chat"]["space"] == "translate" and r["chat"]["messages"] == [] and (r["atts"][0]["w"], r["atts"][0]["h"]) == (2400, 1300), str(r["atts"]))
-check("the painter is looked for when the translator opens", r["translator"]["state"] in ("search", "ready") and wait(lambda: events("painter")) and events("painter")[0][0]
-      == {"state": "ready", "model": "gpt-image-2.6-sunburst", "name": "Для картинок", "reply": "picture"}, str(events("painter")))
+check("the painter is looked for when the translator opens", r["translator"]["state"] in ("search", "ready") and wait(lambda: any(e[0]["state"] == "ready" for e in events("painter")))
+      and {k: events("painter")[-1][0][k] for k in ("model", "name", "reply")} == {"model": "gpt-image-2.6-sunburst", "name": "Для картинок", "reply": "picture"}, str(events("painter")))
 saved = json.loads((APP / "config.json").read_text("utf-8"))
 check("and remembered", saved["translator_connection"] == "draw" and saved["translator_model"] == "gpt-image-2.6-sunburst" and saved["active_profile"] == "talk")
 fresh()
@@ -465,7 +469,7 @@ check("wishes add up", "- заголовок переведи короче\n- и
 n = len(pr.drawings())
 ask("что значит слово на кнопке?")
 last = plain.seen[-1]
-check("a question is answered with words by the ordinary model", len(pr.drawings()) == n and events("onDone") and last["key"] == "Bearer key-talk" and last["fields"]["messages"][0]["content"] == SECTIONS["text"] and last["fields"]["max_tokens"] == 8192
+check("a question is answered with words by the ordinary model", len(pr.drawings()) == n and events("onDone") and last["key"] == "Bearer key-talk" and last["fields"]["messages"][0]["content"] == SECTIONS["text"] + "\n\n" + SECTIONS["remember"] and last["fields"]["max_tokens"] == 8192
       and last["images"] and last["images"][0].width <= T.TEXT_SIDE and last["images"][0].width * last["images"][0].height <= T.TEXT_PIXELS, str(api._window.calls)[-300:])
 check("the picture answer is words for that model", any(m["role"] == "assistant" and m["content"] == T.DONE for m in last["fields"]["messages"]))
 ask("The quick brown fox jumps over the lazy dog")
@@ -603,7 +607,7 @@ for p in (pr, other):
 api._cfg |= {"translator_connection": "", "translator_model": ""}
 api._window.calls.clear()
 api.translator_open([])
-wait(lambda: events("painter"))
+wait(lambda: events("painter") and api._painter_info()["state"] != "search")
 r = ask("", [a["id"]])
 check("nobody can draw: told how to fix it, nothing is sent", api._painter_info()["state"] == "none" and r.get("fix") == "setup" and "GPT Image" in r["error"] and not pr.drawings(), str((r, api._painter_info(), len(pr.drawings()))))
 api.translator_reply("text")
@@ -613,9 +617,12 @@ check("but it still translates with words", events("onDone") and plain.seen[-1][
 api.translator_reply("picture")
 
 
-def look_again(delay):
-    """Ключ для картинок ещё не найден, а поиск идёт delay секунд."""
+def look_again(delay, nobody=False):
+    """Ключ для картинок ещё не найден, а поиск идёт delay секунд. nobody: и ничего не найдёт."""
     fresh()
+    if nobody:
+        for p in (pr, other):
+            p.rules = [lambda ask: (200, {"data": [{"id": "gpt-5"}]}) if ask.get("get") else None]
     api._cfg |= {"translator_connection": "", "translator_model": ""}
     pr.delay = delay
     api._window.calls.clear()
@@ -633,9 +640,7 @@ t0 = time.time()
 api.stop()
 check("stop works while looking too", wait(lambda: events("onStopped"), 1) and time.time() - t0 < .8 and not api._busy and len(api._conv.all_turns()) == n)
 wait(lambda: api._painter_state != "search")
-look_again(.6)
-for p in (pr, other):
-    p.rules = [lambda ask: (200, {"data": [{"id": "gpt-5"}]}) if ask.get("get") else None]
+look_again(.6, nobody=True)
 ask("", [a["id"]])
 check("nothing was found: the question is given back with the way out", events("onError") and "GPT Image" in events("onError")[0][0] and events("onError")[0][2] == "setup" and len(api._conv.all_turns()) == n and not pr.drawings(), str(events("onError")))
 fresh()

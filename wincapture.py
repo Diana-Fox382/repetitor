@@ -39,6 +39,25 @@ if IS_WINDOWS:
         _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
                     ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
 
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.GetDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+    user32.PrintWindow.restype = wintypes.BOOL
+    user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
     user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
     user32.RegisterHotKey.restype = wintypes.BOOL
     user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -100,6 +119,8 @@ if IS_WINDOWS:
         dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
     user32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.HANDLE, wintypes.UINT]
     user32.RedrawWindow.restype = wintypes.BOOL
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
     user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.GetAncestor.restype = wintypes.HWND
     user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
@@ -308,6 +329,28 @@ def root_window(hwnd: int | None) -> int | None:
         return hwnd
 
 
+def window_at(x: int, y: int) -> int:
+    """Какое окно видно в этой точке: программа, её диалог или открытое меню. Прозрачные для мыши окна не считаются."""
+    if not IS_WINDOWS:
+        return 0
+    hwnd = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    return int(user32.GetAncestor(hwnd, 2) or hwnd or 0) if hwnd else 0      # GA_ROOT
+
+
+def window_around(rect: tuple[int, int, int, int]) -> int | None:
+    """Окно, внутри которого целиком лежит это место: картинка поверх него сможет ездить вместе с окном."""
+    if not IS_WINDOWS:
+        return None
+    top = window_at((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
+    for hwnd in dict.fromkeys((top, root_window(top))):                     # сначала сам диалог, потом программа, которой он принадлежит
+        if not hwnd or is_own_window(hwnd) or window_class(hwnd) in ("Progman", "WorkerW", "Shell_TrayWnd"):
+            continue
+        l, t, r, b = window_rect(hwnd)
+        if l - 2 <= rect[0] and t - 2 <= rect[1] and r + 2 >= rect[2] and b + 2 >= rect[3]:
+            return hwnd
+    return None
+
+
 def window_info(hwnd: int | None) -> dict | None:
     """Всё, что нужно, чтобы решить, снимать ли окно, и записать это в журнал."""
     if not IS_WINDOWS or not hwnd or not user32.IsWindow(hwnd):
@@ -490,6 +533,42 @@ def grab(rect: tuple[int, int, int, int]) -> Image.Image:
     with mss.mss() as sct:
         shot = sct.grab({"left": l, "top": t, "width": max(1, r - l), "height": max(1, b - t)})
         return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+
+
+def window_picture(hwnd: int | None) -> tuple[Image.Image, tuple[int, int]] | None:
+    """Картинка окна от самой Windows и место её левого верхнего угла на экране. На ней нет того, что лежит поверх окна.
+    Умеют это не все программы: у кого-то картинка выходит чёрной, поэтому ей нужна проверка."""
+    if not IS_WINDOWS or not hwnd or not user32.IsWindow(hwnd) or user32.IsIconic(hwnd):
+        return None
+    box = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(box))
+    w, h = box.right - box.left, box.bottom - box.top
+    if w < 1 or h < 1:
+        return None
+    dc = user32.GetDC(None)
+    mem, bmp = gdi32.CreateCompatibleDC(dc), gdi32.CreateCompatibleBitmap(dc, w, h)
+    try:
+        old = gdi32.SelectObject(mem, bmp)
+        ok = user32.PrintWindow(hwnd, mem, 2)                                # PW_RENDERFULLCONTENT: вместе с тем, что рисует видеокарта
+        gdi32.SelectObject(mem, old)
+        head = (ctypes.c_uint32 * 10)(40, w, -h & 0xFFFFFFFF, 1 | 32 << 16)  # BITMAPINFOHEADER: сверху вниз, 32 бита
+        buf = ctypes.create_string_buffer(w * h * 4)
+        if not ok or gdi32.GetDIBits(mem, bmp, 0, h, buf, head, 0) != h:
+            return None
+        return Image.frombuffer("RGB", (w, h), buf, "raw", "BGRX", 0, 1), (box.left, box.top)
+    finally:
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem)
+        user32.ReleaseDC(None, dc)
+
+
+def last_input() -> int:
+    """Отметка последнего движения мыши или нажатия клавиши: пока ничего не трогают, она не меняется."""
+    if not IS_WINDOWS:
+        return 0
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    user32.GetLastInputInfo(ctypes.byref(info))
+    return int(info.dwTime)
 
 
 # ----------------------------------------------------------------- где стоит окно репетитора

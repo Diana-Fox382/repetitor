@@ -427,13 +427,28 @@ class FakeU:
         self.msgs, self.painted, self.visible, self.proc = [], [], False, None
         self.target = (1920, 0, 3840, 1080)
         self.alive = True
+        self.classes, self.keys, self.esc_free, self.esc_down = [], [], True, 0
 
     def RegisterClassExW(self, ref):
         return 1
 
     def CreateWindowExW(self, ex, cls, title, style, *a):
         self.ex = ex
+        self.classes.append(cls)
         return 77
+
+    def RegisterHotKey(self, hwnd, n, mods, vk):
+        if self.esc_free:
+            self.keys.append(vk)
+        return self.esc_free
+
+    def UnregisterHotKey(self, hwnd, n):
+        self.keys.pop()
+        return 1
+
+    def GetAsyncKeyState(self, vk):
+        was, self.esc_down = self.esc_down, 0
+        return was
 
     def SetTimer(self, *a):
         self.timers = getattr(self, "timers", []) + [a[1:3]]
@@ -454,7 +469,8 @@ class FakeU:
     def GetMessageW(self, ref, *a):        # окно живёт, пока тест не скажет иначе
         while self.alive:
             if self.msgs:
-                ref._obj.message = self.msgs.pop(0)
+                m = self.msgs.pop(0)
+                ref._obj.message, ref._obj.wParam = m if isinstance(m, tuple) else (m, 0)
                 return 1
             time.sleep(0.01)
         return 0
@@ -463,7 +479,7 @@ class FakeU:
         return 0
 
     def DispatchMessageW(self, ref):
-        return ov._loop_proc_for_test(77, ref._obj.message, 0, 0)
+        return ov._loop_proc_for_test(77, ref._obj.message, ref._obj.wParam or 0, 0)
 
     def DefWindowProcW(self, *a):
         return 0
@@ -674,7 +690,48 @@ time.sleep(0.2)
 check("usual marks are above everything, as before", placed == [ov.HWND_TOPMOST], str(placed))
 if real_place:
     fu.SetWindowPos = real_place
+
+# перевод убирается клавишей Esc: пока он на экране, клавиша наша, и окошко под ним вместе с ним не закроется
+told = []
+win.on_esc = lambda: told.append("esc")
+win.on_hidden = lambda: told.append("hidden")
+check("usual marks leave Esc to the program", fu.keys == [])
+win.show(img3, x3, y3, 555, tgt, 0, esc=True)
+time.sleep(0.2)
+check("a translation takes Esc while it is on the screen", fu.keys == [ov.VK_ESCAPE] and win.visible)
+win.show(img3, x3, y3, 555, tgt, 0, esc=True)
+time.sleep(0.2)
+check("shown again: taken once", fu.keys == [ov.VK_ESCAPE])
+fu.msgs.append((ov.WM_HOTKEY, ov.ESC_KEY))
+time.sleep(0.2)
+check("Esc: it is gone, the program is told, the key is free again", told == ["esc", "hidden"] and not win.visible and not fu.visible and fu.keys == [], str((told, fu.keys)))
+win.show(img3, x3, y3, 555, tgt, 0, esc=True)
+time.sleep(0.2)
 win.hide(wait=True)
+check("hidden otherwise: the key is free, nobody pressed Esc", told == ["esc", "hidden"] and fu.keys == [])
+fu.esc_free = False
+fu.esc_down = 1                              # нажали раньше: не считается
+win.show(img3, x3, y3, 555, tgt, 0, esc=True)
+time.sleep(0.2)
+fu.msgs.append(ov.WM_TIMER)
+time.sleep(0.2)
+check("another program holds Esc: we only watch for it", win.visible and fu.keys == [] and told == ["esc", "hidden"])
+fu.esc_down = -32767
+fu.msgs.append(ov.WM_TIMER)
+time.sleep(0.2)
+check("and still go away", not win.visible and told == ["esc", "hidden"] * 2, str(told))
+fu.esc_free = True
+win.show(img3, x3, y3, 555, tgt, 0)
+time.sleep(0.2)
+paint, ov.ScreenOverlay._paint = ov.ScreenOverlay._paint, lambda self, *a: False
+win.show(img3, x3, y3, 555, tgt, 0, esc=True)
+time.sleep(0.2)
+check("could not draw: the key is not kept", fu.keys == [])
+ov.ScreenOverlay._paint = paint
+win.hide(wait=True)
+other = ov.ScreenOverlay()
+other.prepare()
+check("every window has its own class: otherwise Windows gives all messages to the first one", len(fu.classes) == 2 and fu.classes[0] != fu.classes[1], str(fu.classes))
 fu.alive = False
 
 print(f"\nfails: {fails}")

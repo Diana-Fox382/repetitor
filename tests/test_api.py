@@ -338,6 +338,9 @@ class FakeVoice:
     def status(self):
         return {"state": self.state, "can_speak": self.state == "ready", "can_listen": True}
 
+    def wake(self, what="speak"):
+        return True
+
     def can_speak(self):
         return self.state == "ready"
 
