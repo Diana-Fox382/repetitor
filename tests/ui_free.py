@@ -111,7 +111,7 @@ with sync_playwright() as p:
     pg.click("#bRate")
     pg.wait_for_timeout(100)
     r["Unity: its own title, the roles speak about the game"] = (["save", "unity", True] in calls() and pg.evaluate("(clearChat(), document.querySelector('#empty h2.nofree').textContent)") == "Покажи, что у тебя в Unity"
-                                                                 and pg.inner_text("#rateTitle") == "Оценить работу" and "сцене" in pg.inner_text("#ratePop") and "поиграть" in pg.inner_text("#ratePop"))
+                                                                 and pg.inner_text("#rateTitle") == "Оценить работу" and "сцене" in pg.inner_text("#ratePop") and "поиграть" in pg.inner_text("#ratePop") and "«свет»" in pg.inner_text("#rateFoot"))
     pg.keyboard.press("Escape")
     pg.click("#bSet")
     pg.wait_for_timeout(200)
