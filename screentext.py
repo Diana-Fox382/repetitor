@@ -730,12 +730,14 @@ class Result:
     lost: int = 0                                                # сколько надписей модель пропустила
     error: Exception | None = None                               # если часть запросов не удалась
     words: list[tuple] = field(default_factory=list)             # что модель просит записать в словарик
+    same: list[str] = field(default_factory=list)                # надписи, которые переводить не надо: имена, коды, уже нужный язык
 
 
 def translate(img: Image.Image, lines: list[ocr.Line], ask, target: str = "ru", title: str = "", wishes=(), on_change=lambda painter: None,
-              stop=lambda: False, words=()) -> Result:
+              stop=lambda: False, words=(), before: dict | None = None) -> Result:
     """Перевести снимок. ask(раздел инструкции, вопрос, картинка или None, on_delta) спрашивает модель. on_change(painter): на
-    листе появился ещё кусочек перевода. words: что действует из словарика (glossary.Word)."""
+    листе появился ещё кусочек перевода. words: что действует из словарика (glossary.Word). before: что уже переводили на этом
+    месте, {текст: перевод}: о таких надписях модель не спрашиваем."""
     found = blocks(img, lines)
     odd = unread(lines)
     if odd:
@@ -747,10 +749,11 @@ def translate(img: Image.Image, lines: list[ocr.Line], ask, target: str = "ru", 
     out, lock = Result(painter), threading.Lock()
     said: dict[int, str] = {}
     for b in want:                                               # слово из словарика стоит само по себе: спрашивать нечего
-        ready = known(b.text, words)
+        ready = known(b.text, words) or (before or {}).get(b.text)
         if ready:
             said[b.n] = ready
-            painter.put(b, ready)
+            if not keeps(ready, b.text):
+                painter.put(b, ready)
     if said:
         on_change(painter)
     by = {b.n: b for b in want + odd}
@@ -808,4 +811,5 @@ def translate(img: Image.Image, lines: list[ocr.Line], ask, target: str = "ru", 
     painter.rest()
     out.lost = sum(b.n not in said for b in want)
     out.pairs = [(b.text, b.said, b.n) for b in sorted(want + odd, key=lambda b: (b.box[1], b.box[0])) if b.said]
+    out.same = [b.text for b in want if b.n in said and not b.said]
     return out

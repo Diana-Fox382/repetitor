@@ -312,9 +312,9 @@ except core.ApiError:
 busy.shutdown()
 
 srv.shutdown()
-# ------------------------------------------------------------------ программы: Illustrator, Photoshop и 1С
+# ------------------------------------------------------------------ программы: Illustrator, Photoshop, Unity и 1С
 ROOT = Path(__file__).resolve().parents[1]
-check("programs known", set(core.PROGRAMS) == {"illustrator", "photoshop", "1c", "free"})
+check("programs known", set(core.PROGRAMS) == {"illustrator", "photoshop", "unity", "1c", "free"})
 check("free mode is a program of its own", core.program_of({"program": "free"}) == "free")
 check("unknown program is illustrator", core.program_of({"program": "excel"}) == "illustrator" and core.program_of(None) == "illustrator")
 check("default config is illustrator", core.program_of(core.DEFAULTS) == "illustrator")
@@ -333,7 +333,13 @@ check("photoshop: only plan and mouse, no arbitrary JSX", photo.count('class="ai
       and "&lt;img&gt;" in photo and "<img>" not in photo)
 check("photoshop plans do not cross to other programs",
       all("Выполнить в Photoshop" not in core.render_reply(both, [], actions=core.PROGRAMS[k]["actions"])
-          for k in ("illustrator", "free", "1c")))
+          for k in ("illustrator", "unity", "free", "1c")))
+un = core.PROGRAMS["unity"]
+pun = (ROOT / un["prompt"]).read_text("utf-8")
+check("unity: marks, diagrams, steps and C# code, nothing is done instead of her", un["actions"] == () and un.get("rate", True)
+      and all("```" + tag in pun for tag in ("overlay", "svg", "next")) and "```mouse" not in pun and "```illustrator" not in pun and "csharp" in pun)
+check("unity: what a beginner loses first and what old lessons call differently", all(w in pun for w in ("в режиме Play не сохраняются", "с самой верхней красной", "linearVelocity", "FindAnyObjectByType",
+      "Build Profiles", "UnityEngine.InputSystem", "Render Pipeline Converter", "Сравнения с анимацией")))
 pfree = (ROOT / "prompt_free.txt").read_text("utf-8")
 check("free prompt: marks, diagrams and steps; no script or mouse blocks; honest about facts",
       "```overlay" in pfree and "```svg" in pfree and "```next" in pfree and "```illustrator" not in pfree
@@ -374,7 +380,7 @@ check("next block becomes a step card", steps == ["Открой меню <File>"
       and "&lt;File&gt;" in html_next and "<File>" not in html_next, html_next[-300:])
 check("empty next block ignored", "ainext" not in core.render_reply("```next\n   \n```", [], [], next_out=[]))
 check("next card works in 1C too", "ainext" in core.render_reply("```next\nНажми «Создать»\n```", [], [], actions=()))
-for name in ("prompt.txt", "prompt_1c.txt", "prompt_free.txt"):
+for name in ("prompt.txt", "prompt_1c.txt", "prompt_free.txt", "prompt_unity.txt"):
     check(f"{name}: explains step-by-step", "```next" in (ROOT / name).read_text("utf-8"))
 
 # ---------------- разговор: номера реплик, правка с середины, удаление, склейка
@@ -413,6 +419,7 @@ texts = [core.REVIEW_COMMON, "prompt_photoshop.txt", "review_photoshop.txt", "vo
          "review_illustrator.txt", "review_1c.txt", core.GENDER_PROMPT, "friend_prompt.txt",
          "friend_prompt_1c.txt", "prompt.txt", "prompt_1c.txt", "voice_prompt.txt", "voice_prompt_1c.txt",
          "prompt_free.txt", "voice_prompt_free.txt", "friend_prompt_free.txt", "chat_roles.txt",
+         "prompt_unity.txt", "voice_prompt_unity.txt", "friend_prompt_unity.txt", "review_unity.txt",
          *core.REVIEW_ROLE_FILES.values()]
 for fname in texts:
     text = read(fname)
@@ -432,6 +439,8 @@ check("illustrator: two vanishing points of a table at an angle are right", "д�
       and "поднятая бровь может быть эмоцией" in illus)
 check("1C: important warning first in any role, observation not verdict", "первым пунктом" in onec
       and "и фанат" in onec and "не что документ не проведётся" in onec and "с первого раза" not in onec)
+unity = read("review_unity.txt")
+check("unity: an error first in any role, the editor itself is not a flaw, grey cubes are a stage", "первым пунктом" in unity and "и фанат" in unity and "дефектами их не считай" in unity and "серые кубы" in unity)
 for mode, fname in core.REVIEW_ROLE_FILES.items():
     role = read(fname)
     check(f"{mode}: always part, full evaluation, «как лучше?»", role.startswith("Роль: ") and "\nВсегда\n" in role
@@ -446,7 +455,7 @@ check("review block joins common rules, subject and role", core.review_block("А
 check("no role gives no block", core.review_block("А", "Б", "") == "" and core.review_block("А", "", " ") == "")
 check("review mode check", core.review_mode(" FAN ") == "fan" and core.review_mode("evil") is None)
 check("sections split", core.split_sections("начало\n[a]\nпервый\n[b]\nвторой") == ("начало", {"a": "первый", "b": "второй"}))
-for fname in ("friend_prompt.txt", "friend_prompt_1c.txt"):
+for fname in ("friend_prompt.txt", "friend_prompt_1c.txt", "friend_prompt_unity.txt"):
     check(f"{fname}: explains the time line, says nothing about the smiley", "Время от программы" in read(fname)
           and "🙂" not in read(fname))
 check("warm mode keeps the ear remark but only with visible progress", "целое ухо" in read("friend_prompt.txt")
@@ -487,11 +496,11 @@ check("voice block «подробно»: one length line, no «главное п
       and "от четырёх до девяти" in vbd and "прямо сейчас" not in vbd)
 check("voice block without the mark adds the «подробно» line too", "все шаги по порядку" in core.voice_block("Голос", None, True))
 check("voice modes", core.VOICE_REPLIES == ("short", "detail", "full", "off"))
-for fname in ("prompt.txt", "prompt_photoshop.txt", "prompt_1c.txt", "prompt_free.txt"):
+for fname in ("prompt.txt", "prompt_photoshop.txt", "prompt_1c.txt", "prompt_free.txt", "prompt_unity.txt"):
     check(f"{fname}: marks of one point go into <g data-n>, every mark is described", '<g data-n="1" data-what="…">' in read(fname)
           and read(fname).count("data-what=") >= 3 and "пустое место" in read(fname))
 check("evaluation marks are grouped by their number too", "data-n" in read(core.REVIEW_COMMON))
-for fname in ("voice_prompt.txt", "voice_prompt_1c.txt"):
+for fname in ("voice_prompt.txt", "voice_prompt_1c.txt", "voice_prompt_unity.txt"):
     check(f"{fname}: numbered marks are named «первое…», «второе…»", "«первое…», «второе…»" in read(fname))
 check("1C voice may name employees now", "Не называй вслух" not in read("voice_prompt_1c.txt"))
 check("marks animation setting: live, calm, off", core.DEFAULTS["marks_animation"] == "live"

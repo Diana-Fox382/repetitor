@@ -99,61 +99,58 @@ def lines(img, scale):
     except NameError: READER = ocr.Reader(Path(os.environ["RUNNER_TEMP"]) / "old" / "models" / "ocr")
     return [(l.text, tuple(round(v) for v in l.box)) for l in READER.lines(img, scale)]
 
+TURNS = "len(api._spaces['translate']['conv'].all_turns())"
+SEEN = "(lambda s: [len(s.hidden), len(s._plates)] if s and hasattr(s, '_plates') else None)(api._view_watch)"
+ON = "bool(api._overlay.visible and api._view_watch and api._view_watch.done and not api._busy)"
+SHOWN = "[c for c in [getattr(api._overlay, '_rect', None), list(api._again[0])] if c]"
+
+def window(mon, title, log, at=(20, 20)):
+    L, T, R, B = mon["rect"]; k = mon["scale"]; w, h = min(R - L - 40, round(760 * k)), min(B - T - 120, round(560 * k))
+    Path(log).unlink(missing_ok=True)
+    win = subprocess.Popen([sys.executable, str(HERE / "window.py"), str(L + at[0]), str(T + at[1]), str(w), str(h), str(k), title, log]); time.sleep(3)
+    hwnd = u.FindWindowW(None, title); u.SetForegroundWindow(hwnd); time.sleep(.6)
+    return win, hwnd, wincapture.window_rect(hwnd)
+
+def press(what, want=True, sec=40):
+    t = time.monotonic(); n = len(ASKED); key(0x77); ok = until(ON if want else "not api._overlay.visible", sec); spent = time.monotonic() - t
+    print(f"  F8, {what}: {spent:.2f} с, вопросов модели {len(ASKED) - n}", flush=True); return ok, ASKED[n:]
+
 def case(app, pid, mon, old):
     L, T, R, B = mon["rect"]; k = mon["scale"]; tag = f"{'old' if old else 'new'}{round(k * 100)}"
     print(f"\n--- экран {mon['rect']} {round(k * 100)} %", flush=True)
-    w, h = min(R - L - 40, round(760 * k)), min(B - T - 120, round(560 * k)); x, y = L + 20, T + 20; log = str(Path(os.environ["RUNNER_TEMP"]) / f"{tag}.txt"); Path(log).unlink(missing_ok=True)
-    title = f"Cat Studio {tag}"; win = subprocess.Popen([sys.executable, str(HERE / "window.py"), str(x), str(y), str(w), str(h), str(k), title, log]); time.sleep(3)
-    hwnd = u.FindWindowW(None, title); rect = wincapture.window_rect(hwnd); u.SetForegroundWindow(hwnd); time.sleep(.6)
-    own = ask("api._own()"); wide, high = round(460 * k), round(640 * k); u.SetWindowPos(own, -1, x + w - wide // 2, y + 60, wide, high, 0x0010); time.sleep(1.5)   # Репетитор закрывает часть чужого окна
-    shot(tag + "_0_before", mon["rect"])
-    place = (rect[0] + 12, rect[1] + 33, rect[2] - 12, rect[3] - 14)
-    move(L + 60, T + 40)
-    t = time.monotonic(); key(0x10, 0x78); check("Shift+F9: the screen goes dark", until("bool(api._picker._drag)", 6)); dark = time.monotonic() - t; time.sleep(.5)
-    shot(tag + "_1_dark", mon["rect"]); check("our own window stepped aside", ask("api._own() and not __import__('ctypes').windll.user32.IsWindowVisible(api._own())") or not wincapture.user32.IsWindowVisible(own))
-    drag(place, lambda: shot(tag + "_2_drag", mon["rect"])); t = time.monotonic()
-    until("api._overlay.visible", 8); first = time.monotonic() - t; time.sleep(.12); shot(tag + "_3_reading", mon["rect"])
-    until("not api._busy", 60); whole = time.monotonic() - t; time.sleep(.9)
-    after = shot(tag + "_4_done", mon["rect"]); print(f"темнота через {dark:.2f} с, лист через {first:.2f} с, перевод через {whole:.2f} с (сама модель около {.7 + .05 * len(ASKED[-1]) if ASKED else 0:.1f} с), память {memory(pid)}", flush=True)
-    check("the sheet is on the screen and stays", ask("api._overlay.visible"))
-    check("our window is back", bool(wincapture.user32.IsWindowVisible(own)))
-    print("окно Репетитора:", wincapture.window_rect(own), "подсмотреть под перевод:", ask("api._spaces['translate']['conv'].all_turns()[-2].images[0].peek"), "как смотрит: лист не виден в снимках =", ask("api._overlay.capture_safe"))
-    if old:
-        u.ShowWindow(own, 0); time.sleep(1.2); after = shot(tag + "_5_clean", mon["rect"]); u.ShowWindow(own, 8)
-        got = lines(after.crop((rect[0] - L, rect[1] - T, rect[2] - L, rect[3] - T)), k); print("стало:", got[:26], flush=True)
-    # то же место пробелом: каждый раз без мышки
-    last = "api._spaces['translate']['conv'].all_turns()[-2].images[0].screen"; where = ask(last); n = ask("len(api._spaces['translate']['conv'].all_turns())")
-    u.SetForegroundWindow(hwnd); move(L + 60, T + 40); key(0x10, 0x78); until("bool(api._picker._drag)", 6); time.sleep(.4); shot(tag + "_6_again", mon["rect"]); key(0x20); until("api._busy", 8); until("not api._busy", 60); time.sleep(1.2)
-    check("Space: the same place once more", ask(last) == where and ask("len(api._spaces['translate']['conv'].all_turns())") == n + 2 and ask("api._overlay.visible") and not any("space" in e for e in events(log)), (ask(last), where))
-    seen = "(lambda s: [len(s.hidden), len(s._plates), sorted(b.text[:20] for b in s._painter.found if b.n in s.hidden)])(api._view_watch)"; print("спрятано сначала:", ask(seen)); u.ShowWindow(own, 0); time.sleep(1.5); print("спрятано без нашего окна:", ask(seen))
-    n = len(events(log)); bx, by = rect[0] + (rect[2] - rect[0] - w) // 2 + round(90 * k), rect[1] + (rect[3] - rect[1] - h) + round(285 * k) - 8
-    move(bx, by); mouse(2); mouse(4); time.sleep(.5); check("a click goes through to the real button", "щелчок Save a copy" in events(log)[n:], events(log)[n:])
-    time.sleep(3); check("still there, every label", ask("api._overlay.visible") and ask(seen)[0] == 0, ask(seen))
-    mx, my = rect[0] + round(60 * k), rect[1] + round(150 * k); move(mx, my); mouse(8); mouse(16); t = time.monotonic(); part = until("0 < len(api._view_watch.hidden) < len(api._view_watch._plates)", 4); spent = time.monotonic() - t; time.sleep(.3); shot(tag + "_7_menu", mon["rect"])
-    check("a menu opened: the labels under it step aside", part, ask(seen)); print(f"за {spent:.1f} с:", ask(seen)); move(rect[2] - round(30 * k), rect[3] - round(40 * k)); mouse(2); mouse(4)
-    check("the menu is closed: they are back", until("api._view_watch and not api._view_watch.hidden", 5), ask(seen))
-    move(rect[0] + 200, rect[1] + 300); mouse(0x0800, ctypes.c_ulong(-120).value); t = time.monotonic(); gone = until("api._view_watch and len(api._view_watch.hidden) >= len(api._view_watch._plates) - 1", 4); check("the page was scrolled: the labels go away", gone and "колесо" in events(log), ask(seen)); print(f"за {time.monotonic() - t:.1f} с")
-    mouse(0x0800, 120); check("scrolled back: they return", until("api._view_watch and not api._view_watch.hidden", 5), ask(seen))
-    n = len(events(log)); key(0x1B); time.sleep(.6); check("Esc removes the sheet and does not reach the program", not ask("api._overlay.visible") and not any("Escape" in e for e in events(log)[n:]), events(log)[n:])
-    key(0x1B); time.sleep(.4); check("the next Esc is again for the program", any("Escape" in e for e in events(log)), events(log)); u.ShowWindow(own, 8)
-    move(L + 60, T + 40); key(0x10, 0x78); until("bool(api._picker._drag)", 6); time.sleep(.3); key(0x1B); time.sleep(.6)
-    check("Esc while choosing: nothing happens", not ask("bool(api._picker._drag)") and not ask("api._busy") and not ask("api._overlay.visible") and bool(wincapture.user32.IsWindowVisible(own)))
-    key(0x10, 0x78); until("bool(api._picker._drag)", 6); time.sleep(.3); key(0x0D); until("api._busy", 8); until("not api._busy", 90); time.sleep(1.2)
-    rec = ask("(lambda t: [list(t.images[0].screen), len(t.text)])(api._spaces['translate']['conv'].all_turns()[-2])"); check("Enter: this whole monitor", rec[0] == [L, T, R, B] and ask("api._overlay.visible"), rec); shot(tag + "_8_whole", mon["rect"]); print("весь экран:", ask(seen))
-    u.ShowWindow(own, 0); u.SetForegroundWindow(hwnd); move(rect[0] + 200, rect[1] + 300); time.sleep(1.5); mouse(0x0800, ctypes.c_ulong(-120).value); check("a part of the big screen was scrolled: labels go away only there", until("api._view_watch and 8 < len(api._view_watch.hidden)", 5), ask(seen)); shot(tag + "_9_part", mon["rect"]); print("прокрутила окно:", ask(seen))
-    cpu = psutil.Process(pid); cpu.cpu_percent(); time.sleep(4); calm = cpu.cpu_percent(); [move(rect[0] + 200 + i % 9, rect[1] + 300) or time.sleep(.03) for i in range(80)]; print(f"процессор окна: ничего не трогаю {calm:.0f} %, двигаю мышь {cpu.cpu_percent():.0f} % одного ядра")
-    key(0x1B); u.ShowWindow(own, 8); move(x + w + 40 if x + w + 60 < R else x + 5, y + h // 2); win.kill(); time.sleep(.5)
+    log = str(Path(os.environ["RUNNER_TEMP"]) / f"{tag}.txt"); win, hwnd, rect = window(mon, f"Cat Studio {tag}", log); own = ask("api._own()")
+    ask("[api._laid.clear(), setattr(api, '_again', None)]"); ask("api.eye_fold()"); time.sleep(1.5)
+    check("the tutor is folded", ask("api._folded") and not wincapture.user32.IsWindowVisible(own)); u.SetForegroundWindow(hwnd)
+    place = (rect[0] + 12, rect[1] + round(34 * k), rect[2] - 12, rect[3] - 14); move(L + 60, T + 40)
+    key(0x77); check("F8 without a place: asks to choose it once", until("bool(api._picker._drag)", 6)); time.sleep(.5); shot(tag + "_1_dark", mon["rect"]); drag(place); until("api._busy", 8); until("not api._busy", 60); time.sleep(.9)
+    check("the sheet is over the program, the tutor stays folded", ask(ON) and ask("api._folded"), ask(SEEN)); shot(tag + "_2_sheet", mon["rect"]); n = ask(TURNS)
+    ok, asked = press("убрать", False); time.sleep(.4); check("F8 takes it off", ok and ask(TURNS) == n and not asked); shot(tag + "_3_off", mon["rect"])
+    ok, asked = press("то же самое ещё раз"); time.sleep(.5); check("F8 lays the ready one without the model", ok and not asked and ask(TURNS) == n and ask(SEEN)[0] == 0, (asked, ask(SEEN))); shot(tag + "_4_ready", mon["rect"])
+    press("убрать", False)
+    move(rect[0] + 200, rect[1] + 300); mouse(0x0800, ctypes.c_ulong(-120).value); time.sleep(.6)
+    ok, asked = press("прокрутила страницу"); flat = [t for a in asked for t in a]; time.sleep(.5); print("   спросили:", flat[:12], flush=True)
+    check("the page was scrolled: only what is new goes to the model", ok and flat and "Save a copy" not in flat and "Cancel" not in flat and ask(TURNS) == n + 2, flat); shot(tag + "_5_scrolled", mon["rect"])
+    mouse(0x0800, 120); gone = until("api._view_watch and not api._view_watch.fits", 6); check("scrolled back with the sheet on: it does not fit any more", gone, ask(SEEN))
+    ok, asked = press("вернулась обратно, не убирая"); time.sleep(.5); check("then F8 translates at once instead of removing what is not seen, all is known already", ok and not [t for a in asked for t in a] and ask(SEEN)[0] == 0, (asked, ask(SEEN)))
+    press("убрать", False)
+    u.SetWindowPos(hwnd, 0, rect[0] + 90, rect[1] + 50, 0, 0, 0x0001 | 0x0004 | 0x0010); time.sleep(.8); u.SetForegroundWindow(hwnd)
+    ok, asked = press("окно сдвинули"); time.sleep(.5); got = ask("list(api._again[0])"); moved = [place[0] + 90, place[1] + 50, place[2] + 90, place[3] + 50]
+    check("the window was moved: the place went with it", ok and got == moved and ask(SEEN)[0] == 0, (got, moved, ask(SEEN), asked)); shot(tag + "_6_moved", mon["rect"]); press("убрать", False)
+    ask("api._open_window()"); time.sleep(1.5); wide, high = round(460 * k), round(600 * k); u.SetWindowPos(own, -1, rect[0] + 90, rect[1] + 90, wide, high, 0x0010); time.sleep(1); u.SetForegroundWindow(hwnd); time.sleep(.5)
+    ok, asked = press("окно Репетитора лежит поверх места"); time.sleep(.6); check("our window covers the place: it is not in the snapshot and comes back", ok and not asked and bool(wincapture.user32.IsWindowVisible(own)), (asked, ask(SEEN))); shot(tag + "_7_over", mon["rect"]); press("убрать", False)
+    ask("api._laid.clear()"); key(0x77); until("api._sheet_busy", 6); time.sleep(.25); key(0x77); off = until("not api._overlay.visible", 2); key(0x77); ok = until(ON, 20)
+    check("F8 before it is ready cancels, the next one starts again", off and ok and ask("api._cfg is not None"), ask(SEEN)); press("убрать", False)
+    check("the program under it never noticed the key", not any("F8" in e for e in events(log)) and not any("F9" in e for e in events(log)), events(log))
+    ask("api.eye_fold()"); time.sleep(1); ask("api._open_window()"); time.sleep(1); win.kill(); time.sleep(.5)
 
 def in_window(app, pid, mon, old):
-    """Переводчик открыт в окне: вопрос и ответ видны в ленте, а перевод всё равно ложится поверх чужого окна."""
-    L, T, R, B = mon["rect"]; k = mon["scale"]; x, y = L + 20, T + 20; log = str(Path(os.environ["RUNNER_TEMP"]) / "feed.txt")
-    win = subprocess.Popen([sys.executable, str(HERE / "window.py"), str(x), str(y), str(round(760 * k)), str(round(560 * k)), str(k), "Cat Studio feed", log]); time.sleep(3)
-    hwnd = u.FindWindowW(None, "Cat Studio feed"); rect = wincapture.window_rect(hwnd); own = ask("api._own()")
-    u.SetWindowPos(own, -1, x + round(790 * k), y, round(460 * k), round(700 * k), 0x0010); ask("api._window.evaluate_js(\"document.querySelector('#bTr').click()\")"); time.sleep(2)
-    u.SetForegroundWindow(hwnd); move(rect[0] + 40, rect[1] + 60); key(0x10, 0x78); until("bool(api._picker._drag)", 6); time.sleep(.3)
-    drag((rect[0] + 12, rect[1] + round(34 * k), rect[2] - 12, rect[1] + round(330 * k))); until("api._busy", 8); time.sleep(.5); until("not api._busy", 60); time.sleep(2)
-    check("with the translator open the answer is in the feed too", ask("api._window.evaluate_js(\"document.querySelectorAll('.msg.ai .trpic').length\")") >= 1 and ask("api._overlay.visible"))
-    print("окно Репетитора:", wincapture.window_rect(own), bool(wincapture.user32.IsWindowVisible(own))); shot(("old" if old else "new") + "_feed", mon["rect"]); key(0x1B); time.sleep(.5); win.kill(); time.sleep(.5)
+    """Переводчик открыт в окне: клавиша работает так же, а лента узнаёт о переводе."""
+    k = mon["scale"]; log = str(Path(os.environ["RUNNER_TEMP"]) / "feed.txt"); win, hwnd, rect = window(mon, "Cat Studio feed", log); own = ask("api._own()")
+    u.SetWindowPos(own, -1, rect[0] + round(790 * k), rect[1], round(520 * k), round(700 * k), 0x0010); ask("api._window.evaluate_js(\"document.querySelector('#bTr').click()\")"); time.sleep(2)
+    cards = "api._window.evaluate_js(\"document.querySelectorAll('.msg.ai .trpic').length\")"; n = ask(cards); ask("[api._laid.clear(), setattr(api, '_again', ((%d, %d, %d, %d), None, None))]" % (rect[0] + 12, rect[1] + round(34 * k), rect[2] - 12, rect[1] + round(330 * k)))
+    u.SetForegroundWindow(hwnd); ok, asked = press("переводчик открыт"); time.sleep(1.5); check("the feed shows what the key has translated", ok and ask(cards) == n + 1, (n, ask(cards))); shot(("old" if old else "new") + "_feed", mon["rect"])
+    check("the button «Ещё раз» is there", ask("api._window.evaluate_js(\"[document.querySelector('#trAgain').hidden, document.querySelector('#trAgain').innerText]\")")[0] is False); press("убрать", False)
+    print("state.json:", (app / "state.json").read_text("utf-8")); win.kill(); time.sleep(.5)
 
 def main():
     screens.second(2560, 1600, 150); print("экраны:", [(m["rect"], m["primary"], m["scale"]) for m in wincapture.monitors()], flush=True)
@@ -162,7 +159,7 @@ def main():
     finally:
         print("\nfails:", fails, flush=True)
         for f in sorted(SHOTS.glob("*.png")):
-            if not f.name.startswith("old") or not any(x in f.name for x in ("150_0_", "_5_", "150_7_", "150_1_", "150_2_", "100_7_")): continue
-            b = io.BytesIO(); Image.open(f).save(b, "JPEG", quality=88); d = base64.b64encode(b.getvalue()).decode()
+            if not f.name.startswith("old") or not any(x in f.name for x in ("_2_", "_5_", "_6_", "_7_", "_feed")): continue
+            b = io.BytesIO(); Image.open(f).save(b, "JPEG", quality=80); d = base64.b64encode(b.getvalue()).decode()
             print(f"@@ {f.stem} {len(d)}"); [print("@" + d[i:i + 3000]) for i in range(0, len(d), 3000)]
 main()

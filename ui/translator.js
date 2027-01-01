@@ -2,7 +2,7 @@
    (translator.py, screentext.py, ocr.py), здесь кнопки, лента с картинками, сравнение с оригиналом и раздел в настройках.
    Ввод, снимки, правка и история общие с обычным чатом (index.html). */
 const T = {who: {state: '', model: '', reply: 'fast', lang: 'ru', langs: [], words: {}, screen: {}}, t0: 0, timer: 0, redo: null, later: false};
-const trKey = () => (T.who.screen || {}).hotkey || 'Shift+F9';
+const trKey = () => (T.who.screen || {}).hotkey || 'Shift+F9', trAgainKey = () => (T.who.screen || {}).again || 'F8';
 Object.assign(ACT_ICONS, {
   pcopy: ACT_ICONS.copy,
   psave: '<svg class="i" viewBox="0 0 24 24"><path d="M12 4.5v10M7.8 10.6L12 14.8l4.2-4.2"/><path d="M5 18.8h14"/></svg>',
@@ -26,10 +26,14 @@ app.painter = who => {  // чем переводить и рисовать, на
   sel.value = s.lang || 'ru';
   const can = !!(s.screen && s.screen.can);
   $('#trRegion').hidden = $('#trWhole').hidden = !can;
+  const more = $('#trAgain');  // место уже выбирали: его можно переводить одной клавишей
+  more.hidden = !(can && s.screen.ready && s.screen.place);
+  more.title = 'То же место, что в прошлый раз, без выделения. ' + (s.screen && !s.screen.again_error ? trAgainKey() + ' делает это в любой программе, даже когда Репетитор свёрнут: одно нажатие переводит, следующее убирает перевод' : 'Второе нажатие убирает перевод');
+  $('#trAgain .kbd').textContent = trAgainKey(); $('#trAgain .kbd').hidden = !!(s.screen && s.screen.again_error);
   trSetup(); bookBar();
   if (S.space !== 'translate') return;
   trPlaceholder();
-  const e = $('#empty'), look = JSON.stringify([s.state === 'none' && paint, words.best, can, trKey()]);
+  const e = $('#empty'), look = JSON.stringify([s.state === 'none' && paint, words.best, can, trKey(), trAgainKey()]);
   if (e && e.dataset.look !== undefined && e.dataset.look !== look){ e.replaceWith(trEmpty()); applyHint(); }
 };
 const trPlaceholder = () => { input.placeholder = 'Текст, вопрос или снимок…'; };
@@ -70,10 +74,11 @@ function trNote(text, buttons){  // заметка на чистом листе:
 }
 function trEmpty(){  // чистый лист: что тут можно, что советую и чего не хватает
   const d = el('div', 'empty'), s = T.who, words = s.words || {}, can = !!(s.screen && s.screen.can), none = s.state === 'none' && s.reply === 'picture';
-  d.id = 'empty'; d.dataset.look = JSON.stringify([none, words.best, can, trKey()]);
+  d.id = 'empty'; d.dataset.look = JSON.stringify([none, words.best, can, trKey(), trAgainKey()]);
   d.innerHTML = '<h2>Переведу на любой язык</h2>'
     + '<p><b>Словами.</b> Напиши или вставь текст и скажи, на какой язык. Можно спросить о слове, проверить письмо, потренироваться в разговоре или дать шутку, которую трудно перевести.</p>'
-    + (can ? '<p><b>Прямо на экране.</b> Нажми <span class="nowrap"><span class="kbd" data-shotkey></span></span> в любой программе и выдели место мышкой: перевод ляжет поверх него. <span class="nowrap"><span class="kbd">Enter</span>:</span> весь экран, <span class="nowrap"><span class="kbd">Esc</span>:</span> убрать.</p>' : '')
+    + (can ? '<p><b>Прямо на экране.</b> Нажми <span class="nowrap"><span class="kbd" data-shotkey></span></span> в любой программе и выдели место мышкой: перевод ляжет поверх него. <span class="nowrap"><span class="kbd">Enter</span>:</span> весь экран, <span class="nowrap"><span class="kbd">Esc</span>:</span> убрать.</p>'
+      + '<p><b>То же место ещё раз.</b> Выделяешь один раз, а дальше <span class="kbd" data-akey></span> в любой программе сразу переводит это место, и следующее нажатие убирает перевод. Репетитор при этом может быть свёрнут: удобно для видео, уроков и программ на другом языке.</p>' : '')
     + '<p><b>Снимок или картинка.</b> Нажми <span class="kbd" data-hotkey>F9</span> или вставь через <span class="nowrap"><span class="kbd">Ctrl</span>+<span class="kbd">V</span>,</span> потом <span class="nowrap"><span class="kbd">Enter</span>.</span></p>'
     + '<p><b>Новелла, игра или своя история.</b> В <button class="qlink" type="button" data-dictlink>словарике</button> можно записать имена и слова, которые нельзя переводить, и включить новеллу: она помнит героев и то, что было раньше.</p>';
   const head = d.querySelector('h2');
@@ -84,6 +89,7 @@ function trEmpty(){  // чистый лист: что тут можно, что 
     [['Переводить ею', true, async () => app.painter(await api().translator_words(words.best.connection, words.best.model))],
      ['Оставить как есть', false, async () => app.painter(await api().words_later())]]));
   d.querySelectorAll('[data-shotkey]').forEach(e => { e.textContent = trKey(); });
+  d.querySelectorAll('[data-akey]').forEach(e => { e.textContent = trAgainKey(); });
   d.querySelector('[data-dictlink]').onclick = () => openDict('novel');
   return d;
 }
@@ -119,6 +125,13 @@ async function trScreen(what){
 }
 $('#trRegion').onclick = () => trScreen('region');
 $('#trWhole').onclick = () => trScreen('screen');
+$('#trAgain').onclick = () => trScreen('again');
+app.screenDone = chat => {  // место перевела клавиша, лента об этом ещё не знает
+  if (S.space !== 'translate' || S.busy || S.editing) return;
+  const last = nearBottom(), at = log.scrollTop;
+  renderChat(chat);
+  if (!last) log.scrollTop = at;  // читала то, что выше: оставляем её там же
+};
 app.screenShot = async a => {  // место на экране выбрано: спрашиваем за неё, а недописанное остаётся в поле
   if (S.space !== 'translate') return;
   if (S.busy){ toast('Подожди, пока я договорю'); return; }
@@ -317,8 +330,10 @@ function wordsForm(){
   let v = $('#sTrWords').value;
   if (v === HAND){ const id = $('#sTrWordsId').value.trim(); v = id ? '|' + id : ''; }
   const i = v.indexOf('|');
-  return {translator_words_connection: v ? v.slice(0, i) : '', translator_words_model: v ? v.slice(i + 1) : '', screen_hotkey: $('#sTrHot').value.trim() || 'Shift+F9'};
+  return {translator_words_connection: v ? v.slice(0, i) : '', translator_words_model: v ? v.slice(i + 1) : '', screen_hotkey: $('#sTrHot').value.trim() || 'Shift+F9',
+    screen_again_hotkey: $('#sTrAgain').value.trim() || 'F8'};
 }
+const AGAIN_NOTE = $('#sTrAgainNote').textContent;
 const TS = {on: false, token: 0, timer: 0, items: [], status: '', bad: false, hasKey: false};
 function fillPainter(s){
   TS.on = 'translator_connection' in s; TS.hasKey = !!s.translator_has_key; TS.items = [];
@@ -328,6 +343,9 @@ function fillPainter(s){
   const err = (T.who.screen || {}).hotkey_error;
   $('#sTrHotNote').textContent = err || 'Нажми её в любой программе и выдели место мышкой: перевод ляжет поверх него. Пробел: то же место, что в прошлый раз, Enter: весь экран, Esc: убрать.';
   $('#sTrHotNote').classList.toggle('bad', !!err);
+  $('#sTrAgain').value = s.screen_again_hotkey || 'F8';
+  const err2 = (T.who.screen || {}).again_error;
+  $('#sTrAgainNote').textContent = err2 || AGAIN_NOTE; $('#sTrAgainNote').classList.toggle('bad', !!err2);
   const sel = $('#sTrConn'), list = (s.connection && s.connection.profiles) || [];
   sel.replaceChildren(new Option('Подобрать само', ''), ...list.map(p => new Option(p.name, p.id)), new Option('Отдельный ключ…', 'own'));
   sel.value = s.translator_connection || ''; if (sel.selectedIndex < 0) sel.value = '';

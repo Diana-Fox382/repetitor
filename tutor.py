@@ -51,11 +51,12 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "advisor_model", "advisor_base_url", "advisor_api_key", "advisor_price_in", "advisor_price_out",
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
                 "translator_connection", "translator_model", "translator_base_url", "translator_api_key", "translator_quality",
-                "translator_price", "translator_parts", "translator_words_connection", "translator_words_model", "screen_hotkey",
+                "translator_price", "translator_parts", "translator_words_connection", "translator_words_model", "screen_hotkey", "screen_again_hotkey",
                 "answer_check", "answer_check_detail", "show_reasoning", "chat_memory_enabled", "chat_memory_text",
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
 FILES_AT_ONCE, PICTURES_AT_ONCE = 10, 20  # столько файлов читаем за раз и столько картинок уходит с одним вопросом
+LAID_MOST = 12  # столько последних снимков с экрана помогают переводить то же место ещё раз
 LOOK_SOON, LOOK_LONG = 12, 60  # столько секунд пометки ждут второго взгляда, чтобы встать на экран, и столько ещё его ждёт чат
 NO_PAINTER = ("Чтобы заново нарисовать картинку с переводом, нужна модель, которая рисует, например GPT Image. На сохранённых ключах такой не нашлось. "
               "Можно выбрать «Быстро»: перевод ляжет поверх снимка, и рисовать ничего не нужно.")
@@ -231,11 +232,14 @@ class Api:
         self._painter_rest = None   # когда его пора отпустить
         self._sheet_busy = False    # перевод на экране ещё готовится
         self._place_was = None, None, None  # что выделяли на экране в прошлый раз: место, окно и где оно тогда было
+        self._again = load_again()  # место, которое переводит F8: то же самое, только сюда входит и весь экран
+        self._laid = {}             # последние снимки, переведённые быстро: номер -> (как переводили, что переводить не надо, всё ли вышло)
         self._on_screen = ""        # номер перевода, который сейчас лежит поверх экрана
         self._screen_ids = set()    # снимки, которые выбраны прямо на экране: перевод ложится поверх него
         self._setup = None          # как идёт установка чтения: {"state": "load" или "error", "text", "done", "total", "link"}
         self._setup_stop = threading.Event()
         self._screen_hotkey, self._screen_hotkey_error = None, ""
+        self._again_hotkey, self._again_hotkey_error = None, ""
         self._chat_lock = threading.Lock()
         self._resumed = False
         self._ledger = spend.Ledger(USAGE_PATH)  # сколько токенов и денег ушло, по дням
@@ -1693,7 +1697,7 @@ class Api:
             if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked()):
                 return {"error": "Подожди, пока я договорю или закончу показ и запись, потом смени программу."}
             hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
-            screen_hotkey_changed = new.get("screen_hotkey") != self._cfg.get("screen_hotkey")
+            screen_hotkey_changed = any(new.get(k) != self._cfg.get(k) for k in ("screen_hotkey", "screen_again_hotkey"))
             voice_hotkey_changed = (new["voice_hotkey"] != self._cfg.get("voice_hotkey")
                                     or new["voice_enabled"] != self._cfg.get("voice_enabled"))
             try:
@@ -2108,6 +2112,12 @@ class Api:
             return new, f"Клавиша перевода с экрана: {e}."
         if screen_hk[:2] in (snap_hk[:2], voice_hk[:2] if new.get("voice_enabled") else None):
             return new, "Клавиша перевода с экрана должна отличаться от клавиши снимка и голосовой."
+        try:
+            again_hk = core.parse_hotkey(new.get("screen_again_hotkey") or "F8")
+        except ValueError as e:
+            return new, f"Клавиша «То же место ещё раз»: {e}."
+        if again_hk[:2] in (snap_hk[:2], screen_hk[:2], voice_hk[:2] if new.get("voice_enabled") else None):
+            return new, "Клавиша «То же место ещё раз» должна отличаться от остальных клавиш."
         return new, ""
 
     def _key_name(self, key: str, default: str) -> str:
@@ -2837,7 +2847,8 @@ class Api:
                 "words": {"model": words.get("model") or "", "own": bool(self._cfg.get("translator_words_model")),
                           "best": best if best and best["model"] != self._cfg.get("translator_words_skip") else None},
                 "screen": {"can": self._overlay.available, "ready": ocr.ready(), "size": max(1, round(ocr.left_to_load() / 1_000_000)), "setup": self._setup,
-                           "hotkey": self._key_name("screen_hotkey", "Shift+F9"), "hotkey_error": self._screen_hotkey_error}}
+                           "hotkey": self._key_name("screen_hotkey", "Shift+F9"), "hotkey_error": self._screen_hotkey_error,
+                           "again": self._key_name("screen_again_hotkey", "F8"), "again_error": self._again_hotkey_error, "place": bool(self._again)}}
 
     def _find_painter(self) -> None:
         """Рисовать ещё некем: поискать на сохранённых ключах модель для картинок. Это только списки моделей, они бесплатные."""
@@ -3197,7 +3208,9 @@ class Api:
         return {"error": self._busy_text()} if self._busy else None
 
     def screen_translate(self, what: str = "region") -> dict:
-        """Кнопки «Область» и «Весь экран»."""
+        """Кнопки «Область», «Весь экран» и «Ещё раз» (again)."""
+        if what == "again" and self._sheet_off():
+            return {"ok": True}
         problem = self._screen_problem()
         if problem:
             return problem
@@ -3209,6 +3222,44 @@ class Api:
             self._picker.same()
             return
         threading.Thread(target=self._screen_flow, args=("region",), daemon=True).start()
+
+    def _on_again_hotkey(self) -> None:
+        """Одно нажатие переводит место, которое выделили в прошлый раз, следующее убирает перевод с экрана."""
+        if self._picker.open:
+            self._picker.same()
+        elif not self._sheet_off():
+            threading.Thread(target=self._screen_flow, args=("again",), daemon=True).start()
+
+    def _sheet_off(self) -> bool:
+        """Убрать перевод, который лежит на экране или ещё готовится. False: убирать нечего. Если под переводом уже другая
+        страница и большая часть надписей спряталась, это тоже «нечего»: место пора переводить заново."""
+        live = self._view_watch
+        if self._sheet_busy and not self._cancel.is_set():
+            self._cancel.set()
+        elif not (isinstance(live, livesheet.LiveSheet) and self._overlay.visible and live.fits):
+            return False
+        self._hide_overlay()
+        self._js("marksShown", False)
+        return True
+
+    def _again_rect(self) -> tuple | None:
+        """Где сейчас то место, которое переводит F8. Окно сдвинули: место едет за ним. Окно закрыли или поменяли ему размер:
+        место остаётся там же на экране. None: его ещё не выбирали или его экран отключили."""
+        if not self._again:
+            return None
+        rect, hwnd, win = self._again
+        if hwnd and wincapture.IS_WINDOWS and wincapture.user32.IsWindow(hwnd) and not wincapture.user32.IsIconic(hwnd):
+            now = tuple(wincapture.window_rect(hwnd))
+            if (now[2] - now[0], now[3] - now[1]) == (win[2] - win[0], win[3] - win[1]):
+                dx, dy = now[0] - win[0], now[1] - win[1]
+                rect = rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
+            self._again = rect, hwnd, now
+        rects = [m["rect"] for m in wincapture.monitors()]
+        if not any(wincapture.rects_overlap(rect, r) for r in rects):
+            return None
+        whole = min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects)
+        rect = max(rect[0], whole[0]), max(rect[1], whole[1]), min(rect[2], whole[2]), min(rect[3], whole[3])
+        return rect if min(rect[2] - rect[0], rect[3] - rect[1]) >= picker.LEAST else None
 
     def _last_place(self) -> tuple | None:
         """Где сейчас то место, которое выделяли в прошлый раз: его окно могли сдвинуть или закрыть."""
@@ -3224,11 +3275,16 @@ class Api:
         return rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
 
     def _screen_flow(self, what: str) -> None:
-        """Выбрать место на экране и перевести его. region: выделить мышкой, screen: весь экран, где открыта программа."""
+        """Выбрать место на экране и перевести его. region: выделить мышкой, screen: весь экран, где открыта программа, again: то
+        же место, что в прошлый раз, сразу, ничего не спрашивая."""
         if not self._capture_lock.acquire(blocking=False):
             return
         rec = None
         try:
+            if what == "again" and self._cancel.is_set():  # прошлый перевод только что убрали, не дождавшись: ему нужно мгновение
+                late = time.monotonic() + 6
+                while self._busy and time.monotonic() < late:
+                    time.sleep(.05)
             problem = self._screen_problem()
             if problem:
                 self._say_on_screen(problem["error"])
@@ -3243,8 +3299,11 @@ class Api:
             self._capture_lock.release()
         if rec is None:
             return
+        if what == "again" and rec.id in self._laid:       # с прошлого раза там ничего не поменялось: перевод уже есть
+            self._lay_ready(rec)
+            return
         self._screen_ids.add(rec.id)
-        if self._space == "translate":  # переводчик открыт: вопрос задаст само окно, и в ленте всё будет как обычно
+        if self._space == "translate" and what != "again":  # переводчик открыт: вопрос задаст само окно, и в ленте всё будет как обычно
             self._js("screenShot", rec.public())
             return
         with self._ask_lock:
@@ -3255,13 +3314,63 @@ class Api:
             self._busy = True
             self._cancel.clear()
             self._answer_gen += 1
-            threading.Thread(target=self._lay, args=(self._answer_gen, True), daemon=True).start()
+            threading.Thread(target=self._lay, args=(self._answer_gen, True, what == "again"), daemon=True).start()
+
+    def _lay_ready(self, rec) -> None:
+        """Положить на экран готовый перевод снимка rec."""
+        try:
+            pid, pairs = self._translation_of(rec.id)
+            got = self._lay_pairs(rec, pid, pairs)
+        except (ocr.OcrError, ocr.Stopped) as e:
+            got = {"error": str(e) or "Не получилось прочитать снимок."}
+        except Exception as e:
+            log.exception("ready translation")
+            got = {"error": f"Что-то пошло не так: {e}. Подробности в tutor.log."}
+        if got.get("error"):
+            self._say_on_screen(got["error"])
+            self._js("notice", got["error"])
+        else:
+            self._js("marksShown", "tr:screen", 0)
+
+    def _translation_of(self, rid: str) -> tuple:
+        """Последний быстрый перевод снимка: (номер картинки, надписи) или ("", [])."""
+        for t in reversed(self._spaces["translate"]["conv"].all_turns()):
+            for p in (t.data or {}).get("pictures") or []:
+                if p["from"] == rid and p.get("pairs"):
+                    return p["id"], p["pairs"]
+        return "", []
+
+    def _how(self) -> tuple:
+        """Чем и как сейчас переводим: язык, модель, новелла и словарик. Поменялось что-то из этого, и прежний перевод не годится."""
+        code, book = translator.language(self._cfg), self._book()
+        return code, translator.speaker(self._cfg).get("model"), book, tuple(self._glossary.words(book, code))
+
+    def _untouched(self, img):
+        """Прошлый снимок этого же места, если там с тех пор ничего не поменялось и его перевод ещё годится."""
+        rid = next(reversed(self._laid), None)
+        old = self._store.get(rid) if rid else None
+        if old is None or self._laid[rid][0] != self._how() or not self._laid[rid][2] or not self._translation_of(rid)[0]:
+            return None
+        if (old.w, old.h) != img.size:
+            img = core.fit_image(img, translator.SIDE, translator.PIXELS)
+        return old if viewwatch.untouched(translator.opened(old), img) else None
+
+    def _said_before(self) -> dict:
+        """Что на снимках уже переводили при тех же настройках: {текст: перевод}. Исправленное руками тоже здесь."""
+        out, how = {}, self._how()
+        for rid, (was, same, _) in self._laid.items():
+            if was == how:
+                out |= {text: "=" for text in same} | {p[0]: p[1] for p in self._translation_of(rid)[1]}
+        return out
 
     def _pick_screen(self, what: str):
         """Снимок места, которое выбрали на экране, или None, если передумали."""
         target, _ = self._work_target()
         own = None if self._folded else self._own()
         with wincapture.physical_pixels():
+            place = self._again_rect() if what == "again" else None
+            if place and own and not wincapture.rects_overlap(wincapture.window_rect(own), place):
+                own = None                         # окно репетитора в стороне: прятать его незачем
             if self._overlay.visible:
                 self._hide_overlay(wait=True)
                 self._js("marksShown", False)
@@ -3270,14 +3379,17 @@ class Api:
                 time.sleep(.3)
             try:
                 rects = [m["rect"] for m in wincapture.monitors()]
-                whole = min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects)
+                whole = place or (min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects))
                 with self._eye.unseen(whole):
                     shot = wincapture.grab(whole)  # до затемнения: каким экран был, когда попросили
-                if what == "screen":
+                if place:
+                    rect = place
+                elif what == "screen":
                     rect = wincapture.monitor_rect_of(wincapture.window_rect(target)) if target else wincapture.cursor_monitor_rect()
                 else:
                     last = self._last_place()
-                    rect = self._picker.pick(f"Выдели мышкой, что перевести. {'Пробел: то же место, ' if last else ''}Enter: весь экран, Esc: отмена", last)
+                    then = "" if last else f"Потом это место переведёт {self._key_name('screen_again_hotkey', 'F8')}. "
+                    rect = self._picker.pick(f"Выдели мышкой, что перевести. {then}{'Пробел: то же место, ' if last else ''}Enter: весь экран, Esc: отмена", last)
                     if rect is None:
                         return None
                     rect = last if rect == picker.SAME else rect
@@ -3288,12 +3400,18 @@ class Api:
                     wincapture.show_quietly(own)
             img = shot.crop((rect[0] - whole[0], rect[1] - whole[1], rect[2] - whole[0], rect[3] - whole[1]))
             title = wincapture.window_title(hwnd or target)
-            rec = translator.keep(img, "весь экран" if tuple(rect) in map(tuple, rects) else f"место в окне «{title}»" if title else "место на экране", TMP_DIR)
-            self._store.put(rec)
+            rec = self._untouched(img) if place else None
+            if rec is None:
+                rec = translator.keep(img, "весь экран" if tuple(rect) in map(tuple, rects) else f"место в окне «{title}»" if title else "место на экране", TMP_DIR)
+                self._store.put(rec)
             rec.screen, rec.hwnd, rec.title = tuple(rect), hwnd, wincapture.window_title(hwnd) if hwnd else ""
             rec.win = tuple(wincapture.window_rect(hwnd)) if hwnd else None
-            if what != "screen" and tuple(rect) not in map(tuple, rects):
-                self._place_was = rec.screen, rec.hwnd, rec.win
+            if not place:
+                if what != "screen" and tuple(rect) not in map(tuple, rects):
+                    self._place_was = rec.screen, rec.hwnd, rec.win
+                self._again = rec.screen, rec.hwnd, rec.win
+                save_state(again=list(rec.screen))
+                self._js("painter", self._painter_info())
             self._overlay.prepare()
             if hwnd and not self._overlay.capture_safe:
                 rec.peek = self._can_peek(img, rect, hwnd)
@@ -3325,9 +3443,10 @@ class Api:
         self._stop_watch()
         self._overlay.show(tip, (l + r - tip.width) // 2, t + round(28 * scale), seconds=4, anim="fade")
 
-    def _lay(self, gen: int, quiet: bool = False) -> None:
+    def _lay(self, gen: int, quiet: bool = False, again: bool = False) -> None:
         """Ответ «быстро»: текст читает сама программа, слова переводит модель, а перевод ложится на те же места снимка. Если
-        место выбирали на экране, то сразу и поверх него. quiet: переводчик в окне не открыт, лента ответа не ждёт."""
+        место выбирали на экране, то сразу и поверх него. quiet: лента в окне ответа не ждёт. again: место то же, что в прошлый
+        раз, и знакомые надписи модель второй раз не переводит."""
         conv = self._spaces["translate"]["conv"]
 
         def done(fn: str, *args) -> None:
@@ -3345,7 +3464,7 @@ class Api:
         last = next((t for t in reversed(conv.snapshot()) if t.role == "user"), None)
         show = bool(last and (last.data or {}).get("show"))
         try:
-            turn, note = self._laid(translator.job(conv.snapshot()), show, quiet)
+            turn, note = self._lay_out(translator.job(conv.snapshot()), show, quiet, again)
             conv.add(turn)
             done("onDrawn", turn.id, self._pictures(turn), note, turn.usage, turn.data.get("words") or [])
             if quiet and note:
@@ -3363,9 +3482,11 @@ class Api:
         finally:
             if gen == self._answer_gen:
                 self._busy = False
+        if quiet and self._space == "translate":  # переводчик открыт, а вопрос задала клавиша: лента узнаёт о нём сейчас
+            self._js("screenDone", self._chat_payload())
         self._save_chat("translate")
 
-    def _laid(self, job, show: bool, quiet: bool) -> tuple:
+    def _lay_out(self, job, show: bool, quiet: bool, again: bool = False) -> tuple:
         """Перевести снимки быстро: (готовый ответ, приписка к нему)."""
         if job is None:
             raise translator.DrawError("Снимка, который надо перевести, уже нет.")
@@ -3373,6 +3494,7 @@ class Api:
         words["max_tokens"] = max(int(words.get("max_tokens") or 0), 8192)
         prompts, spent, noted, book = translator.worded(self._translator_prompts, code), [], [], self._book()
         rules = self._glossary.words(book, code)
+        before = self._said_before() if again else {}
         if not quiet:
             self._js("drawing", [r.public() for r in job.originals])
 
@@ -3395,7 +3517,7 @@ class Api:
                     raise translator.DrawError("Текста на этом месте не нашлось. Выдели место побольше или приблизь его.")
                 if sheet:
                     sheet("Перевожу…")
-                got = screentext.translate(img, lines, ask, code, r.title or "", job.wishes, sheet or (lambda painter: None), stop, rules)
+                got = screentext.translate(img, lines, ask, code, r.title or "", job.wishes, sheet or (lambda painter: None), stop, rules, before)
                 if stop():
                     raise translator.Stopped
                 if sheet:
@@ -3420,6 +3542,10 @@ class Api:
             pairs += got.pairs
             noted += self._note_words(got.words, book, code)
             self._glossary.remember(book, [p[:2] for p in got.pairs])
+            self._laid.pop(r.id, None)
+            self._laid[r.id] = self._how(), got.same, not got.error and not got.lost
+            for old in list(self._laid)[:-LAID_MOST]:
+                del self._laid[old]
         if noted:
             turn.data["words"] = noted
         turn.text = translator.pairs_text(pairs) or translator.DONE
@@ -3570,16 +3696,7 @@ class Api:
         pairs = next((p["pairs"] for t in self._conv.all_turns() for p in (t.data or {}).get("pictures") or [] if p["id"] == pid and p.get("pairs")), None)
         if pairs and (pid in self._painters or ocr.ready()):
             try:
-                painter = self._painters.get(pid)
-                if painter is None:
-                    painter = self._painter_again(old, pairs)
-                    self._keep_painter(pid, painter)
-                live = self._live(old)
-                live.paint(painter, True)
-                got = self._lay_over(old, live)
-                if got.get("ok"):
-                    self._on_screen = pid
-                return got
+                return self._lay_pairs(old, pid, pairs)
             except (ocr.OcrError, ocr.Stopped):
                 log.exception("sheet again")   # прочитать снимок не вышло: покажем готовую картинку
         if not self._overlay.available:
@@ -3606,6 +3723,19 @@ class Api:
         self._overlay.show(img, where[0], where[1], old.hwnd, follow, seconds, anim="fade", under=under, esc=True)
         self._keep_watch(watch, "Страница под переводом поменялась, поэтому с экрана он убран. В чате он остался.")
         return {"ok": True, "seconds": seconds}
+
+    def _lay_pairs(self, old, pid: str, pairs: list) -> dict:
+        """Готовые надписи поверх того места, с которого был снимок old."""
+        painter = self._painters.get(pid)
+        if painter is None:
+            painter = self._painter_again(old, pairs)
+            self._keep_painter(pid, painter)
+        live = self._live(old)
+        live.paint(painter, True)
+        got = self._lay_over(old, live)
+        if got.get("ok"):
+            self._on_screen = pid
+        return got
 
     def picture_open(self, pid) -> dict:
         """Открыть перевод в обычном просмотрщике картинок."""
@@ -4464,7 +4594,7 @@ class Api:
             # (только для рисунков: старые кадровые документы 1С лишний раз не отправляем;
             # к «Моему прогрессу» нужные снимки уже приложены)
             pin = ({r.id for r in start.images} if start
-                   else core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop")
+                   else core.pinned_images(turns) if review and core.program_of(self._cfg) in ("illustrator", "photoshop", "unity")
                    and not getattr(last_user, "kind", "") else None)
             if space == "translate":  # одному переводу заметки и время ни к чему, а картинки нужны поменьше
                 turns = translator.for_words(turns, int(cfg.get("keep_images_in_last_turns", 2)))
@@ -4847,13 +4977,16 @@ class Api:
         self._hotkey, self._hotkey_error = self._register("hotkey", "F9", self._on_hotkey, 1)
 
     def _start_screen_hotkey(self) -> None:
-        """Клавиша экранного перевода. Пока читать текст нечем, её не занимаем."""
+        """Клавиши экранного перевода. Пока читать текст нечем, их не занимаем."""
         self._screen_hotkey, self._screen_hotkey_error = None, ""
+        self._again_hotkey, self._again_hotkey_error = None, ""
         if ocr.ready():
             self._screen_hotkey, self._screen_hotkey_error = self._register("screen_hotkey", "Shift+F9", self._on_screen_hotkey, 3)
+            self._again_hotkey, self._again_hotkey_error = self._register("screen_again_hotkey", "F8", self._on_again_hotkey, 4)
 
     def _restart_screen_hotkey(self) -> None:
         self._stop_thread(self._screen_hotkey)
+        self._stop_thread(self._again_hotkey)
         self._start_screen_hotkey()
 
     def _start_voice_hotkey(self) -> None:
@@ -5204,7 +5337,7 @@ class Api:
             sw.close()
         self._setup_stop.set()
         self._picker.cancel()
-        for t in (self._hotkey, self._voice_hotkey, self._screen_hotkey):
+        for t in (self._hotkey, self._voice_hotkey, self._screen_hotkey, self._again_hotkey):
             if t:
                 t.stop()
         if self._watcher:
@@ -5315,6 +5448,14 @@ def save_state(**part) -> None:
             STATE_PATH.write_text(json.dumps(read_state() | part | {"v": 2}), "utf-8")
         except OSError:
             log.exception("save window state")
+
+
+def load_again() -> tuple | None:
+    """Какое место на экране переводит F8: его выделяли до перезапуска. Окна с тех пор другие, поэтому помним только место."""
+    r = read_state().get("again")
+    if isinstance(r, list) and len(r) == 4 and all(type(v) is int for v in r) and min(r[2] - r[0], r[3] - r[1]) >= picker.LEAST:
+        return tuple(r), None, None
+    return None
 
 
 def load_window_state() -> tuple | None:

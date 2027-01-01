@@ -153,6 +153,7 @@ ocr.left_to_load = lambda folder=None: 0 if have["on"] else 68_000_000
 api = tutor.Api()
 api._window, api._overlay, api._reader = Window(), Screen(), Reader()
 api._started.set()
+api._register = lambda *a: (None, "")      # клавиши Windows здесь не нужны
 NAMES = [n for n in dir(api) if not n.startswith("_") and callable(getattr(api, n))]
 picked = {"rect": (300, 200, 1060, 620)}
 
@@ -164,6 +165,8 @@ def pick_screen(what):
     rec = translator.keep(PAGE, "место в окне «Photoshop»", tutor.TMP_DIR)
     api._store.put(rec)
     rec.screen, rec.title = picked["rect"], "Photoshop"
+    api._again = rec.screen, None, None
+    api._js("painter", api._painter_info())
     return rec
 
 
@@ -216,10 +219,11 @@ with sync_playwright() as p:
     # ---------------------------------------------------------------- чистый лист: что можно, совет и чего не хватает
     pg.click("#bTr")
     until(lambda: count(".trneed") == 1, "advice")
-    check("the clean sheet tells about words, the screen and snapshots", all(w in text("#empty") for w in ("Словами", "Прямо на экране", "Shift+F9", "Снимок или картинка")), text("#empty"))
+    check("the clean sheet tells about words, the screen and snapshots", all(w in text("#empty") for w in ("Словами", "Прямо на экране", "Shift+F9", "Снимок или картинка", "То же место ещё раз", "дальше F8")), text("#empty"))
     check("a better model on the same key is offered, the expensive one is not", "gpt-6.2-sol" in text(".trneed") and "gpt-5.1" in text(".trneed") and "astra" not in text(".trneed"), text(".trneed"))
     check("reading is offered to be downloaded, with its size", pg.is_visible("#trSetup") and "68 МБ" in text("#trSetup") and "на твоём компьютере" in text("#trSetup"), text("#trSetup"))
     check("both ways to translate the screen and the language are here", pg.is_visible("#trRegion") and pg.is_visible("#trWhole") and pg.input_value("#trLang") == "ru" and count("#trLang option") == len(translator.LANGS))
+    check("there is no place to repeat yet", not pg.is_visible("#trAgain"))
     pg.screenshot(path=str(OUT / "ui_screen_empty.png"))
     pg.click(".trneed button:has-text('Переводить ею')")
     live(200)
@@ -276,8 +280,25 @@ with sync_playwright() as p:
           and ov.updates[0].getbbox() is not None and ov.updates[-1].size == (760, 420) and ov.updates[-1].getpixel((380, 25))[3] == 0, str((len(ov.shown), len(ov.updates))))
     check("the unfinished question stays, the chip offers to remove it from the screen", pg.input_value("#in") == "недописанный вопрос" and "на экране" in text("#mchip") and pg.is_visible("#mchip"))
     check("the feed has the snapshot with its translation and the price", pg.locator(".msg.user .bubble").last.inner_text() == "Переведи на экране" and count(".msg.user img") == 1, text("#log")[-200:])
+    check("now the same place can be translated again, with a button or a key", pg.is_visible("#trAgain") and "F8" in text("#trAgain") and "даже когда Репетитор свёрнут" in pg.get_attribute("#trAgain", "title"), pg.get_attribute("#trAgain", "title"))
     check("price: by the prices of that model or tokens only", text(".trpic ~ .cost") == "820 токенов", str(pg.locator(".cost").all_inner_texts()))
     pg.locator(".msg.ai").last.screenshot(path=str(OUT / "ui_screen_card.png"))
+    fresh = lambda: api._view_watch and setattr(api._view_watch, "look", lambda: None)   # в тестах экрана под листом нет
+    fresh()
+    pg.click("#trAgain")
+    live(200)
+    check("the button takes the translation off the screen", not ov.visible and not pg.is_visible("#mchip") and count(".trpic") == 1)
+    api._on_again_hotkey()
+    until(lambda: not api._busy and count(".trpic") == 2, "again")
+    fresh()
+    check("the key lays it again: the feed shows it too, the unfinished question stays", ov.visible and len(ov.shown) == 2 and count(".msg.user img") == 2 and pg.input_value("#in") == "недописанный вопрос" and pg.is_visible("#mchip") and len(pr.seen) == 1, str((count(".trpic"), count(".msg.user"), len(ov.shown), len(pr.seen), ov.visible, pg.input_value("#in"), pg.is_visible("#mchip"))))
+    api._on_again_hotkey()
+    live(200)
+    check("and takes it off", not ov.visible)
+    conv = api._spaces["translate"]["conv"]
+    conv.remove([t.id for t in conv.all_turns()[-2:]])
+    ov.shown.pop()
+    pg.evaluate("c => app.screenDone(c)", api._chat_payload())
     pg.click(".trdo button:has-text('Текстом')")
     live(300)
     check("the same in words at once, nobody is asked again", count(".trpairs p") == 6 and "Экспортировать как" in text(".trpairs") and len(pr.seen) == 1, text(".trpairs"))
@@ -339,7 +360,7 @@ with sync_playwright() as p:
     # ---------------------------------------------------------------- настройки
     pg.click("#tSet")
     live(500)
-    check("settings: the model for words and the key", pg.input_value("#sTrWords") == "talk|gpt-6.2-sol" and pg.input_value("#sTrHot") == "Shift+F9", pg.input_value("#sTrWords"))
+    check("settings: the model for words and the key", pg.input_value("#sTrWords") == "talk|gpt-6.2-sol" and pg.input_value("#sTrHot") == "Shift+F9" and pg.input_value("#sTrAgain") == "F8" and "свёрнутым" in text("#sTrAgainNote"), pg.input_value("#sTrWords"))
     pg.click("#sTrFind")
     until(lambda: "Нашлось" in text("#sTrWordsStatus"), "list")
     best = pg.locator("#sTrWords optgroup").first.locator("option").all_inner_texts()
@@ -350,13 +371,19 @@ with sync_playwright() as p:
     live(300)
     check("the same key as for snapshots is refused", pg.is_visible("#set.open") and "должна отличаться" in text("#toast"), text("#toast"))
     pg.fill("#sTrHot", "Ctrl+Alt+T")
+    pg.fill("#sTrAgain", "ctrl+alt+t")
+    pg.click("#sSave")
+    live(300)
+    check("both keys of the translator must differ too", pg.is_visible("#set.open") and "То же место" in text("#toast"), text("#toast"))
+    pg.fill("#sTrAgain", "Ctrl+Alt+Y")
     pg.click("#sSave")
     live(500)
     cfg = json.loads((APP / "config.json").read_text("utf-8"))
-    check("saved", not pg.is_visible("#set.open") and cfg["translator_words_model"] == "gpt-5.1" and cfg["screen_hotkey"] == "Ctrl+Alt+T" and cfg["model"] == "gpt-5.1", str((cfg["translator_words_model"], cfg["screen_hotkey"])))
+    check("saved", not pg.is_visible("#set.open") and cfg["translator_words_model"] == "gpt-5.1" and cfg["screen_hotkey"] == "Ctrl+Alt+T" and cfg["screen_again_hotkey"] == "Ctrl+Alt+Y" and cfg["model"] == "gpt-5.1", str((cfg["translator_words_model"], cfg["screen_hotkey"])))
     pg.click("#bNew")
     live(200)
-    check("the new key is on the clean sheet", "Ctrl+Alt+T" in text("#empty"))
+    check("the new keys are on the clean sheet and on the button", "Ctrl+Alt+T" in text("#empty") and "дальше Ctrl+Alt+Y" in text("#empty") and "Ctrl+Alt+Y" in text("#trAgain"), text("#empty"))
+    api._cfg |= {"screen_hotkey": "Shift+F9", "screen_again_hotkey": "F8"}
     check("no errors in the window", errs == [], str(errs))
 
     # ---------------------------------------------------------------- все темы в самом узком окне
@@ -369,7 +396,7 @@ with sync_playwright() as p:
         load()
         pg.click("#bTr")
         until(lambda: count(".trneed") == 1 and pg.is_visible("#trSetup"), "sheet")
-        fits = """() => { const out = [], w = innerWidth; for (const s of ['#trRegion', '#trWhole', '.trlang', '#trMode', '#trSetup', '#bPomo', '#tSet', '.trneed', '.trpic', '.trpairs']) { const e = [...document.querySelectorAll(s)].pop(); if (!e) continue; const b = e.getBoundingClientRect(); if (b.width && (b.left < 0 || b.right > w + .5)) out.push([s, b.left, b.right]); }
+        fits = """() => { const out = [], w = innerWidth; for (const s of ['#trRegion', '#trWhole', '#trAgain', '.trlang', '#trMode', '#trSetup', '#bPomo', '#tSet', '.trneed', '.trpic', '.trpairs']) { const e = [...document.querySelectorAll(s)].pop(); if (!e) continue; const b = e.getBoundingClientRect(); if (b.width && (b.left < 0 || b.right > w + .5)) out.push([s, b.left, b.right]); }
             if (document.documentElement.scrollWidth > w) out.push('page'); if (log.scrollWidth > log.clientWidth + 1) out.push('log');
             const a = document.querySelector('#trMode').getBoundingClientRect(), p = document.querySelector('#bPomo').getBoundingClientRect(); if (a.right > p.left) out.push('switch');
             const x = document.querySelector('#trWhole').getBoundingClientRect(), y = document.querySelector('.trlang').getBoundingClientRect(); if (Math.abs(x.top + x.bottom - y.top - y.bottom) > 8) out.push('language is on another line'); return out; }"""
@@ -384,11 +411,21 @@ with sync_playwright() as p:
         pg.click(".trdo button:has-text('Текстом')")
         live(500)
         r = pg.evaluate(fits)
-        check(f"{theme}: the translation fits", r == [], str(r))
+        check(f"{theme}: the translation fits", r == [] and pg.is_visible("#trAgain"), str(r))
         pg.screenshot(path=str(OUT / f"ui_screen_{theme}.png"))
+        wide = []
+        for w in (420, 460, 520, 600):
+            pg.set_viewport_size({"width": w, "height": 760})
+            live(60)
+            r = pg.evaluate(fits)
+            if r or not pg.is_visible("#trAgain"):
+                wide.append((w, r))
+            pg.locator("#trScreen").screenshot(path=str(OUT / f"ui_screen_{theme}_{w}.png"))
+        pg.set_viewport_size({"width": 380, "height": 760})
+        check(f"{theme}: the buttons stay in one line in wider windows too", wide == [], str(wide))
         pg.click("#tSet")
         live(400)
-        r = pg.evaluate("""() => { const c = document.querySelector('#set .card').getBoundingClientRect(), out = []; for (const id of ['sTrWords', 'sTrFind', 'sTrHot']) { const b = document.getElementById(id).getBoundingClientRect(); if (b.right > c.right || b.left < c.left || b.width < 50) out.push(id); } return out; }""")
+        r = pg.evaluate("""() => { const c = document.querySelector('#set .card').getBoundingClientRect(), out = []; for (const id of ['sTrWords', 'sTrFind', 'sTrHot', 'sTrAgain']) { const b = document.getElementById(id).getBoundingClientRect(); if (b.right > c.right || b.left < c.left || b.width < 50) out.push(id); } return out; }""")
         check(f"{theme}: the settings fit", r == [], str(r))
         pg.click("#sClose")
         live(100)

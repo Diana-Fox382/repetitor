@@ -205,6 +205,11 @@ check("it insists: the first translation stays, nobody is asked a third time", l
 m = Model({})
 r = S.translate(p.im, [p.lines[0]], m, "ru", words=words)
 check("everything is known from the dictionary: the model is not needed at all", m.asked == [] and r.pairs[0][1] == "ОТМЕНИТЬ")
+again = Page().text(30, 30, "Mass").text(30, 90, "Rigidbody").text(30, 150, "Use Gravity")
+m = Model({"Use Gravity": "Гравитация"})
+r = S.translate(again.im, again.lines, m, "ru", before={"Mass": "Масса", "Rigidbody": "="})
+check("what was translated here before is not asked again, and what stays as it is, too", len(m.asked) == 1 and "Use Gravity" in m.asked[0][1] and "Mass" not in m.asked[0][1] and "Rigidbody" not in m.asked[0][1]
+      and [x[:2] for x in r.pairs] == [("Mass", "Масса"), ("Use Gravity", "Гравитация")] and r.same == ["Rigidbody"] and r.lost == 0, (m.asked, r.pairs, r.same))
 odd = Page().text(30, 30, "one two three", said="").text(30, 90, "four five six", said="").text(30, 150, "seven eight nine", said="").text(30, 210, "Save")
 m = Model({"Save": "Сохранить"}, add="")
 real = m.__call__

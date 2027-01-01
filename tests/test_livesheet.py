@@ -146,10 +146,10 @@ s, scr = live("screen", busy=False)
 check("an empty page around the labels: they stay until something is seen", s.check() and s.gone_now() == set(), s.gone_now())
 scr.whose = lambda x, y: 0 if x > 500 else 7
 s.check()
-check("our own window is over some of them: hidden there, the others do not mind", s.gone_now() == {"Recent file"}, s.gone_now())
+check("our own window is over some of them: hidden there, the others do not mind", s.gone_now() == {"Recent file"} and s.fits, s.gone_now())
 scr.whose = lambda x, y: 5
 s.check()
-check("another program came to the front", s.gone_now() == ALL)
+check("another program came to the front", s.gone_now() == ALL and not s.fits, s.fits)
 scr.whose = lambda x, y: 5 if x > 480 else 7
 s.check()
 check("a window covers only the end of a label: it goes too", s.gone_now() == {"Recent file"}, s.gone_now())
