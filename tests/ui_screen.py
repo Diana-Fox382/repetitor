@@ -355,6 +355,12 @@ with sync_playwright() as p:
     check("from another chat: over the screen, the chat stays as it was", count(".msg") == n and pg.evaluate("S.space") != "translate" and len(ov.shown) == shown + 1)
     pg.click("#bTr")
     live(400)
+    low = lambda: pg.evaluate("log.scrollHeight - log.scrollTop - log.clientHeight")
+    check("the feed is at its end, although the pictures came later", low() < 5, low())
+    pg.evaluate("log.scrollTop = 0")
+    pg.evaluate("c => app.screenDone(c)", api._chat_payload())
+    live(400)
+    check("she was reading above: the feed stays there", pg.evaluate("log.scrollTop") < 5, pg.evaluate("log.scrollTop"))
     check("and it waits in the translator", count(".trpic") == 4 and count(".trdo button:has-text('Показать на экране')") >= 1, str(count(".trpic")))
 
     # ---------------------------------------------------------------- настройки

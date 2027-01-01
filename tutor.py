@@ -52,6 +52,7 @@ SETTING_KEYS = ("api_format", "base_url", "api_key", "model", "hotkey", "screen_
                 "guard_mode", "guard_model", "guard_base_url", "guard_api_key", "guard_price_in", "guard_price_out",
                 "translator_connection", "translator_model", "translator_base_url", "translator_api_key", "translator_quality",
                 "translator_price", "translator_parts", "translator_words_connection", "translator_words_model", "screen_hotkey", "screen_again_hotkey",
+                "unity_see",
                 "answer_check", "answer_check_detail", "show_reasoning", "chat_memory_enabled", "chat_memory_text",
                 "hdd_target_dir", "chat_bg", "plate_alpha", "pixel_headings")
 THEMES = ("classic", "glass", "soft", "soft-mint", "clay", "sis")
@@ -134,6 +135,8 @@ try:
     import swipe_files
     import speech_text
     import translator
+    import unity
+    import unityhands
     import updates
     import viewwatch
     import voice
@@ -182,6 +185,12 @@ class Api:
         self._ps_action_lock = threading.Lock()
         self._ps_confirmation = None
         self._mouse_running = False
+        # «Сделать в Unity»: какая карточка сейчас работает, что в карточках написано и какие дела ещё можно вернуть
+        self._unity_lock = threading.Lock()
+        self._unity_stop = threading.Event()
+        self._unity_now = ""
+        self._unity_cards: dict[str, dict] = {}
+        self._unity_jobs: list[unityhands.Job] = []
         self._answer_gen = 0        # номер последнего начатого ответа
         self._cleaner = None        # уборка диска: модуль безопасности (safety.py), создаётся при первом деле
         self._drop_hooked = False
@@ -465,7 +474,7 @@ class Api:
             elif t.kind != filechat.ADVICE:
                 keys: list = []
                 html = core.render_reply(aim.put(t.text, (t.data or {}).get("marks")), last_imgs, keys, actions=self._actions(self._space), next_out=[],
-                                         files=self._file_block(start))
+                                         files=self._file_block(start), deed=(t.data or {}).get("unity"))
                 msgs.append({"role": "assistant", "turn": t.id, "html": html, "review": t.review or review,
                              "usage": t.usage, "check": t.check})
                 if self._space == "translate" and (t.data or {}).get("pictures"):
@@ -1232,9 +1241,14 @@ class Api:
             return {"ok": False, "message": "Эта задача уже недоступна: она из старого ответа."}
         if not mouse.IS_WINDOWS:
             return {"ok": False, "message": "Показ мышкой работает только в Windows."}
-        if self._mouse_running or self._busy:
+        if self._mouse_running or self._busy or self._unity_now:
             return {"ok": False, "message": "Подожди, репетитор ещё занят."}
         task, hwnd, label = item
+        if "unity" in self._actions() and hwnd not in [p.hwnd for p in unity.opened()]:  # на снимке мог быть урок в браузере
+            hwnd = next((p.hwnd for p in unity.opened()), None)
+            label = "окно Unity"
+            if not hwnd:
+                return {"ok": False, "message": "Не вижу открытой Unity. Открой свой проект и нажми ещё раз."}
         if not hwnd or not wincapture.user32.IsWindow(hwnd):
             hwnd = self._work_window()
             label = "окно, где ты работала"
@@ -1300,7 +1314,7 @@ class Api:
         try:
             pid = inp.pid_of(hwnd)
             is_ps = target is not None
-            guide = mouse.PHOTOSHOP_PROMPT if is_ps else mouse.AGENT_PROMPT
+            guide = mouse.PHOTOSHOP_PROMPT if is_ps else mouse.UNITY_PROMPT if "unity" in self._actions() else mouse.AGENT_PROMPT
 
             def check_target():
                 if not is_ps:
@@ -1386,6 +1400,257 @@ class Api:
             self._window.show()
             self._mouse_running = False
             self._js("mouseDone", key, ok, summary, len(steps))
+
+    # ------------------------------------------------------------ «Сделать в Unity»
+    @staticmethod
+    def _unity_project(hwnd=None) -> unity.Project:
+        """Открытый проект, с которым получится работать, или UnityError с объяснением для неё."""
+        project = unity.find(hwnd)
+        old = unity.too_old(project.version)
+        if old:
+            raise unity.UnityError(old, "old")
+        return project
+
+    @staticmethod
+    def _unity_hello(project: unity.Project, link: unity.Link, say) -> None:
+        """Связь с проектом: ставит пакет, если его нет (она уже согласилась), и ждёт, пока Unity ответит."""
+        have = unity.package_of(project.path)
+        fresh = not have or have.startswith("0.")
+        if fresh:
+            say("Добавляю в проект пакет Unity Pipeline.")
+            unity.add_package(project.path)
+        if link.look()["status"] not in ("ready", "off"):
+            wincapture.focus_window(project.hwnd)  # новый пакет и файлы Unity замечает, когда её окно выходит вперёд
+            say("Жду, пока Unity его подключит. В первый раз это минута-две." if fresh else "Жду ответа от Unity.")
+        link.wait_ready(unity.CONNECT if fresh else 90, say)
+
+    def unity_state(self) -> dict:
+        """Строчка в настройках: какой проект открыт и есть ли с ним связь."""
+        try:
+            project = self._unity_project()
+        except unity.UnityError as e:
+            return {"state": e.kind, "text": str(e)}
+        name, have = f"«{project.name}» (Unity {unity.human(project.version)})", unity.package_of(project.path)
+        if not have or have.startswith("0."):
+            return {"state": "connect", "text": f"Открыт проект {name}, но связи с ним ещё нет."}
+        s = unity.Link(project).look()["status"]
+        return {"state": s, "text": f"Проект {name}: " + {"ready": "связь есть.", "settling": "Unity ещё загружается.",
+                "blocked_by_dialog": "в Unity открыто окно с вопросом, ответь в нём.", "off": "связь выключена в Project Settings → Pipeline."}.get(s, "пакет стоит, но Unity сейчас не отвечает.")}
+
+    def unity_connect(self) -> dict:
+        """Кнопка «Подключить» в настройках: только пакет, без дела."""
+        with self._unity_lock:
+            if self._unity_now:
+                return {"error": "Подожди, прошлое дело в Unity ещё не закончилось."}
+            try:
+                project = self._unity_project()
+            except unity.UnityError as e:
+                return {"error": str(e)}
+            self._unity_now = "connect"
+            self._unity_stop.clear()
+
+        def work():
+            try:
+                self._unity_hello(project, unity.Link(project, self._unity_stop.is_set), lambda text: self._js("unityState", {"state": "wait", "text": text}))
+                out = self.unity_state()
+            except unity.UnityError as e:
+                out = {"state": e.kind or "away", "text": str(e)}
+            except Exception as e:
+                log.exception("unity connect")
+                out = {"state": "away", "text": f"Не получилось: {e}"}
+            finally:
+                self._unity_now = ""
+            self._js("unityState", out)
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def unity_card(self, key: str) -> dict:
+        """Ход работы для карточки, которую нарисовали заново: разговор могли закрыть и открыть."""
+        card = self._unity_cards.get(str(key))
+        return dict(card, running=self._unity_now == str(key)) if card else {}
+
+    def run_unity(self, key: str, install: bool = False) -> dict:
+        """Кнопка «Сделать в Unity». Пакета связи в проекте ещё нет: сначала спрашиваем. install: она согласна."""
+        key = str(key)
+        item = core.UNITY_TASKS.get(key)
+        if "unity" not in self._actions(self._space):
+            return {"ok": False, "message": "Эта кнопка работает в разделе Unity."}
+        if not item:
+            return {"ok": False, "message": "Эта задача уже недоступна: она из старого ответа. Попроси ещё раз."}
+        problem = self._setup_text()
+        if problem:
+            return {"ok": False, "message": problem}
+        with self._unity_lock:
+            if self._unity_now or self._mouse_running or self._busy:
+                return {"ok": False, "message": "Подожди, репетитор ещё занят."}
+            try:
+                project = self._unity_project(item[1])
+            except unity.UnityError as e:
+                return {"ok": False, "message": str(e)}
+            have = unity.package_of(project.path)
+            if (not have or have.startswith("0.")) and not install:
+                return {"ok": False, "need": "package", "message":
+                        f"Чтобы работать в проекте «{project.name}», нужна связь с ним. Это бесплатный пакет самой Unity, Unity Pipeline: он добавляется в проект один раз, "
+                        "отвечает только этому компьютеру и не попадает в готовую игру. Unity минуту-две подумает."}
+            self._unity_now = key
+            self._unity_stop.clear()
+        threading.Thread(target=self._unity_worker, args=(key, project, item[0]), daemon=True).start()
+        return {"ok": True}
+
+    def stop_unity(self) -> bool:
+        self._unity_stop.set()
+        return True
+
+    def _unity_turn(self, task: str) -> tuple:
+        """(разговор, ответ с этой кнопкой, вопрос к нему)."""
+        for sp in self._spaces.values():
+            question = None
+            found = None
+            for t in sp["conv"].all_turns():
+                if t.role == "user":
+                    question = t
+                elif re.search(r"```[ \t]*unity\b", t.text, re.I) and task in " ".join(t.text.split()):
+                    found = (sp["conv"], t, question)
+            if found:
+                return found
+        return None, None, None
+
+    def _unity_worker(self, key: str, project: unity.Project, task: str) -> None:
+        conv, turn, question = self._unity_turn(task)
+        card = self._unity_cards[key] = {"log": [], "ok": False, "summary": "", "end": None}
+        while len(self._unity_cards) > 40:
+            self._unity_cards.pop(next(iter(self._unity_cards)))
+        ok, summary, job, spent = False, "", None, []
+        cfg = dict(self._cfg)
+        cfg["max_tokens"] = max(int(cfg.get("max_tokens") or 0), 8192)  # скрипт целиком длиннее обычного ответа
+
+        def say(n: int, text: str) -> None:
+            card["log"].append({"n": n, "say": text, "steps": {}})
+            self._js("unitySay", key, n, text)
+
+        def step(n: int, i: int, text: str, state: str, code: str = "") -> None:
+            s = {"text": text, "state": state, "code": code[:6000]}
+            if card["log"]:
+                card["log"][-1]["steps"][i] = s
+            self._js("unityStep", key, n, i, s)
+
+        def ask(turns: list) -> tuple[str, bool]:
+            usage: dict = {}
+            prompt = (APP_DIR / "unity_hands_prompt.txt").read_text("utf-8")
+            try:
+                return core.ask(cfg, prompt, turns, should_stop=self._unity_stop.is_set, usage=usage,
+                                on_retry=lambda i, n: self._js("notice", f"Модель перегружена у провайдера, пробую ещё раз ({i} из {n})…"))
+            finally:
+                rec = spend.record(usage, cfg)
+                self._ledger.add(rec, kind="unity")
+                if rec:
+                    spent.append(rec)
+
+        def picture(b64: str, label: str):
+            import base64
+            import io
+            return self._store.add(Image.open(io.BytesIO(base64.b64decode(b64))), label, self._shot_bounds(cfg))
+        try:
+            link = unity.Link(project, self._unity_stop.is_set)
+            self._unity_hello(project, link, lambda text: say(0, text))
+            about = [f"Она спросила: «{question.text.strip()}»"] if question else []
+            if turn:
+                about.append("Ответ репетитора, под которым она нажала кнопку:\n" + unityhands.cut(re.sub(r"```[ \t]*(?:unity|mouse|overlay|svg|next|speak)\b.*?(?:```|$)", "", turn.text, flags=re.S), 12000))
+            job = unityhands.Job(link, task, "\n\n".join(about), ask, say, step, picture, self._unity_stop,
+                                 pictures=[r for r in (question.images if question else [])][-3:])
+            job.card = key
+            self._unity_jobs = self._unity_jobs[-19:] + [job]
+            ok, summary = job.run()
+        except unity.UnityError as e:
+            summary = str(e)
+        except unity.CommandError as e:
+            summary = f"Unity не выполнила шаг: {unityhands.cut(e, 300)}"
+        except core.ApiError as e:
+            summary = f"Модель не ответила: {e}"
+        except Exception as e:
+            log.exception("unity worker")
+            summary = f"Что-то пошло не так: {e}. Подробности в tutor.log."
+        try:
+            self._unity_done(key, card, job, ok, summary, spent, conv, turn, task)
+        finally:
+            self._unity_now = ""
+
+    def _unity_done(self, key, card, job, ok, summary, spent, conv, turn, task) -> None:
+        deed = unityhands.deeds(job, summary) if job else {}
+        touched = bool(deed.get("files") or deed.get("scene") or (job and job.files.moved))
+        end = {"back": touched, "save": bool(deed.get("scene")), "files": deed.get("files") or [], "pic": job.shot.url if job and job.shot else ""}
+        total = spend.together(None, spent)
+        if total and total.get("cost") and self._cfg.get("show_cost", True):
+            end["cost"] = f"{total['cost']:.2f} {total['currency']}".replace(".", ",")
+        card.update(ok=ok, summary=summary, end=end)
+        if job and not touched:
+            self._unity_jobs.remove(job)
+        if turn is not None and touched:
+            turn.data = (turn.data or {}) | {"unity": deed | {"task": task, "ok": ok}}
+            self._save_where(conv)
+        log.info("unity job: ok=%s rounds=%s files=%s", ok, job.rounds if job else 0, len(end["files"]))
+        self._js("unityDone", key, ok, summary, end)
+
+    def _save_where(self, conv) -> None:
+        """Сохраняет тот разговор, где это произошло: открыть за это время могли и другой."""
+        space = next((k for k, v in self._spaces.items() if v["conv"] is conv), None)
+        if space:
+            self._save_chat(space)
+
+    def undo_unity(self, key: str, sure: bool = False) -> dict:
+        """«Вернуть как было». sure: она согласна отменить и то, что сделали уже после."""
+        key = str(key)
+        with self._unity_lock:
+            if self._unity_now or self._mouse_running:
+                return {"ok": False, "message": "Подожди, репетитор ещё занят."}
+            job = next((j for j in reversed(self._unity_jobs) if j.card == key), None)
+            if not job:
+                return {"ok": False, "message": "Это дело вернуть уже нельзя: репетитор с тех пор запускали заново. В Unity помогает Ctrl+Z."}
+            same = [j for j in self._unity_jobs if j.link.project.path == job.link.project.path]
+            if same[-1] is not job:
+                return {"ok": False, "message": f"После этого в проекте сделано ещё одно дело: «{unityhands.cut(same[-1].task, 80)}». Сначала верни его."}
+            self._unity_now = key
+        try:
+            project = next((p for p in unity.opened() if p.path == job.link.project.path), None)
+            if not project:
+                return {"ok": False, "message": f"Открой в Unity проект «{job.link.project.name}» и нажми ещё раз."}
+            r = unityhands.undo(job, project, sure, before=same[-2].key if len(same) > 1 else "")
+            if r["ok"]:
+                self._unity_jobs.remove(job)
+                r["more"] = any(j.card == key for j in self._unity_jobs)
+                conv, turn, _ = self._unity_turn(job.task)
+                if turn is not None and (turn.data or {}).get("unity"):
+                    turn.data["unity"]["undone"] = True
+                    self._save_where(conv)
+                card = self._unity_cards.get(key)
+                if card:
+                    card.update(log=[], ok=True, summary=r["message"], end={"back": r["more"]})
+            return r
+        except (unity.UnityError, unity.CommandError) as e:
+            return {"ok": False, "message": str(e)}
+        except Exception as e:
+            log.exception("unity undo")
+            return {"ok": False, "message": f"Не получилось вернуть: {e}"}
+        finally:
+            self._unity_now = ""
+
+    def _unity_glance(self, hwnd=None) -> str:
+        """Что сейчас в её проекте: уходит вместе с вопросом. Быстро или никак: ответ из-за Unity не ждёт."""
+        if "unity" not in self._actions() or not self._cfg.get("unity_see", True) or self._unity_now:
+            return ""
+        out: list[str] = []
+
+        def look():
+            try:
+                out.append(unityhands.glance(unity.find(hwnd)))
+            except (unity.UnityError, unity.CommandError) as e:
+                log.info("unity glance: %s", getattr(e, "kind", "") or type(e).__name__)
+            except Exception:
+                log.exception("unity glance")
+        t = threading.Thread(target=look, daemon=True)
+        t.start()
+        t.join(4)
+        return out[0] if out else ""
 
     def hide_marks(self) -> bool:
         self._hide_overlay()
@@ -1694,7 +1959,7 @@ class Api:
             old, old_program, program = self._cfg, core.program_of(self._cfg), core.program_of(new)
             changed = old_program != program
             leave = changed and self._space != "chat"
-            if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked()):
+            if changed and (self._busy or self._mouse_running or self._listening or self._ps_action_lock.locked() or self._unity_now):
                 return {"error": "Подожди, пока я договорю или закончу показ и запись, потом смени программу."}
             hotkey_changed = new["hotkey"] != self._cfg.get("hotkey")
             screen_hotkey_changed = any(new.get(k) != self._cfg.get(k) for k in ("screen_hotkey", "screen_again_hotkey"))
@@ -2023,7 +2288,7 @@ class Api:
                 continue
             v = data[k]
             if k in ("voice_enabled", "voice_keep", "voice_auto_send", "screen_marks", "update_check", "friendly", "history",
-                     "show_cost", "show_reasoning", "cleanup_tools", "pixel_headings", "translator_parts"):
+                     "show_cost", "show_reasoning", "cleanup_tools", "pixel_headings", "translator_parts", "unity_see"):
                 new[k] = bool(v)
             elif k == "chat_memory_enabled":
                 new[k] = v is True
@@ -2267,7 +2532,7 @@ class Api:
         with self._update_lock:
             if self._update_busy:
                 return {"error": "Обновление уже идёт."}
-            if self._busy or self._mouse_running:
+            if self._busy or self._mouse_running or self._unity_now:
                 return {"error": "Подожди, пока репетитор закончит, и нажми ещё раз."}
             info = self._update_seen
             if (not info or offer_id != info["offer_id"] or info["channel"] != self._update_channel
@@ -4600,6 +4865,8 @@ class Api:
                 turns = translator.for_words(turns, int(cfg.get("keep_images_in_last_turns", 2)))
             elif space != "journal":  # проверить исходный вопрос до добавления строки о времени
                 turns = core.with_chat_memory(turns, cfg)
+            if "unity" in self._actions(space):  # что уже сделано по кнопке и что сейчас в проекте
+                turns = unityhands.with_glance(unityhands.with_deeds(turns), self._unity_glance(next((r.hwnd for r in images if r.hwnd), None)) if space == "chat" else "")
             if self._warm(review) and space != "translate":  # тёплому режиму полезно знать, сколько прошло времени
                 turns = core.with_time_note(turns)
             usage: dict = {}
@@ -5320,6 +5587,10 @@ class Api:
             self._started.set()
 
     def _on_closing(self) -> None:
+        self._unity_stop.set()
+        end = time.monotonic() + 4  # помощник в Unity успеет остановить игру, которую запустил
+        while self._unity_now and time.monotonic() < end:
+            time.sleep(0.05)
         self._eye.hide()
         self._save_chat()
         self._pomo.close()

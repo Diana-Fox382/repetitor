@@ -336,8 +336,17 @@ check("photoshop plans do not cross to other programs",
           for k in ("illustrator", "unity", "free", "1c")))
 un = core.PROGRAMS["unity"]
 pun = (ROOT / un["prompt"]).read_text("utf-8")
-check("unity: marks, diagrams, steps and C# code, nothing is done instead of her", un["actions"] == () and un.get("rate", True)
-      and all("```" + tag in pun for tag in ("overlay", "svg", "next")) and "```mouse" not in pun and "```illustrator" not in pun and "csharp" in pun)
+check("unity: marks, diagrams, steps and C# code, and two buttons: do it and show it with the mouse", un["actions"] == ("unity", "mouse") and un.get("rate", True)
+      and all(w in pun for w in ("```overlay", "```svg", "```next", "```unity", "```mouse", "csharp", "только когда она просит сделать", "Не пиши, что уже сделано"))
+      and "```illustrator" not in pun and "ничего не нажимаешь" not in pun)
+html = core.render_reply("Сделаю.\n```unity\nПоставить  куб\nна пол\n```\n```mouse\nПоказать куб\n```\n```unity\n\n```", [], actions=un["actions"])
+key = html.split('data-unity="', 1)[1][:10]
+check("unity: a card with the task, an empty block is nothing", core.UNITY_TASKS[key] == ("Поставить куб на пол", None) and ">Поставить куб на пол<" in html
+      and html.count("aiunity") == 1 and html.count("aimouse") == 1)
+check("unity: the same task drawn again keeps its card", key in core.render_reply("```unity\nПоставить куб на пол\n```", [], actions=un["actions"]))
+html = core.render_reply("```unity\nПоставить <b>куб</b>\n```", [], actions=un["actions"], deed={"task": "Поставить <b>куб</b>", "ok": True, "summary": "Куб <i>стоит</i>"})
+check("unity: the past result is in the card, tags are only text", "✓ Куб &lt;i&gt;стоит&lt;/i&gt;" in html and "Поставить &lt;b&gt;куб" in html and 'class="aires ok"' in html)
+check("unity: other sections show it as code", "data-unity" not in core.render_reply("```unity\nзадача\n```", [], actions=("script", "mouse")))
 check("unity: what a beginner loses first and what old lessons call differently", all(w in pun for w in ("в режиме Play не сохраняются", "с самой верхней красной", "linearVelocity", "FindAnyObjectByType",
       "Build Profiles", "UnityEngine.InputSystem", "Render Pipeline Converter", "Сравнения с анимацией")))
 pfree = (ROOT / "prompt_free.txt").read_text("utf-8")
