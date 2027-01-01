@@ -376,11 +376,17 @@ ov.on_esc(), ov.hide(), ov.on_hidden()
 check("Esc after it: only the sheet goes, the translation stays in the talk", len(conv.all_turns()) == n + 2 and not api._cancel.is_set() and api._view_watch is None)
 
 # ---------------------------------------------------------------- то же место одной клавишей
-def press(show=True):
+flows, offs, real_flow, real_off = [], [], api._screen_flow, api._sheet_off
+api._screen_flow = lambda what: (real_flow(what), flows.append(what))
+api._sheet_off = lambda: offs.append(real_off()) or offs[-1]
+
+
+def press():
     """Нажать F8 и дождаться, пока всё уляжется."""
     fresh_calls()
+    n = len(flows)
     api._on_again_hotkey()
-    time.sleep(.05)
+    wait(lambda: offs[-1] or len(flows) > n)
     wait(lambda: not api._busy and not api._capture_lock.locked())
     time.sleep(.05)
 
@@ -424,9 +430,10 @@ pid = conv.all_turns()[-1].data["pictures"][0]["id"]
 api.translator_open()
 r = api.pair_edit(pid, 1, "Передумать")
 press()
-check("her own correction comes back with the same place", ov.visible and api._on_screen == r["picture"]["id"] and pr.seen == [], api._on_screen)
+check("her own correction comes back with the same place", ov.visible and api._on_screen == r["picture"]["id"] and asked() == [], api._on_screen)
 api._cfg["translator_lang"] = "uk"
 press(), press()
+wait(lambda: events("screenDone"))
 check("another language: translated anew", len(asked()) == 1 and "Save" in asked()[0]["fields"]["messages"][-1]["content"])
 check("the translator is open: its feed learns about it afterwards, and asks nothing itself", events("screenShot") == [] and len(events("screenDone")) == 1 and events("screenDone")[0][0]["messages"][-1]["pictures"][0]["pairs"], events("screenDone"))
 api._cfg["translator_lang"] = "ru"
