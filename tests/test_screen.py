@@ -198,6 +198,7 @@ wc.window_title = lambda h: {55: "Photoshop", 66: "Игра"}.get(h, "")
 wc.window_rect = lambda h: (-1900, -1000, -200, -100) if h == 66 else (400, 300, 1400, 1100)
 wc.window_info = lambda h: {}
 wc.is_own_window = lambda h: False
+wc.last_input = lambda: 0
 have = {"on": True}
 ocr.ready = lambda folder=None: have["on"]
 ocr.left_to_load = lambda folder=None: 0 if have["on"] else 68_000_000
@@ -249,7 +250,7 @@ wait(lambda: not api._busy)
 flow()
 conv = api._spaces["translate"]["conv"]
 turns = conv.all_turns()
-check("our own window steps aside while she chooses", own == ["hide", "show"] and Picker.asked == ["Выдели мышкой, что перевести. Enter: весь экран, Esc: отмена"])
+check("our own window steps aside while she chooses", own == ["hide", "show"] and Picker.asked == ["Выдели мышкой, что перевести. Потом это место переведёт F8. Enter: весь экран, Esc: отмена"], Picker.asked)
 check("the sheet lies exactly over the chosen place and can be removed with Esc", len(ov.shown) == 1 and ov.shown[0][1:4] == (440, 380, 55) and ov.shown[0][0].size == (460, 140) and ov.shown[0][5]["esc"] and ov.shown[0][4] == 0)
 check("it says what is going on, then shows the translation without extra words", ov.shown[0][0].getbbox() and len(ov.updates) >= 2 and ov.updates[-1].getpixel((230, 14))[3] == 0 and ov.updates[-1].getbbox()[1] > 15, [u.getbbox() for u in ov.updates])
 check("the translation is where the original was", all(ov.updates[-1].crop(tuple(int(v) - p for v, p in zip(LINES[t], (440, 380, 440, 380)))).getbbox() for t in ("Save", "Cancel")))
@@ -374,6 +375,129 @@ flow()
 ov.on_esc(), ov.hide(), ov.on_hidden()
 check("Esc after it: only the sheet goes, the translation stays in the talk", len(conv.all_turns()) == n + 2 and not api._cancel.is_set() and api._view_watch is None)
 
+# ---------------------------------------------------------------- то же место одной клавишей
+def press(show=True):
+    """Нажать F8 и дождаться, пока всё уляжется."""
+    fresh_calls()
+    api._on_again_hotkey()
+    time.sleep(.05)
+    wait(lambda: not api._busy and not api._capture_lock.locked())
+    time.sleep(.05)
+
+
+def fresh_calls():
+    api._window.calls.clear()
+    ov.shown.clear(), ov.updates.clear(), own.clear(), pr.seen.clear(), Reader.scale.clear()
+
+
+place = (440, 380, 900, 520)
+flow(where=place)
+asks, n = len(Picker.asked), len(conv.all_turns())
+press()
+check("F8 while the translation is on the screen: it goes away, nothing else happens", not ov.visible and api._view_watch is None and events("marksShown") == [[False]] and pr.seen == [] and len(conv.all_turns()) == n and not api._cancel.is_set())
+press()
+check("F8 again: the same place at once, nobody asks where", ov.visible and ov.shown[0][1:3] == place[:2] and both() == ["Save", "Cancel"] and len(Picker.asked) == asks)
+check("nothing has changed there: the ready translation, no reading, no model, no second copy in the talk", pr.seen == [] and Reader.scale == [] and len(conv.all_turns()) == n and events("marksShown") == [["tr:screen", 0]], (len(pr.seen), Reader.scale))
+check("our window is hidden for the snapshot only if it covers the place", own == ["hide", "show"])
+api._own = lambda: 66
+press(), press()
+check("it stands aside: nothing blinks", ov.visible and own == [], own)
+api._own = lambda: 99
+was = dict(LINES), SCREEN.copy()
+write(700, 460, "Open the file now")
+WORDS["Open the file now"] = "Открой файл сейчас"
+press(), press()
+said = asked()[0]["fields"]["messages"][-1]["content"] if asked() else ""
+check("one more label there: only it goes to the model", len(asked()) == 1 and "Open the file now" in said and "Save" not in said and "Cancel" not in said
+      and [p[:2] for p in conv.all_turns()[-1].data["pictures"][0]["pairs"]] == [["Save", "Сохранить"], ["Cancel", "Отмена"], ["Open the file now", "Открой файл сейчас"]] and len(conv.all_turns()) == n + 2, (said, conv.all_turns()[-1].data))
+d = ImageDraw.Draw(SCREEN)
+d.rectangle((440 + 1920, 380 + 1084, 900 + 1920, 520 + 1084), fill=(32, 33, 38))
+LINES.clear()
+write(520, 410, "Cancel")
+api._view_watch.check()
+check("the page is another one now", not api._view_watch.fits)
+press()
+check("then F8 does not remove what is not seen anyway, it translates the new page", ov.visible and [p[0] for p in conv.all_turns()[-1].data["pictures"][0]["pairs"]] == ["Cancel"] and asked() == [], [p for p in conv.all_turns()[-1].data["pictures"][0]["pairs"]])
+LINES.clear(), LINES.update(was[0]), SCREEN.paste(was[1])
+flow(where=place)
+pid = conv.all_turns()[-1].data["pictures"][0]["id"]
+api.translator_open()
+r = api.pair_edit(pid, 1, "Передумать")
+press()
+check("her own correction comes back with the same place", ov.visible and api._on_screen == r["picture"]["id"] and pr.seen == [], api._on_screen)
+api._cfg["translator_lang"] = "uk"
+press(), press()
+check("another language: translated anew", len(asked()) == 1 and "Save" in asked()[0]["fields"]["messages"][-1]["content"])
+check("the translator is open: its feed learns about it afterwards, and asks nothing itself", events("screenShot") == [] and len(events("screenDone")) == 1 and events("screenDone")[0][0]["messages"][-1]["pictures"][0]["pairs"], events("screenDone"))
+api._cfg["translator_lang"] = "ru"
+api._switch_space("chat")
+MODE["slow"] = .5
+WORDS["Save"] = "Сохранить всё"
+api._laid.clear()
+fresh()
+n = len(conv.all_turns())
+api._on_again_hotkey()
+wait(lambda: pr.seen, 5)
+api._on_again_hotkey()
+off = not ov.visible
+api._on_again_hotkey()
+wait(lambda: len(asked()) == 2 and not api._busy and not api._capture_lock.locked())
+check("F8 before it is ready cancels it, and the next press does not have to wait for anything", off and len(asked()) == 2 and ov.visible and len(conv.all_turns()) == n + 2 and events("notice") == [], (len(asked()), events("notice")))
+MODE["slow"] = 0.0
+WORDS["Save"] = "Сохранить"
+MODE["error"] = 402
+api._laid.clear()
+press(), press()
+check("the model refused: said on the screen", len(events("notice")) == 1 and len(conv.all_turns()) == n + 2)
+MODE["error"] = 0
+# окно с этим местом: сдвинули, поменяли размер, закрыли
+at = {55: (400, 300, 1400, 1100)}
+gone_win = set()
+saved = wc.window_rect, wc.IS_WINDOWS, getattr(wc, "user32", None)
+wc.window_rect = lambda h: at.get(h, (-1900, -1000, -200, -100))
+wc.IS_WINDOWS, wc.user32 = True, __import__("types").SimpleNamespace(IsWindow=lambda h: h not in gone_win, IsIconic=lambda h: False)
+flow(where=place)
+at[55] = (420, 330, 1420, 1130)
+check("the window moved: the place moves with it", api._again_rect() == (460, 410, 920, 550), api._again_rect())
+at[55] = (420, 330, 1620, 1230)
+check("the window has another size: the place stays where it is on the screen", api._again_rect() == (460, 410, 920, 550))
+at[55] = (430, 330, 1630, 1230)
+check("and moves with it again", api._again_rect() == (470, 410, 930, 550))
+gone_win.add(55)
+check("the window is closed: the same place on the screen", api._again_rect() == (470, 410, 930, 550))
+wc.window_rect, wc.IS_WINDOWS = saved[:2]
+if saved[2] is None:
+    del wc.user32
+else:
+    wc.user32 = saved[2]
+api._again = (2400, 100, 2700, 200), None, None
+check("a part of it is beyond the screen: what is left", api._again_rect() == (2400, 100, 2560, 200))
+api._again = (5000, 100, 5400, 200), None, None
+check("that monitor is not connected: no place", api._again_rect() is None)
+Picker.answer = Reader.where = place
+asks = len(Picker.asked)
+fresh()
+press()
+check("so F8 asks for a place once, and it is remembered", len(Picker.asked) == asks + 1 and ov.visible and api._again[0] == place and events("painter")[-1][0]["screen"]["place"] is True)
+check("even after a restart", tutor.load_again() == (place, None, None) and json.loads((APP / "state.json").read_text("utf-8"))["again"] == list(place))
+api._work_target = lambda: (66, None)
+flow("screen", MONS[1]["rect"])
+api._work_target = lambda: (55, None)
+fresh()
+press()
+check("after the whole screen F8 means the whole screen", len(Picker.asked) == asks + 1 and ov.shown[0][1:3] == MONS[1]["rect"][:2] and ov.shown[0][0].size == (1920, 1080))
+check("the button in the window does the same", api.screen_translate("again") == {"ok": True} and not ov.visible)
+api._busy = True
+press_busy = api.screen_translate("again")
+api._busy = False
+check("an answer is on its way: «подожди»", "Подожди" in press_busy["error"])
+Picker.open = True
+api._on_again_hotkey()
+Picker.open = False
+check("F8 while choosing: the same place", Picker.again == 2)
+flow(where=place)
+fresh()
+
 # ---------------------------------------------------------------- переводчик открыт: вопрос задаёт окно
 api.translator_open()
 fresh()
@@ -481,7 +605,7 @@ api.screen_setup()
 api.screen_setup()
 wait(lambda: api._setup is None and events("painter"))
 check("downloading: the progress goes to the window, then everything is ready", have["on"] and len(events("screenSetup")) == 20 and events("painter")[-1][0]["screen"]["ready"] and events("painter")[-1][0]["screen"]["setup"] is None)
-check("only now the key for the screen is taken", started == ["screen_hotkey"], started)
+check("only now the keys for the screen are taken", started == ["screen_hotkey", "screen_again_hotkey"], started)
 have["on"] = False
 steps["fail"] = ocr.OcrError("Не хватает части Windows.", ocr.REDIST)
 api.screen_setup()
@@ -494,6 +618,8 @@ wait(lambda: api._setup is None)
 check("stopped halfway: can be started again", not have["on"] and api._setup is None)
 have["on"] = True
 r = api._merge_settings({"screen_hotkey": "F9"})
+r2 = [api._merge_settings({"screen_again_hotkey": k})[1] for k in ("F9", "Shift+F9", "Ctrl+Alt+Q")]
+check("the key for the same place differs from all of them too", "отличаться" in r2[0] and "отличаться" in r2[1] and not r2[2], r2)
 check("the keys must differ", "отличаться" in r[1] and "отличаться" not in api._merge_settings({"screen_hotkey": "Ctrl+Alt+T"})[1])
 api._cfg |= {"api_key": "", "connection_profiles": [], "active_profile": ""}
 check("no key for a model: said so", "подключение" in api.screen_translate("region")["error"])

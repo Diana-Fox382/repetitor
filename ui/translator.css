@@ -41,10 +41,19 @@ html .trscreen .onscreen::before{display:none}
   color:var(--text);font:inherit;font-size:12.5px;line-height:18px;text-overflow:ellipsis;cursor:pointer}
 .trlang select:hover{border-color:var(--accent)}
 .trlang select option{background:var(--panel2);color:var(--text)}
+html .trscreen .onscreen .kbd{margin:-4px 0;padding:0 5px;font-size:11px;line-height:16px;box-shadow:none}
+@media (max-width:540px){
+  #trAgain > span:not(.kbd){display:none}
+}
+@media (max-width:480px){
+  .trscreen:has(#trAgain:not([hidden])) .trlang > span{display:none}
+}
 @media (max-width:430px){
   .trscreen{gap:5px}
   .trlang > span{display:none}
   .trlang select{max-width:112px}
+  .trscreen:has(#trAgain:not([hidden])) #trWhole{padding-right:8px}
+  .trscreen:has(#trAgain:not([hidden])) #trWhole span{display:none}
 }
 html .mchip.trsetup.show{display:grid;gap:8px;padding:10px 12px;border-radius:12px}
 .trsetdo{display:flex;flex-wrap:wrap;gap:7px}
@@ -126,8 +135,11 @@ body[data-space=translate] .trbook:not([hidden]){display:flex}
 .trfig .was{visibility:hidden}
 .trfig.before .was{visibility:visible}
 .trfig.before .now{visibility:hidden}
-.trflip{position:absolute;right:7px;top:7px;padding:3px 11px;border:0;border-radius:999px;background:rgba(18,16,19,.78);color:#fff;font-size:12px;line-height:1.55;font-weight:600;box-shadow:0 0 0 1px rgba(255,255,255,.22),0 1px 5px rgba(0,0,0,.4)}
-.trflip:hover{background:rgba(18,16,19,.94)}
+/* кнопка закрывала бы угол картинки, поэтому её не видно, пока мышь не подойдёт к этому углу */
+.trflip{position:absolute;right:7px;top:7px;padding:3px 11px;border:0;border-radius:999px;background:#121013;color:#fff;font-size:12px;line-height:1.55;font-weight:600;box-shadow:0 0 0 1px rgba(255,255,255,.22),0 1px 5px rgba(0,0,0,.4);opacity:0;transition:opacity .15s}
+.trflip::before{content:"";position:absolute;inset:-7px -7px -18px -26px}
+.trflip:is(:hover,:focus-visible){opacity:.6}
+@media (hover:none){.trflip{opacity:.6}}
 .trdo{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
 .trdo:empty{display:none}
 .trdo .onscreen{margin:0}
@@ -152,7 +164,7 @@ body[data-space=translate] .trbook:not([hidden]){display:flex}
 .trneed .btn{padding:6px 12px;font-size:12.5px}
 #sTrId{margin-top:6px}
 #sTrStatus:empty,#sTrId[hidden]{display:none}
-#sTrStatus.bad,#sTrHotNote.bad{color:var(--danger)}
+#sTrStatus.bad,#sTrHotNote.bad,#sTrAgainNote.bad{color:var(--danger)}
 #sTrWordsId{margin-top:6px}
 #sTrWordsId[hidden]{display:none}
 .sub2{margin:18px 0 4px;font-size:13px}
@@ -221,6 +233,7 @@ html[data-theme="sis"] .trmode{padding:var(--px);border-radius:0;background:#0b0
 html[data-theme="sis"] .trmode button{height:calc(var(--px) * 10);padding:0 calc(var(--px) * 4);border-radius:0}
 html[data-theme="sis"] .trmode [aria-checked=true]{background:var(--bone);color:#2a070c}
 html[data-theme="sis"] .trscreen .onscreen{padding:calc(var(--px) * 2) calc(var(--px) * 4) calc(var(--px) * 2) calc(var(--px) * 3)}
+@media (max-width:480px){html[data-theme="sis"] .trscreen:has(#trAgain:not([hidden])) #trWhole span{display:none}}
 html[data-theme="sis"] .trlang select{border:var(--b2);border-image:var(--f-slot) 2 / calc(var(--px) * 2) / 0 stretch;border-radius:0;padding:calc(var(--px) * 1.5) calc(var(--px) * 13) calc(var(--px) * 1.5) calc(var(--px) * 3);
   background:var(--c-chev) right calc(var(--px) * 3) center/calc(var(--px) * 8) calc(var(--px) * 4) no-repeat,var(--t-slot) 0 0/var(--tile) padding-box;image-rendering:pixelated}
 html[data-theme="sis"] .trlang select option{background:#1c0609;color:var(--text)}

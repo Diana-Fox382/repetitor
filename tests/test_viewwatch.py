@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC))
@@ -176,6 +176,10 @@ w3.start()
 w3.stop()
 time.sleep(0.3)
 check("stopped watch says nothing", len(seen) == 1)
+caret, hover = D.copy(), D.copy()
+ImageDraw.Draw(caret).line((600, 300, 600, 322), fill=(255, 0, 0), width=2)
+ImageDraw.Draw(hover).text((600, 300), "Play", fill=(255, 255, 255), font=ImageFont.load_default(16))
+check("untouched: a blinking caret is not a change, a new word is", vw.untouched(D, D.copy()) and vw.untouched(D, caret) and not vw.untouched(D, hover) and not vw.untouched(D, D.resize((400, 300))))
 lock = threading.Lock()
 calls = []
 

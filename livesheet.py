@@ -190,6 +190,12 @@ class LiveSheet:
             p.look_around(self.np, grey, others)
         self._around = True
 
+    @property
+    def fits(self) -> bool:
+        """Перевод ещё про то, что под ним: хотя бы половина надписей на своих местах."""
+        with self._lock:
+            return len(self.hidden) * 2 <= len(self._plates) and len(self.hidden) < len(self._plates)
+
     # ---------------------------------------------------------------- что под ним
     def check(self) -> bool:
         """Посмотреть на страницу и спрятать или вернуть надписи. Возвращает, видна ли хоть одна."""

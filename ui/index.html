@@ -652,7 +652,7 @@ body.voice .act[data-act=speak]{display:grid}
   <div class="mchip trsetup" id="trSetup" role="status"><span id="trSetupText"></span><div class="trbar" id="trSetupBar" hidden><i></i></div><div class="trsetdo" id="trSetupDo"></div></div>
   <div class="trbook" id="trBook" hidden><span>Новелла</span><button id="trBookName" type="button" title="Герои, слова и что было раньше"></button><button id="trBookOut" type="button" title="Вернуться к обычному переводу" aria-label="Выключить новеллу">✕</button></div>
   <div class="trscreen" id="trScreen">
-    <button class="onscreen" id="trRegion" type="button" title="Выделить место на экране: перевод ляжет прямо поверх него"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 8.5v-4h4M15.5 4.5h4v4M19.5 15.5v4h-4M8.5 19.5h-4v-4"/><path d="M8.8 12h6.4M12 8.8v6.4"/></svg>Область</button><button class="onscreen" id="trWhole" type="button" title="Перевести весь экран, на котором открыта программа"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11.5" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg>Весь экран</button>
+    <button class="onscreen" id="trRegion" type="button" title="Выделить место на экране: перевод ляжет прямо поверх него"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 8.5v-4h4M15.5 4.5h4v4M19.5 15.5v4h-4M8.5 19.5h-4v-4"/><path d="M8.8 12h6.4M12 8.8v6.4"/></svg>Область</button><button class="onscreen" id="trWhole" type="button" title="Перевести весь экран, на котором открыта программа"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11.5" rx="1.6"/><path d="M9 20h6M12 16.5V20"/></svg><span>Весь экран</span></button><button class="onscreen" id="trAgain" type="button" hidden><svg class="i" viewBox="0 0 24 24"><path d="M19 8.5A7.8 7.8 0 1 0 19.8 12"/><path d="M19.6 4.4v4.3h-4.3"/></svg><span>Ещё раз</span> <span class="kbd">F8</span></button>
     <label class="trlang" title="На какой язык переводить снимки и экран. В чате можно попросить любой другой"><span>на</span> <select id="trLang" aria-label="На какой язык переводить"></select></label>
   </div>
   <div class="row">
@@ -1098,6 +1098,8 @@ body.voice .act[data-act=speak]{display:grid}
       <small id="sTrWordsStatus" role="status" aria-live="polite"></small></div>
     <div class="f"><label for="sTrHot">Клавиша «Перевести место на экране»</label><input id="sTrHot" placeholder="Shift+F9" spellcheck="false">
       <small id="sTrHotNote">Нажми её в любой программе и выдели место мышкой: перевод ляжет поверх него. Пробел: то же место, что в прошлый раз, Enter: весь экран, Esc: убрать.</small></div>
+    <div class="f"><label for="sTrAgain">Клавиша «То же место ещё раз»</label><input id="sTrAgain" placeholder="F8" spellcheck="false">
+      <small id="sTrAgainNote">Выделять уже ничего не нужно: одно нажатие переводит место, которое ты выбрала в прошлый раз, следующее убирает перевод. Работает и со свёрнутым Репетитором.</small></div>
     <h4 class="sub2">Ответ картинкой</h4>
     <p class="sub">Если выбрать «Картинкой», снимок с переводом заново нарисует отдельная модель, например GPT Image или Gemini Image: модели, которые отвечают в чате, рисовать не умеют. Для «Быстро» и «Текстом» это не нужно.</p>
     <div class="f"><label for="sTrConn">Чьим ключом рисовать</label><select id="sTrConn"></select>
@@ -2836,7 +2838,14 @@ function renderChat(chat){  // разговор из истории: вопро�
     }
   });
   document.querySelectorAll('.ainext').forEach(c => c.classList.add('old'));
-  markLast(); toBottom(true);
+  markLast(); settle();
+}
+function settle(){  // в конец ленты, и остаться там, пока догружаются картинки: от них она становится длиннее
+  toBottom(true);
+  let at = log.scrollTop;
+  log.querySelectorAll('img').forEach(im => { if (!im.complete) im.addEventListener('load', () => {
+    if (Math.abs(log.scrollTop - at) < 4 || nearBottom()){ toBottom(true); at = log.scrollTop; }  // сама прокрутила: не мешаем
+  }, {once: true}); });
 }
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const IN_MONTH = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
